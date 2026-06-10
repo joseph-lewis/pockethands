@@ -27,6 +27,7 @@ import {
   type CapturedTranscript,
   type TranscriptMessage,
 } from "../transcript.js";
+import { deriveRepoIdentity, deriveBranch } from "../repo_key.js";
 
 /**
  * The payload our generated OpenCode plugin pipes on stdin. `messages` is the
@@ -144,10 +145,10 @@ export const OPENCODE_EMPTY_REASON =
  * messages (fail-safe — never throw, never guess). `fallbackCwd` is used for
  * the workspace path when the payload omits it.
  */
-export function captureOpenCode(
+export async function captureOpenCode(
   payload: OpenCodeHookPayload,
   fallbackCwd: string = process.cwd(),
-): CapturedTranscript | null {
+): Promise<CapturedTranscript | null> {
   const sessionId = firstString(payload.session_id, payload.sessionID);
   if (!sessionId) return null; // no stable id → cannot key a stable chat
 
@@ -162,11 +163,26 @@ export function captureOpenCode(
     fallbackCwd,
   )!;
 
+  // Git fields: best-effort repo identity + branch (PRD §2.1, §2.2).
+  const resolvedWorkspace = path.resolve(workspace);
+  const gitIdentity = await deriveRepoIdentity(resolvedWorkspace);
+  const branch = await deriveBranch(resolvedWorkspace);
+  const gitProvider = gitIdentity.normalized ? (
+    gitIdentity.normalized.startsWith("github.com/") ? "github" :
+    gitIdentity.normalized.startsWith("gitlab.com/") || gitIdentity.normalized.includes(".gitlab.com/") ? "gitlab" :
+    null
+  ) : null;
+
   return {
     source: "opencode",
     ide_session_id: sessionId,
-    workspace_path: path.resolve(workspace),
+    workspace_path: resolvedWorkspace,
     title: firstString(payload.title),
     messages,
+    repo_key: gitIdentity.repo_key,
+    repo_label: gitIdentity.repo_label,
+    git_provider: gitProvider,
+    branch,
+    synced: gitIdentity.synced,
   };
 }

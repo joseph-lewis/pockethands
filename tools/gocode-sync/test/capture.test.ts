@@ -156,8 +156,8 @@ test("captureCursor SUPPRESSES Ralph/Homer loop-iteration transcripts", async ()
   assert.ok(notSuppressed, "override must disable suppression");
 });
 
-test("captureOpenCode parses the SDK { info, parts } shape (current session only)", () => {
-  const res = captureOpenCode({
+test("captureOpenCode parses the SDK { info, parts } shape (current session only)", async () => {
+  const res = await captureOpenCode({
     session_id: "ses_abc",
     workspace_path: "/work/repo",
     title: "My OpenCode chat",
@@ -192,8 +192,8 @@ test("captureOpenCode parses the SDK { info, parts } shape (current session only
   assert.doesNotMatch(res!.messages[1].content, /secret thinking/);
 });
 
-test("captureOpenCode accepts sessionID alias + a {data:[...]} wrapper", () => {
-  const res = captureOpenCode({
+test("captureOpenCode accepts sessionID alias + a {data:[...]} wrapper", async () => {
+  const res = await captureOpenCode({
     sessionID: "ses_xyz",
     directory: "/repo",
     messages: { data: [{ info: { role: "user" }, parts: [{ type: "text", text: "hi" }] }] },
@@ -205,8 +205,8 @@ test("captureOpenCode accepts sessionID alias + a {data:[...]} wrapper", () => {
   assert.equal(res!.messages[0].content, "hi");
 });
 
-test("captureOpenCode tolerates a lenient string-content fallback", () => {
-  const res = captureOpenCode({
+test("captureOpenCode tolerates a lenient string-content fallback", async () => {
+  const res = await captureOpenCode({
     session_id: "ses_str",
     workspace_path: "/r",
     messages: [{ role: "assistant", content: "plain string content" }],
@@ -216,17 +216,17 @@ test("captureOpenCode tolerates a lenient string-content fallback", () => {
   assert.equal(res!.messages[0].content, "plain string content");
 });
 
-test("captureOpenCode is fail-safe: no id or no messages → null", () => {
+test("captureOpenCode is fail-safe: no id or no messages → null", async () => {
   // No session id → cannot key a stable chat.
   assert.equal(
-    captureOpenCode({ messages: [{ info: { role: "user" }, parts: [{ type: "text", text: "x" }] }] }),
+    await captureOpenCode({ messages: [{ info: { role: "user" }, parts: [{ type: "text", text: "x" }] }] }),
     null,
   );
   // Stable id but no usable messages.
-  assert.equal(captureOpenCode({ session_id: "ses_empty", messages: [] }), null);
+  assert.equal(await captureOpenCode({ session_id: "ses_empty", messages: [] }), null);
   // Parts of an unrecognised type carry no text → message dropped → null.
   assert.equal(
-    captureOpenCode({ session_id: "ses_misc", messages: [{ info: { role: "assistant" }, parts: [{ type: "file", url: "x" }] }] }),
+    await captureOpenCode({ session_id: "ses_misc", messages: [{ info: { role: "assistant" }, parts: [{ type: "file", url: "x" }] }] }),
     null,
   );
 });

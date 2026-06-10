@@ -24,6 +24,7 @@ import {
   type TranscriptMessage,
 } from "../transcript.js";
 import { sanitizeContent, deriveTitleFromMessages } from "../sanitize.js";
+import { deriveRepoIdentity, deriveBranch } from "../repo_key.js";
 
 /** Inputs the Stop hook can give us about the CURRENT session. */
 export interface ClaudeCaptureInput {
@@ -139,12 +140,27 @@ export async function captureClaude(
   // Best-effort title from the first (already-sanitized) user message.
   const title = deriveTitleFromMessages(messages);
 
+  // Git fields: best-effort repo identity + branch (PRD §2.1, §2.2).
+  const resolvedCwd = path.resolve(input.cwd);
+  const gitIdentity = await deriveRepoIdentity(resolvedCwd);
+  const branch = await deriveBranch(resolvedCwd);
+  const gitProvider = gitIdentity.normalized ? (
+    gitIdentity.normalized.startsWith("github.com/") ? "github" :
+    gitIdentity.normalized.startsWith("gitlab.com/") || gitIdentity.normalized.includes(".gitlab.com/") ? "gitlab" :
+    null
+  ) : null;
+
   return {
     source: "claude_code",
     ide_session_id: input.sessionId,
-    workspace_path: path.resolve(input.cwd),
+    workspace_path: resolvedCwd,
     project: input.project,
     title,
     messages,
+    repo_key: gitIdentity.repo_key,
+    repo_label: gitIdentity.repo_label,
+    git_provider: gitProvider,
+    branch,
+    synced: gitIdentity.synced,
   };
 }

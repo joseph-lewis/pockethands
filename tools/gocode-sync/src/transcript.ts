@@ -51,6 +51,20 @@ export interface CapturedTranscript {
    * heuristic — flag as a follow-up if the adapter cannot determine it.
    */
   autopilot?: boolean;
+  /**
+   * Git repo identity fields (PRD §2.1, §2.2). All best-effort — null when
+   * unavailable (git missing, not a repo, detached HEAD, etc.).
+   */
+  /** 16-hex stable key or `local:<basename>` — ties synced chats to projects. */
+  repo_key?: string;
+  /** Friendly `owner/repo` or basename (the human/clone label). */
+  repo_label?: string;
+  /** Git provider: 'github' | 'gitlab' | null (conservative, derived from host). */
+  git_provider?: "github" | "gitlab" | null;
+  /** Branch name (from `git rev-parse --abbrev-ref HEAD`). Null when detached/unknown. */
+  branch?: string | null;
+  /** True when derived from an `origin` remote (syncable); false for local fallback. */
+  synced?: boolean;
 }
 
 /**
