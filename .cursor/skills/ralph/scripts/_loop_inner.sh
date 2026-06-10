@@ -1320,16 +1320,21 @@ on_driver_signal() {
 _VERIFY_RAN=0
 _TRACKER_COMPLETE_SEEN=0
 run_completion_verifier() {
+  # Sets the GLOBAL _VC_RC to the verifier's rc. IMPORTANT: we do NOT capture the
+  # verifier via command substitution — _verify_complete.sh writes human-readable
+  # status to stdout (_vc_say), which must flow to the terminal exactly as before;
+  # capturing it would corrupt the rc. Callers run `run_completion_verifier` then
+  # read `$_VC_RC` (never `_vc_rc="$(run_completion_verifier)"`).
   _VERIFY_RAN=1
   if [[ -f "$SCRIPT_DIR/_verify_complete.sh" ]]; then
     PROJECT_ROOT="$PROJECT_ROOT" CONFIG="$CONFIG" STATE="$STATE" \
     TRACKER="$TRACKER" LOG_DIR="$LOG_DIR" SCRIPT_DIR="$SCRIPT_DIR" \
     PFX="$PFX" PFX_UC="$PFX_UC" \
       bash "$SCRIPT_DIR/_verify_complete.sh"
-    printf '%s' "$?"
-    return 0
+    _VC_RC=$?
+  else
+    _VC_RC=0
   fi
-  printf '0'
 }
 
 on_driver_exit() {
@@ -1341,7 +1346,7 @@ on_driver_exit() {
   # lock release or changes the exit code.
   if [[ "${_TRACKER_COMPLETE_SEEN:-0}" -eq 1 && "${_VERIFY_RAN:-0}" -eq 0 ]]; then
     warn "Loop exiting with tracker complete but verifier never ran — running final verification from EXIT trap (safety net)." 2>/dev/null || true
-    ( run_completion_verifier >/dev/null 2>&1 ) || true
+    ( run_completion_verifier ) >/dev/null 2>&1 || true
   fi
   # Always release the project-scoped lock so the next ${PFX}_run.sh (or the
   # watchdog) can re-acquire without warning. This runs even on bash errors.
@@ -1389,8 +1394,8 @@ while (( iter < MAX_ITER )); do
     # Routed through run_completion_verifier (2026-06-10) so the ALL_DONE path and
     # the EXIT-trap fallback share the same call site.
     if [[ -f "$SCRIPT_DIR/_verify_complete.sh" ]]; then
-      _vc_rc="$(run_completion_verifier)"
-      if (( _vc_rc == 10 )); then
+      run_completion_verifier
+      if (( _VC_RC == 10 )); then
         # REOPEN — verifier appended new tasks to the tracker. Loop again.
         # Drive the next (fix) iter onto the strong Oracle Prime model instead of
         # the cheap worker: the worker already produced code the fresh-context
@@ -2047,8 +2052,8 @@ EOF3
       # "I'm done" still gets independently checked. REOPEN (rc 10) → keep looping.
       _TRACKER_COMPLETE_SEEN=1
       if [[ -f "$SCRIPT_DIR/_verify_complete.sh" ]]; then
-        _vc_rc="$(run_completion_verifier)"
-        if (( _vc_rc == 10 )); then
+        run_completion_verifier
+        if (( _VC_RC == 10 )); then
           if [[ "${PRIME_ENABLED:-0}" -eq 1 ]]; then
             PRIME_ITER_REASON="verify_reopen: the agent self-reported ALL_DONE, but the post-loop requirements review (fresh-context oracle) compared the PRD against the real git diff and found unmet/partially-met requirements, re-opened as new tracker tasks. Review the re-opened tasks AND the existing code, diagnose what was missed, and genuinely complete the requirements (do not just re-stub)."
             say "ALL_DONE verification REOPENED the task list — next (fix) iter runs on Oracle Prime; continuing loop."
