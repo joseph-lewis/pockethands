@@ -270,9 +270,25 @@ PRIME_MODEL=""
 PRIME_ENDPOINT=""
 PRIME_API_KEY=""
 PRIME_THRESHOLD=3
-PRIME_MAX_ROUNDS=12
+# 2026-06-10: lowered 12→8 to force the expensive Prime model to hand back to the
+# cheap worker sooner (more cost-effective). Override via oracle_prime.prime_max_rounds.
+PRIME_MAX_ROUNDS=8
 PRIME_INSECURE=0
+# Prime profile NAME (openhands-conversation path only — 2026-06-10). The OH
+# runner switches the running conversation to a saved profile by NAME (not a
+# model string), so the loop-level Prime RESCUE on the OH path needs the Prime
+# PROFILE name to export as OH_RESCUE_PROFILE. The python path uses PRIME_MODEL
+# (a model string) instead; the two are independent and both null-safe.
+PRIME_PROFILE_NAME=""
 if [[ "$PRIME_ENABLED" -eq 1 ]]; then
+  # Profile NAME (OH path): oracle_prime.profile_name → oracle.profile_name →
+  # runner.openhands.profile_name (the worker's). Null/blank means "no rescue
+  # profile resolvable" → the OH dispatch simply omits OH_RESCUE_PROFILE and the
+  # rescue iter degrades to a normal worker iter (no regression vs today).
+  PRIME_PROFILE_NAME="$(json_get "$CONFIG" oracle_prime.profile_name)"
+  [[ -z "$PRIME_PROFILE_NAME" || "$PRIME_PROFILE_NAME" == "null" ]] && PRIME_PROFILE_NAME="$(json_get "$CONFIG" oracle.profile_name)"
+  [[ -z "$PRIME_PROFILE_NAME" || "$PRIME_PROFILE_NAME" == "null" ]] && PRIME_PROFILE_NAME="$(json_get "$CONFIG" runner.openhands.oracle_profile_name)"
+
   # Model: oracle_prime.model → oracle.model → loop.oracle_model → runner.model.
   PRIME_MODEL="$(json_get "$CONFIG" oracle_prime.model)"
   [[ -z "$PRIME_MODEL" || "$PRIME_MODEL" == "null" ]] && PRIME_MODEL="$(json_get "$CONFIG" oracle.model)"
@@ -298,7 +314,7 @@ if [[ "$PRIME_ENABLED" -eq 1 ]]; then
 
   case "$PRIME_ENDPOINT" in https://localhost*|https://127.0.0.1*|https://0.0.0.0*) PRIME_INSECURE=1 ;; esac
 
-  say "Oracle Prime ENABLED: model='$PRIME_MODEL' endpoint='$PRIME_ENDPOINT' threshold=$PRIME_THRESHOLD max_rounds=$PRIME_MAX_ROUNDS"
+  say "Oracle Prime ENABLED: model='$PRIME_MODEL' endpoint='$PRIME_ENDPOINT' profile='${PRIME_PROFILE_NAME:-<none>}' threshold=$PRIME_THRESHOLD max_rounds=$PRIME_MAX_ROUNDS"
 fi
 
 # Hang detection tunables (overridable via config).
@@ -834,7 +850,26 @@ run_one_iter() {
       if (( oh_effective_total < oh_outer_max_plus_buffer )); then
         oh_effective_total="$oh_outer_max_plus_buffer"
       fi
-      "$RUNNER_OH" \
+      # LOOP-LEVEL ORACLE PRIME RESCUE on the OH path (2026-06-10 fix). The
+      # python runner gets the rescue via model_arg=$PRIME_MODEL above, but the
+      # OH runner switches conversation profiles by NAME, so it reads the Prime
+      # profile from the OH_RESCUE_PROFILE env var (see ralph_runner_openhands.sh
+      # oh_main §4.6/§4.7.2). Without this export the loop-level rescue was a
+      # silent no-op on production Autopilot — the cheap worker just kept failing
+      # the same task forever. We export it ONLY for a rescue iter, ONLY when a
+      # Prime profile actually resolved; otherwise the env var is unset and the
+      # OH path is byte-for-byte unchanged.
+      local oh_rescue_env=()
+      if [[ "$prime_iter_active" -eq 1 ]]; then
+        if [[ -n "$PRIME_PROFILE_NAME" && "$PRIME_PROFILE_NAME" != "null" ]]; then
+          say "  ⭐ LOOP-LEVEL ORACLE PRIME (OH): running iter $iter_num under Prime profile '$PRIME_PROFILE_NAME' (reason: $PRIME_ITER_REASON)"
+          oh_rescue_env=(OH_RESCUE_PROFILE="$PRIME_PROFILE_NAME")
+        else
+          warn "loop-level Prime rescue requested but no oracle_prime.profile_name resolved — OH iter will run as the normal worker (set oracle_prime.profile_name to enable OH rescue)"
+        fi
+      fi
+      env ${oh_rescue_env[@]+"${oh_rescue_env[@]}"} \
+        "$RUNNER_OH" \
         --prompt-file "$prompt_file" \
         --workspace "$PROJECT_ROOT" \
         --idle-timeout-sec "${OH_IDLE_TIMEOUT:-300}" \

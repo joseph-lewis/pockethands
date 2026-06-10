@@ -82,8 +82,18 @@ OH_TURN_MARKER=""            # marker the LAST poll-loop turn ended on (set at e
 OH_PRIME_ENABLED="${OH_PRIME_ENABLED:-false}"     # oracle_prime.enabled (gate)
 OH_PRIME_PROFILE="${OH_PRIME_PROFILE:-}"          # resolved Prime profile NAME (§4.5)
 OH_WORKER_PROFILE="${OH_WORKER_PROFILE:-}"        # Worker profile NAME (for handback)
-OH_PRIME_MAX_ROUNDS="${OH_PRIME_MAX_ROUNDS:-12}"  # hard rounds cap per takeover (§4.3)
+OH_PRIME_MAX_ROUNDS="${OH_PRIME_MAX_ROUNDS:-8}"   # hard rounds cap per takeover (§4.3); 12→8 2026-06-10 (force earlier handback, cheaper)
 OH_PRIME_ROUNDS=0                                  # action rounds counted while Prime drives
+OH_PROGRESS_WS=""                                  # workspace dir for git fingerprint (set in oh_main)
+
+# In-iter Prime takeover telemetry (2026-06-10, Autopilot parity with Homer).
+# Homer surfaces in-iter SPIRAL / PROGRESS-STALL takeovers in its GUI portal via
+# a SQLite `rescues` ledger. Autopilot has no such ledger — its only status
+# surface is `state.json`, read by ralph_supervisor.get_status() → the GoCode
+# app. So we persist per-kind takeover counters into state.json here; the server
+# exposes them so the app CAN show "Prime stepped in N times" (parity with
+# Homer's portal). Without this, in-iter takeovers were invisible end-to-end.
+OH_STATE_FILE=""                                   # .ralph/state.json (set in oh_main)
 
 # jq projection: for each agent ActionEvent emit "<id>\001<tool>|<key>" in
 # arrival order. Signature per §4.1: file tools → (tool, path); shell → (tool,
@@ -106,6 +116,51 @@ OH_SPIRAL_JQ='
     ) as $key
   | select($tool != "" and $key != "")
   | ((.id // .event_id // "") | tostring) + "" + $tool + "|" + $key'
+
+# -------- Semantic progress-stall detection (2026-06-10, ported from Homer) ----
+# OH_SPIRAL_JQ catches the SAME action repeated N times. It does NOT catch a
+# "semantic spiral": the worker makes lots of DIFFERENT tool calls round after
+# round but never actually changes the repo (no git delta) and never makes a
+# real external interaction (no MCP/Marionette call). That is the failure mode
+# the user hit on the emulator task. We detect it with a cheap git-worktree
+# fingerprint checked across poll rounds: if OH_PROGRESS_STALL_ROUNDS consecutive
+# poll rounds carry agent actions but the worktree fingerprint never changes AND
+# no MCP tool fired, inject a one-shot "you're not making progress" advisory (or,
+# when Prime is enabled, hand to Prime exactly like a same-action spiral).
+# If the env provides OH_PROGRESS_STALL_ROUNDS, honor it AND pin it (a test seam)
+# so oh_main's config read doesn't clobber it.
+if [[ -n "${OH_PROGRESS_STALL_ROUNDS:-}" ]]; then OH_PROGRESS_STALL_ROUNDS_ENV_SET=1; fi
+OH_PROGRESS_STALL_ROUNDS="${OH_PROGRESS_STALL_ROUNDS:-4}"   # action rounds w/ no git/MCP delta
+OH_PROGRESS_LAST_FP=""        # last git-worktree fingerprint observed
+OH_PROGRESS_STALL_COUNT=0     # consecutive action-bearing rounds with no progress
+OH_PROGRESS_INJECTED=0        # 1 once we've advised this iter (advise once)
+
+# OH_PROGRESS_JQ: classify ANY agent ActionEvent (broad — includes MCP/Marionette
+# tools that OH_SPIRAL_JQ deliberately drops because they carry no stable spiral
+# key). Used ONLY for "did the agent DO anything this round" + MCP-as-progress,
+# NOT for spiral keying. Emits one line per agent ActionEvent: "mcp" or "other".
+OH_PROGRESS_JQ='
+  (.items // .events // [])[]
+  | select((.source // "") == "agent" and (.kind // "") == "ActionEvent")
+  | ((.tool_name // .tool // "") | tostring | ascii_downcase) as $tool
+  | (if ($tool | test("mcp|marionette|playwright|browser|firebase|supabase|obsidian|sentinel")) then "mcp" else "other" end)'
+
+# oh_worktree_fingerprint <workspace>: cheap hash of the git working-tree state,
+# or empty on any error (non-git dir / no git). Mirrors Homer's _worktree_fingerprint.
+oh_worktree_fingerprint() {
+  local ws="$1" out
+  command -v git >/dev/null 2>&1 || { printf ''; return 0; }
+  out="$( { cd "$ws" 2>/dev/null && { git status --porcelain 2>/dev/null; git diff --stat 2>/dev/null; }; } | cksum 2>/dev/null)"
+  printf '%s' "$out"
+}
+
+# oh_progress_reset: clear the semantic-stall tracker (start of iter / after a
+# takeover-handback, so Prime's work doesn't count against the worker).
+oh_progress_reset() {
+  OH_PROGRESS_LAST_FP=""
+  OH_PROGRESS_STALL_COUNT=0
+  OH_PROGRESS_INJECTED=0
+}
 
 # Anchored marker regex. Markers must be on their OWN line, as the LAST
 # non-empty line of the assistant output. Includes the RALPH_ORACLE_* family
@@ -438,23 +493,52 @@ oh_prime_advisory() {
   oh_spiral_reset
 }
 
-# oh_prime_takeover <base> <conv_id> <prime_profile> <signature>: switch the
-# conversation to the Prime profile, inject the takeover briefing, suspend
+# oh_bump_takeover <kind>: atomically increment the per-kind in-iter Prime
+# takeover counter in state.json (kind ∈ spiral|progress_stall), plus a combined
+# total. Mirrors Homer's `rescues` ledger as the data source the GoCode app can
+# read via ralph_supervisor.get_status(). Best-effort: a missing/locked/invalid
+# state.json is tolerated (the counter is telemetry, never load-bearing). Keys:
+#   prime_takeovers_total, prime_takeovers_spiral, prime_takeovers_progress_stall
+oh_bump_takeover() {
+  local kind="${1:-in_iter}" key tmp
+  [[ -n "$OH_STATE_FILE" && -f "$OH_STATE_FILE" ]] || return 0
+  case "$kind" in
+    spiral)         key="prime_takeovers_spiral" ;;
+    progress_stall) key="prime_takeovers_progress_stall" ;;
+    *)              key="prime_takeovers_other" ;;
+  esac
+  command -v jq >/dev/null 2>&1 || return 0
+  tmp="$(mktemp 2>/dev/null)" || return 0
+  if jq --arg k "$key" \
+        '(.[$k] // 0) as $c | .[$k] = ($c + 1)
+         | (.prime_takeovers_total // 0) as $t | .prime_takeovers_total = ($t + 1)' \
+        "$OH_STATE_FILE" >"$tmp" 2>/dev/null && [[ -s "$tmp" ]]; then
+    mv "$tmp" "$OH_STATE_FILE"
+  else
+    rm -f "$tmp" 2>/dev/null
+  fi
+  return 0
+}
+
+# oh_prime_takeover <base> <conv_id> <prime_profile> <signature> [kind]: switch
+# the conversation to the Prime profile, inject the takeover briefing, suspend
 # detection. On a switch_profile error, degrade to the advisory (§4.4) and
-# return 1. On success return 0 with OH_PRIME_ACTIVE=1.
+# return 1. On success return 0 with OH_PRIME_ACTIVE=1. `kind` (spiral|
+# progress_stall) drives the state.json takeover counter (2026-06-10).
 oh_prime_takeover() {
-  local base="$1" conv_id="$2" prime="$3" sig="$4" briefing
+  local base="$1" conv_id="$2" prime="$3" sig="$4" kind="${5:-spiral}" briefing
   if ! oh_switch_profile "$base" "$conv_id" "$prime"; then
     log "takeover switch_profile failed — degrading to advisory"
     oh_prime_advisory "$base" "$conv_id" "$sig"
     return 1
   fi
-  briefing="You are now in control of this conversation. The previous (cheaper) worker model spiralled — it repeated the same action ($sig) ${OH_SPIRAL_THRESHOLD}+ times with no progress. Find the REAL root cause: it is almost certainly a different command/flag/env or a wholly different approach, NOT another identical edit. Make the fix, verify it, and only then output the sentinel on its own line: RALPH_PRIME_HANDBACK: <one-line summary of what you fixed>."
+  briefing="You are now in control of this conversation. The previous (cheaper) worker model got stuck ($sig) — repeating actions or running tools with no real progress. SCOPE DISCIPLINE: you are an EXPENSIVE model on a SHORT leash. Do the MINIMUM to break THIS specific blocker, then hand back IMMEDIATELY — do NOT try to finish the whole task, that is the cheap worker's job. Find the REAL root cause (almost always a different command/flag/env or a wholly different approach, NOT another identical edit), apply the smallest fix that unblocks, verify it works, then the MOMENT the worker can take the next concrete step, output the sentinel on its own line: RALPH_PRIME_HANDBACK: <one-line summary of what you fixed + the worker's next step>. You have a hard budget of ${OH_PRIME_MAX_ROUNDS} rounds but the GOAL is to use as FEW as possible (ideally 2-4). Every round you hold control is expensive — hand back early, do not keep working just because rounds remain."
   oh_post_turn "$base" "$conv_id" "$briefing" || true
   OH_PRIME_ACTIVE=1
   OH_PRIME_ROUNDS=0
   OH_SPIRAL_DECLARED=0
-  log "Oracle Prime takeover: switched to '$prime'; in-iter detection suspended"
+  oh_bump_takeover "$kind"   # surface this in-iter takeover to state.json (2026-06-10)
+  log "Oracle Prime takeover ($kind): switched to '$prime'; in-iter detection suspended"
   return 0
 }
 
@@ -470,8 +554,75 @@ oh_prime_handback() {
   OH_PRIME_ACTIVE=0
   OH_PRIME_ROUNDS=0
   oh_spiral_reset
+  oh_progress_reset
   log "Oracle Prime handback: switched back to '$worker'; in-iter detection re-enabled"
   return 0
+}
+
+# oh_progress_feed <events_json> <workspace>: fold a fetched events blob into the
+# semantic progress-stall tracker (2026-06-10). Returns 0 (and sets
+# OH_PROGRESS_STALL_COUNT >= OH_PROGRESS_STALL_ROUNDS) when the worker has run
+# OH_PROGRESS_STALL_ROUNDS action-bearing rounds in a row with NO git-worktree
+# change and NO MCP/Marionette tool call — i.e. it is busy but going nowhere.
+# Returns 1 otherwise. Progress on EITHER axis (git delta OR an MCP call) resets
+# the counter, so legitimate E2E work (Marionette screenshots, no git change) is
+# never falsely flagged, and a real edit (git delta, no MCP) is never flagged.
+oh_progress_feed() {
+  local events="$1" ws="$2" actions mcp_hits fp
+  # Did this round contain any agent action at all? (broad — includes MCP.)
+  actions="$(printf '%s' "$events" | jq -r "$OH_PROGRESS_JQ" 2>/dev/null | grep -c .)"
+  [[ "$actions" =~ ^[0-9]+$ ]] || actions=0
+  (( actions == 0 )) && return 1   # a quiet round (no actions) is not a stall round
+  # MCP / external-tool progress this round?
+  mcp_hits="$(printf '%s' "$events" | jq -r "$OH_PROGRESS_JQ" 2>/dev/null | grep -c '^mcp$')"
+  [[ "$mcp_hits" =~ ^[0-9]+$ ]] || mcp_hits=0
+  # Git-worktree progress since we last looked?
+  fp="$(oh_worktree_fingerprint "$ws")"
+  if [[ -z "$OH_PROGRESS_LAST_FP" ]]; then
+    OH_PROGRESS_LAST_FP="$fp"   # first observation — establish baseline, no verdict
+    return 1
+  fi
+  if (( mcp_hits > 0 )) || [[ "$fp" != "$OH_PROGRESS_LAST_FP" ]]; then
+    # Real progress on at least one axis → reset the stall run.
+    OH_PROGRESS_LAST_FP="$fp"
+    OH_PROGRESS_STALL_COUNT=0
+    return 1
+  fi
+  # Action-bearing round, but no git change and no MCP call → a stall round.
+  OH_PROGRESS_STALL_COUNT=$(( OH_PROGRESS_STALL_COUNT + 1 ))
+  if (( OH_PROGRESS_STALL_COUNT >= OH_PROGRESS_STALL_ROUNDS )); then
+    log "semantic progress stall: ${OH_PROGRESS_STALL_COUNT} action rounds with no git/MCP delta (>= ${OH_PROGRESS_STALL_ROUNDS})"
+    return 0
+  fi
+  return 1
+}
+
+# oh_progress_advisory <base> <conv_id>: the no-progress nudge (used when Prime
+# is disabled/unresolved). Injects a one-shot "you're busy but not changing
+# anything" user-turn, then marks injected so we advise once per iter.
+oh_progress_advisory() {
+  local base="$1" conv_id="$2" msg
+  msg="You have made several tool calls in a row but the repository has not changed and you have not interacted with any app/emulator (no MCP tool call). You are busy but not making progress. STOP repeating your current approach: re-read the task, check whether a build/command actually needs to run, fix the real blocker (a different command, flag, environment, or a fresh connection), and then make a concrete change. If you are blocked on something a human must resolve, emit RALPH_QUESTION with the specific blocker."
+  oh_post_turn "$base" "$conv_id" "$msg" || true
+  OH_PROGRESS_INJECTED=1
+  OH_PROGRESS_STALL_COUNT=0
+}
+
+# oh_progress_on_stall <base> <conv_id>: decide what to do when a semantic stall
+# is declared. Hand to Prime when enabled AND a Prime profile resolves (same as a
+# same-action spiral); otherwise the one-shot advisory. Advises at most once per
+# iter when Prime is unavailable, to avoid nagging every round.
+oh_progress_on_stall() {
+  local base="$1" conv_id="$2"
+  if [[ "$OH_PRIME_ENABLED" == "true" && -n "$OH_PRIME_PROFILE" && "$OH_PRIME_PROFILE" != "null" ]]; then
+    oh_prime_takeover "$base" "$conv_id" "$OH_PRIME_PROFILE" "no git/MCP progress for ${OH_PROGRESS_STALL_ROUNDS} action rounds" "progress_stall" || true
+    oh_progress_reset
+  elif (( OH_PROGRESS_INJECTED == 0 )); then
+    log "semantic stall declared but Prime disabled/unresolved — one-shot advisory"
+    oh_progress_advisory "$base" "$conv_id"
+  else
+    OH_PROGRESS_STALL_COUNT=0   # already advised this iter; just reset and keep going
+  fi
 }
 
 # oh_prime_on_spiral <base> <conv_id> <signature>: decide what to do when a
@@ -480,7 +631,7 @@ oh_prime_handback() {
 oh_prime_on_spiral() {
   local base="$1" conv_id="$2" sig="$3"
   if [[ "$OH_PRIME_ENABLED" == "true" && -n "$OH_PRIME_PROFILE" && "$OH_PRIME_PROFILE" != "null" ]]; then
-    oh_prime_takeover "$base" "$conv_id" "$OH_PRIME_PROFILE" "$sig" || true
+    oh_prime_takeover "$base" "$conv_id" "$OH_PRIME_PROFILE" "$sig" "spiral" || true
   else
     log "spiral declared but Prime disabled/unresolved — advisory fallback"
     oh_prime_advisory "$base" "$conv_id" "$sig"
@@ -714,6 +865,12 @@ oh_poll_loop() {
       elif [[ "$OH_SPIRAL_DECLARED" != "1" ]]; then
         if oh_spiral_feed "$events"; then
           oh_prime_on_spiral "$base" "$conv_id" "$OH_SPIRAL_LAST_SIG"
+        # Semantic progress-stall (2026-06-10): only check when no same-action
+        # spiral fired this round (a same-action spiral is the stronger signal
+        # and already handled). Catches "busy but going nowhere" — lots of
+        # DIFFERENT actions, no git change, no MCP call.
+        elif oh_progress_feed "$events" "$OH_PROGRESS_WS"; then
+          oh_progress_on_stall "$base" "$conv_id"
         fi
       fi
 
@@ -759,7 +916,18 @@ oh_main() {
   jwt_env="$(jq -r '.runner.openhands.jwt_env // "RALPH_OH_JWT"' "$CONFIG")"
   sys_suffix="$(jq -r '.runner.openhands.system_message_suffix // empty' "$CONFIG")"
   state_file="$WORKSPACE/.ralph/state.json"
+  OH_STATE_FILE="$state_file"   # in-iter takeover counters write here (2026-06-10)
   [[ "$poll" =~ ^[0-9]+$ ]] || poll=2
+
+  # Workspace for the semantic progress-stall git fingerprint (2026-06-10).
+  OH_PROGRESS_WS="$WORKSPACE"
+  # Semantic-stall threshold: action rounds with no git/MCP delta before we act.
+  # Reads oracle_prime.progress_stall_rounds (// 4), env override still wins for tests.
+  if [[ -z "${OH_PROGRESS_STALL_ROUNDS_ENV_SET:-}" ]]; then
+    OH_PROGRESS_STALL_ROUNDS="$(jq -r '.oracle_prime.progress_stall_rounds // 4' "$CONFIG" 2>/dev/null)"
+    [[ "$OH_PROGRESS_STALL_ROUNDS" =~ ^[0-9]+$ ]] || OH_PROGRESS_STALL_ROUNDS=4
+    (( OH_PROGRESS_STALL_ROUNDS < 2 )) && OH_PROGRESS_STALL_ROUNDS=2
+  fi
 
   # In-iter spiral threshold (§4.1/§6). Default 3; clamp to a min of 2 so an
   # edit-twice-in-a-row never trips it. Absent on configs that predate Oracle
@@ -768,6 +936,7 @@ oh_main() {
   [[ "$OH_SPIRAL_THRESHOLD" =~ ^[0-9]+$ ]] || OH_SPIRAL_THRESHOLD=3
   (( OH_SPIRAL_THRESHOLD < 2 )) && OH_SPIRAL_THRESHOLD=2
   oh_spiral_reset
+  oh_progress_reset
 
   # Oracle Prime takeover/handback config (§4.2/§4.3/§6, T5). Capture the Worker
   # profile NAME NOW — `prof` is resolved to a full model string below, but
@@ -792,8 +961,8 @@ oh_main() {
   OH_PRIME_ENABLED="$(jq -r '.oracle_prime.enabled // false' "$CONFIG" 2>/dev/null)"
   [[ "$OH_PRIME_ENABLED" == "true" ]] || OH_PRIME_ENABLED="false"
   OH_PRIME_PROFILE="$(jq -r '.oracle_prime.profile_name // empty' "$CONFIG" 2>/dev/null)"
-  OH_PRIME_MAX_ROUNDS="$(jq -r '.oracle_prime.prime_max_rounds // 12' "$CONFIG" 2>/dev/null)"
-  [[ "$OH_PRIME_MAX_ROUNDS" =~ ^[0-9]+$ ]] || OH_PRIME_MAX_ROUNDS=12
+  OH_PRIME_MAX_ROUNDS="$(jq -r '.oracle_prime.prime_max_rounds // 8' "$CONFIG" 2>/dev/null)"
+  [[ "$OH_PRIME_MAX_ROUNDS" =~ ^[0-9]+$ ]] || OH_PRIME_MAX_ROUNDS=8
   OH_PRIME_ACTIVE=0
   OH_PRIME_ROUNDS=0
 
@@ -906,6 +1075,7 @@ print(m)
       fi
       # Reset per-turn spiral/wedge accounting so the fallback gets a clean slate.
       oh_spiral_reset
+      oh_progress_reset
       OH_TURN_MARKER=""
       oh_poll_loop "$base" "$conv_id" "$poll" "$IDLE_TIMEOUT" "$TOTAL_TIMEOUT" "$_next"
     done

@@ -243,6 +243,46 @@ def test_get_status_current_iter_fields_with_extensions(tmp_path):
     assert status['tracker_total'] == 9
 
 
+def test_get_status_surfaces_initer_prime_takeover_counts(tmp_path):
+    """In-iter Prime takeover counters from state.json (written by the OH runner)
+    must surface in /status so the GoCode app can show "Prime stepped in N times"
+    — the Autopilot parity for Homer's GUI rescue panel (2026-06-10)."""
+    root = tmp_path / 'projects'
+    ws = _make_project(root, 'p')
+    ralph = ws / '.ralph'
+    _write_json(ralph / 'state.json', {
+        'status': 'running', 'current_iter': 2, 'total_iters_run': 1,
+        'prime_takeovers_total': 5,
+        'prime_takeovers_spiral': 2,
+        'prime_takeovers_progress_stall': 3,
+    })
+    _write_json(ralph / 'config.json', {'loop': {}})
+
+    sup = RalphSupervisor(root, clock=lambda: 1000.0)
+    status = sup.get_status('p')
+
+    assert status['prime_takeovers_total'] == 5
+    assert status['prime_takeovers_spiral'] == 2
+    assert status['prime_takeovers_progress_stall'] == 3
+
+
+def test_get_status_prime_takeover_counts_default_zero(tmp_path):
+    """Loops that predate the OH runner change have no takeover keys in
+    state.json — the fields must default to 0, never KeyError/None."""
+    root = tmp_path / 'projects'
+    ws = _make_project(root, 'p')
+    ralph = ws / '.ralph'
+    _write_json(ralph / 'state.json', {'status': 'running', 'current_iter': 1})
+    _write_json(ralph / 'config.json', {'loop': {}})
+
+    sup = RalphSupervisor(root, clock=lambda: 1000.0)
+    status = sup.get_status('p')
+
+    assert status['prime_takeovers_total'] == 0
+    assert status['prime_takeovers_spiral'] == 0
+    assert status['prime_takeovers_progress_stall'] == 0
+
+
 def test_get_status_hang_budget_respects_cap_and_overrides(tmp_path):
     root = tmp_path / 'projects'
     ws = _make_project(root, 'p')

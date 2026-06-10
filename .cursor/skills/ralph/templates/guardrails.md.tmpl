@@ -39,3 +39,26 @@
 - If you spiral — repeat the same tool/command on the same target 3× in a row, OR the same task fails/hangs 3 iterations running — a stronger **Oracle Prime** model may take over this conversation (in-iteration) or drive a whole rescue iteration (loop-level).
 - When you see a **takeover briefing** ("you are now in control… the worker was stuck repeating X"), YOU are Oracle Prime: find the REAL root cause (a different flag/env/command — not another identical edit), fix it, verify, then output `RALPH_PRIME_HANDBACK: <one-line summary>` when the blocker is resolved.
 - When you see a **resume briefing** (control handed back to the Worker, summarizing what Prime changed + the next concrete step), follow it: continue from Prime's fix — do NOT undo it or restart the old failing approach.
+
+## Semantic progress stall — busy but going nowhere
+- It is NOT enough to keep calling tools. If you make several tool calls in a row but the repository does not change (no git diff) and you do not interact with the app/emulator (no MCP/Marionette tool call), the loop treats that as a **semantic stall** — you are busy but not making progress — and will either inject a "reconsider your approach" advisory or hand control to Oracle Prime.
+- When you get a no-progress advisory: STOP repeating your current approach. Re-read the task, check whether a build/command actually needs to run, and fix the REAL blocker (a different command, flag, environment, or a fresh connection) so your NEXT action produces an observable change (a git edit or a successful MCP call). If a human must resolve it, emit `RALPH_QUESTION` with the specific blocker.
+
+## STANDING RULE — Flutter emulator E2E: ALWAYS connect to a FRESH VM Service URI
+
+Added 2026-06-10 after the marionette "works once, fails to reconnect" bug. Root cause: a Flutter app's **VM Service URI changes every time the app (re)starts** — every `flutter run`, hot restart, or rebuild mints a NEW `ws://127.0.0.1:<port>/<token>/ws`. Marionette holds a STATEFUL websocket to ONE URI (it has no auto-reconnect: `connect()` either succeeds or throws). So the classic failure is: connect works the FIRST time, then a later iter (or a rebuild) reuses a STALE URI from a previous session → `SEVERE Failed to connect to VM service`, and the agent loops forever "connecting."
+
+**Hard rules — follow these EXACTLY for any marionette / Flutter-emulator E2E:**
+
+1. **NEVER reuse a VM URI from a previous iteration, your memory, or a stale file.** The URI from iter N is almost always dead by iter N+1.
+2. **Source the URI FRESH, right before `marionette__connect`, from the live flutter-run log.** The build script writes it to `/tmp/marionette_vm_uri.txt` (and the detached rebuild writes its log to `.ralph/flutter-run.log`). Read it at connect-time:
+   ```bash
+   # Prefer the most-recently-written ws:// URI from the LIVE run log:
+   grep -oE 'ws://127\.0\.0\.1:[0-9]+/[^[:space:]]+/ws' .ralph/flutter-run.log | tail -1
+   # …or the sink file the run script maintains:
+   cat /tmp/marionette_vm_uri.txt
+   ```
+   Use that exact value in `marionette__connect({"uri": "<fresh ws://…>"})`.
+3. **On ANY marionette call failure** (`Failed to connect`, `Not connected to any app`, RPC error, or a call that hangs): call `marionette__disconnect`, re-read the FRESH URI per rule 2, then `marionette__connect` again. Do this AT MOST twice; if it still fails, the app process is dead — restart it (detached `flutter run`) and continue NEXT iter once the log shows a fresh `Dart VM Service ... available at`.
+4. **Confirm the app is actually alive before connecting:** `pgrep -f 'flutter run'` should return a PID, and the log's LAST `Dart VM Service` line is the current session. If the newest URI in the log doesn't match the one you're about to use, you're holding a stale URI — re-read.
+5. **One live flutter-run at a time.** Don't start a second `flutter run` while the first is alive — that mints a second URI and guarantees stale-URI confusion. Kill the old one first (or attach to the existing one).

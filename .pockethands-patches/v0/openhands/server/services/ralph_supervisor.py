@@ -468,6 +468,18 @@ class RalphSupervisor:
             # shows the SPECIFIC pause reason ("context too long for cp/claude-…")
             # rather than a bare "paused". ``None`` until a block has occurred.
             'last_block_reason': state.get('last_block_reason'),
+            # In-iter Oracle-Prime takeover counters (2026-06-10). The OH runner
+            # (`ralph_runner_openhands.sh`) persists these into state.json each
+            # time a semantic SPIRAL or PROGRESS-STALL detector escalates an
+            # iteration to the Prime profile mid-run. They are the Autopilot
+            # parity for Homer's GUI "Prime takeovers" panel: without surfacing
+            # them here the app could never show "Prime stepped in N times".
+            # Absent on loops that predate the runner change → default 0.
+            'prime_takeovers_total': int(state.get('prime_takeovers_total', 0) or 0),
+            'prime_takeovers_spiral': int(state.get('prime_takeovers_spiral', 0) or 0),
+            'prime_takeovers_progress_stall': int(
+                state.get('prime_takeovers_progress_stall', 0) or 0
+            ),
         }
         payload.update(iter_fields)
         return payload

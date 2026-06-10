@@ -45,6 +45,16 @@ A Ralph loop's `.ralph/config.json` → `runner.kind` selects how each iteration
 - **`python`** — calls an OpenAI-compatible `/chat/completions` endpoint directly. No MCPs, no skills — a thin chat-completions wrapper.
 - **`openhands-conversation`** — drives each iter as a user-turn into a per-user, server-managed OpenHands conversation, using the user's active `LlmProfile` (any model OpenHands supports — OpenAI, Google, Groq, OpenRouter, Ollama, etc.). Runs inside the user's existing JWT-isolated docker sandbox with their per-user MCP set; no `claude` binary, no tmux, no Anthropic credentials required. Its default model is the per-user **"Default Ralph Wiggums Loop Model"** setting (LLM Profiles screen). See `.ralph/prd.md` (POCKETHANDS_RALPH_MULTI_MODEL_RUNNER).
 
+### ⚠️ GoCode "Autopilot" in production = `openhands-conversation` (NOT tmux)
+
+**Do not assume Autopilot is the `claude-tmux` runner.** "Autopilot" is the user-facing name for a **Ralph** loop launched from the GoCode phone app. In production it runs on the WSL server via the **`openhands-conversation`** runner, per-user JWT-isolated in docker, driven by the user's **BYO LLM profiles** — the user picks which profile is the **Worker / Oracle / Prime** plus per-role **cascade fallbacks** (all on the LLM Profiles screen). The app can be closed; the loop keeps running server-side. `claude-tmux` is a **Mac-only operator/dev** runner — any `claude-tmux` configs you find on WSL (e.g. `.ralph.flutter-done`, `.ralph-*stale-cleanup*`) are stale archives, NOT production. Wire identifiers stay `ralph` everywhere (`/api/v1/ralph/*`, runner kinds, prefs keys) even though the UI says "Autopilot" (see `GOCODE_UNIFIED_CHAT_AND_AUTOPILOT_PRD_2026-06-02.md`).
+
+**Where Autopilot's loop logic actually lives (so you edit the right file):**
+- `_loop_inner.sh` (shared ralph+homer+autopilot, prefix auto-detected) owns **loop-level** Oracle-Prime rescue + same-task-hang/consecutive-failure escalation + the runner-kind dispatch.
+- `ralph_runner_openhands.sh` is the production worker driver. Its `oh_poll_loop` is an in-process poll loop over the OpenHands conversation **event stream** — that is where in-iter spiral detection, Prime takeover/handback, the worker cascade, AND the semantic progress-stall / MCP-as-progress detectors live (NOT in a python round-loop; `homer_runner.py` does NOT exist on the Ralph/Autopilot side).
+- `ralph_answer_question.sh` already auto-applies oracle guardrail lessons to `.ralph/guardrails.md` (T15 `RALPH_ORACLE_GUARDRAIL_LESSON:` sentinel).
+- **File-lineage gotcha:** the Mac *global* `~/.cursor/skills/ralph/` copies of `ralph_runner_openhands.sh` + `ralph_answer_question.sh` are thin/old **stubs**. The **project-local** `OpenHandApp/.cursor/skills/ralph/scripts/*` copies are the production lineage (byte-identical to WSL `/home/claude/openhands-ralph/bin/`). `_loop_inner.sh` has **diverged** across all installs since the 2026-06-03 "unified loop" snapshot — apply targeted patches, never whole-file copy. Full write-up: `docs/AUTOPILOT_RESILIENCE_PORT_FROM_HOMER_2026-06-10.md`.
+
 ## Where the agent-config conventions live
 
 - Project rules (auto-loaded per conversation): `pockethands/.openhands/microagents/*.md` (created in Phase B of the agent provisioning plan).
