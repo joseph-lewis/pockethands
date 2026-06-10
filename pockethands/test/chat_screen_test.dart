@@ -34,6 +34,7 @@ import 'package:pockethands/features/conversations/chat_screen.dart';
 import 'package:pockethands/features/conversations/event.dart';
 import 'package:pockethands/features/conversations/events_service.dart';
 import 'package:pockethands/features/conversations/message_bubble.dart';
+import 'package:pockethands/features/conversations/question_card.dart';
 import 'package:pockethands/features/conversations/repo_identity.dart';
 import 'package:pockethands/features/conversations/status_pill.dart';
 
@@ -714,6 +715,103 @@ void main() {
       await tester.pump();
 
       expect(find.text('first message ever'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'the bottom-anchor scroll refactor does NOT regress the inline '
+        'question card, the pending bar, or the composer (PRD §2.1 acceptance)',
+        (tester) async {
+      // PRD §2.1 acceptance: "No regression to the question card, pending bar,
+      // or composer." Deliverable 1 converted `_MessageList` into a stateful
+      // ScrollController widget with a one-shot bottom anchor + auto-stick.
+      // The QuestionCard is rendered INSIDE `_MessageList.itemBuilder` (the
+      // most at-risk surface — it lives in the refactored list), while the
+      // PendingMessagesBar and Composer are siblings mounted ABOVE the list in
+      // the body Column. This regression test pins that all three still render
+      // and behave after the scroll refactor.
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      // A small backlog: two plain messages bracketing an inline question
+      // round. Few enough rows that none are culled by the lazy ListView, so
+      // the question card is guaranteed in the tree regardless of where the
+      // one-shot bottom anchor lands.
+      final adapter = _FakeAdapter(
+        statusCode: 200,
+        body: <Map<String, Object?>>[
+          {
+            'id': 'evt-1',
+            'kind': 'message',
+            'role': 'user',
+            'content': 'before the question',
+            'timestamp': '2024-01-02T03:04:05Z',
+          },
+          {
+            // Inline `pockethands.question.v1` round carried on the event row
+            // itself — the direct-probe shape `_extractQuestionRound` detects.
+            'id': 'evt-q',
+            'kind': 'message',
+            'timestamp': '2024-01-02T03:04:06Z',
+            'schema': 'pockethands.question.v1',
+            'round_id': 'qr_regression',
+            'origin': 'agent_clarify',
+            'conversation_id': 'conv-1',
+            'questions': <Map<String, Object?>>[
+              {
+                'id': 'q1',
+                'header': 'Pick',
+                'prompt': 'Which path forward?',
+                'multiSelect': false,
+                'options': <Map<String, Object?>>[
+                  {'id': 'a', 'label': 'Option A'},
+                  {'id': 'b', 'label': 'Option B'},
+                ],
+              },
+            ],
+          },
+          {
+            'id': 'evt-2',
+            'kind': 'message',
+            'role': 'assistant',
+            'content': 'after the question',
+            'timestamp': '2024-01-02T03:04:07Z',
+          },
+        ],
+      );
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      // Question card still renders inline within the refactored _MessageList,
+      // with its prompt + options + stable key intact.
+      expect(find.byType(QuestionCard), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('question-card-qr_regression')),
+        findsOneWidget,
+      );
+      expect(find.text('Which path forward?'), findsOneWidget);
+      expect(find.text('Option A'), findsOneWidget);
+
+      // Composer still renders below the list.
+      expect(find.byType(Composer), findsOneWidget);
+
+      // Pending bar: absent while the queue is empty (its documented
+      // self-hide), then appears the moment a message is queued — proving the
+      // sibling bar is untouched by the scroll refactor.
+      expect(find.byType(PendingMessagesBar), findsNothing);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatScreen)),
+      );
+      container
+          .read(chatEventsControllerProvider('conv-1').notifier)
+          .addPendingMessage('queued while busy');
+      await tester.pump();
+      expect(find.byType(PendingMessagesBar), findsOneWidget);
+      expect(find.text('1 queued — agent is busy'), findsOneWidget);
+
       expect(tester.takeException(), isNull);
     });
 
