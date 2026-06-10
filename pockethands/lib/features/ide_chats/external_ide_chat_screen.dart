@@ -537,7 +537,22 @@ class _IdeChatMarkdown extends StatelessWidget {
       h6: bodyStyle.copyWith(fontWeight: FontWeight.bold),
       em: bodyStyle.copyWith(fontStyle: FontStyle.italic),
       strong: bodyStyle.copyWith(fontWeight: FontWeight.bold),
-      blockquote: bodyStyle.copyWith(color: textColor.withValues(alpha: 0.85)),
+      // Blockquote: readable, lightly tinted callout with a left accent
+      // bar — NOT flutter_markdown's harsh default blue box. Text colour
+      // stays at the bubble's foreground so it's legible on any bubble bg.
+      blockquote: bodyStyle.copyWith(
+        color: textColor.withValues(alpha: 0.92),
+        height: 1.4,
+      ),
+      blockquoteDecoration: BoxDecoration(
+        color: textColor.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(8),
+        border: Border(
+          left: BorderSide(color: scheme.primary, width: 3),
+        ),
+      ),
+      blockquotePadding:
+          const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       a: bodyStyle.copyWith(
         color: scheme.primary,
         decoration: TextDecoration.underline,
