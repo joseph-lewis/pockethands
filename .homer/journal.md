@@ -68,3 +68,13 @@
 - Commit: <sha or "none">
 - Notes: <one line, optional>
 ```
+
+### iter-020 @ 2026-06-10 01:42
+- Task picked: T1.4 — LLM-Profiles menu restructure (Autopilot models sub-page, On-device item, Sentinel, cloud profiles)
+- Result: success
+- Tests: pass (default_ralph_runner_profile_tile_test.dart all 13 pass; 22 pre-existing failures in other suites unchanged)
+- Lint: pass (No issues found)
+- Sentinel: skipped
+- Files changed: autopilot_models_screen.dart (new), llm_profiles_screen.dart (restructure), app.dart (route registration), default_ralph_runner_profile_tile_test.dart (test assertion fixes)
+- Commit: 0e28299a
+- Notes: T1.4 implementation complete. Oracle Prime fixed 2 failing test assertions (T8-P3, T8-P5) that were expecting wrong counts due to snappy-save _force field writes. Menu ordering verified: Autopilot models (sub-page) → On-device models → Sentinel → cloud profiles. All Keys added for E2E (llm-profiles-autopilot-models, llm-profiles-on-device-models, autopilot-models-screen). Route registered. flutter analyze clean. Ready for T1-SMOKE and T1-E2E gates.
