@@ -57,6 +57,7 @@ class GitBar extends StatelessWidget {
     required this.composerActive,
     required this.hasRepo,
     this.canReviewMerge = false,
+    this.showPull = true,
     this.showPush = true,
     this.busy = false,
     this.onPull,
@@ -76,6 +77,12 @@ class GitBar extends StatelessWidget {
   /// Whether the conversation has a mergeable `ralph/*` Autopilot branch. Gates
   /// the **Review & Merge** action's visibility (§11.1) — hidden when `false`.
   final bool canReviewMerge;
+
+  /// Whether to render the **Pull** action at all. The local-first new-project
+  /// flow hides Pull until the project has a remote (PRD §2.6 — Pull is hidden
+  /// until a real remote exists); a normal repo keeps it visible. Defaults to
+  /// `true` so existing call-sites are unaffected.
+  final bool showPull;
 
   /// Whether to render the **Push** action at all. The local-first new-project
   /// flow hides Push until the project has files (PRD §2.6 — never push an empty
@@ -147,16 +154,17 @@ class GitBar extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          _action(
-            context,
-            key: kGitBarPullKey,
-            icon: Icons.south,
-            label: 'Pull',
-            tooltip: mutedTooltip,
-            onPressed: enabled ? onPull : null,
-          ),
+          if (showPull)
+            _action(
+              context,
+              key: kGitBarPullKey,
+              icon: Icons.south,
+              label: 'Pull',
+              tooltip: mutedTooltip,
+              onPressed: enabled ? onPull : null,
+            ),
           if (showPush) ...<Widget>[
-            const SizedBox(width: 4),
+            if (showPull) const SizedBox(width: 4),
             _action(
               context,
               key: kGitBarPushKey,
@@ -167,7 +175,7 @@ class GitBar extends StatelessWidget {
             ),
           ],
           if (canReviewMerge) ...<Widget>[
-            const SizedBox(width: 4),
+            if (showPull || showPush) const SizedBox(width: 4),
             _action(
               context,
               key: kGitBarReviewMergeKey,

@@ -420,10 +420,18 @@ class _GitBarHostState extends ConsumerState<GitBarHost> {
         ref.watch(chatLocalGitStatusProvider(_id)).valueOrNull;
     final showPush = hasRemoteRepo || (localStatus?.hasFiles ?? false);
 
+    // Pull visibility (PRD §2.6 — Pull is hidden until a real remote exists). A
+    // normal repo (a real remote identity) always shows Pull. A local-first
+    // project (no remote identity) HIDES Pull until the sandbox has a remote;
+    // while the probe is loading / unavailable it reads as "no remote yet" so a
+    // freshly-init'd local project never flashes a Pull it can't honour.
+    final showPull = hasRemoteRepo || (localStatus?.hasRemote ?? false);
+
     return GitBar(
       composerActive: _composerActive,
       hasRepo: hasRemoteRepo,
       canReviewMerge: _loopFinished,
+      showPull: showPull,
       showPush: showPush,
       busy: _busy,
       onPull: () => unawaited(_pull()),

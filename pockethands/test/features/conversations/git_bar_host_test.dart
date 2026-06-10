@@ -161,7 +161,7 @@ void main() {
     });
 
     testWidgets(
-        'local-first with no files yet: Push is hidden, Pull still mounts',
+        'local-first with no files/remote yet: both Pull and Push are hidden',
         (tester) async {
       final controller = StreamController<bool>.broadcast();
       addTearDown(controller.close);
@@ -176,11 +176,13 @@ void main() {
       await tester.pump(); // resolve repo-identity + local-status futures
 
       expect(find.byKey(kChatGitBarKey), findsOneWidget);
-      expect(find.byKey(kGitBarPullKey), findsOneWidget);
+      // Pull hidden until a remote exists; Push hidden until files exist (§2.6).
+      expect(find.byKey(kGitBarPullKey), findsNothing);
       expect(find.byKey(kGitBarPushKey), findsNothing);
     });
 
-    testWidgets('local-first once files exist: Push appears', (tester) async {
+    testWidgets('local-first once files exist: Push appears (Pull still hidden)',
+        (tester) async {
       final controller = StreamController<bool>.broadcast();
       addTearDown(controller.close);
 
@@ -193,6 +195,27 @@ void main() {
       ));
       await tester.pump();
 
+      expect(find.byKey(kGitBarPushKey), findsOneWidget);
+      // No remote yet → Pull stays hidden (§2.6 — Pull is hidden until a remote).
+      expect(find.byKey(kGitBarPullKey), findsNothing);
+    });
+
+    testWidgets('local-first once a remote exists: Pull appears', (tester) async {
+      final controller = StreamController<bool>.broadcast();
+      addTearDown(controller.close);
+
+      await tester.pumpWidget(_scope(
+        api: _FakeGitOpsApi(),
+        loopActive: controller.stream,
+        settings: const GitPublishSettings(),
+        repo: null,
+        localStatus: const GitLocalStatus(
+            isRepo: true, hasFiles: true, hasRemote: true),
+      ));
+      await tester.pump();
+
+      // A remote now exists → Pull (and Push) are both visible.
+      expect(find.byKey(kGitBarPullKey), findsOneWidget);
       expect(find.byKey(kGitBarPushKey), findsOneWidget);
     });
 

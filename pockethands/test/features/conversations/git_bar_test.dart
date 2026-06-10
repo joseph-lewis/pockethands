@@ -132,6 +132,36 @@ void main() {
       expect(find.byKey(kGitBarPushKey), findsOneWidget);
     });
 
+    testWidgets('showPull=false hides Pull (Push stays); true shows it again',
+        (tester) async {
+      final active = ValueNotifier<bool>(false);
+      addTearDown(active.dispose);
+
+      // Local-first project with no remote yet → Pull hidden, Push still shown
+      // (PRD §2.6 — Pull is hidden until a real remote exists).
+      await tester.pumpWidget(_wrap(GitBar(
+        composerActive: active,
+        hasRepo: false,
+        showPull: false,
+        onPull: () {},
+        onPush: () {},
+      )));
+      await tester.pumpAndSettle();
+      expect(find.byKey(kGitBarPullKey), findsNothing);
+      expect(find.byKey(kGitBarPushKey), findsOneWidget);
+
+      // A remote now exists → Pull appears.
+      await tester.pumpWidget(_wrap(GitBar(
+        composerActive: active,
+        hasRepo: false,
+        showPull: true,
+        onPull: () {},
+        onPush: () {},
+      )));
+      await tester.pumpAndSettle();
+      expect(find.byKey(kGitBarPullKey), findsOneWidget);
+    });
+
     testWidgets('busy disables the actions even with a repo', (tester) async {
       final active = ValueNotifier<bool>(false);
       addTearDown(active.dispose);
