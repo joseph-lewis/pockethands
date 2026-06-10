@@ -24,6 +24,8 @@ import 'package:pockethands/core/auth/account_store.dart';
 import 'package:pockethands/core/auth/github_oauth_service.dart';
 import 'package:pockethands/features/home/home_body.dart';
 import 'package:pockethands/features/home/home_greeting_card.dart';
+import 'package:pockethands/features/conversations/new_chat/new_chat_picker_screen.dart';
+import 'package:pockethands/features/home/home_new_chat_button.dart';
 import 'package:pockethands/features/home/home_screen.dart';
 import 'package:pockethands/features/projects/app_conversation.dart';
 import 'package:pockethands/features/projects/app_conversations_service.dart';
@@ -207,6 +209,36 @@ void main() {
 
       expect(find.byType(ProjectListScreen), findsOneWidget,
           reason: 'CTA must push ProjectListScreen via its routeName');
+    });
+
+    // GOCODE_CHAT_HOME_UX §2.5: tapping the Home "New chat" button pushes
+    // the new-chat picker page (the route registered in app.dart). The back
+    // button then returns to Home.
+    testWidgets('tapping the "New chat" button pushes the new-chat picker',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final api = _StubApiClient(
+        const PingResult(ok: true, statusCode: 200),
+      );
+      await tester.pumpWidget(
+        _harness(store: store, apiClient: api, dio: _stubDio()),
+      );
+      await tester.pumpAndSettle();
+
+      // The button is present in the fixed home chrome and we are NOT yet on
+      // the picker page.
+      final newChatButton = find.byKey(HomeNewChatButton.buttonKey);
+      expect(newChatButton, findsOneWidget);
+      expect(find.byType(NewChatPickerScreen), findsNothing);
+
+      await tester.tap(newChatButton);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NewChatPickerScreen), findsOneWidget,
+          reason: 'New chat button must push NewChatPickerScreen via its '
+              'routeName');
+      expect(find.byKey(NewChatPickerScreen.screenKey), findsOneWidget);
     });
 
     // GOCODE_HOME_UX §2.4 (tracker T01): the home screen carries a

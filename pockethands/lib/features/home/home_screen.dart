@@ -33,6 +33,7 @@ import '../../core/server/server_config.dart';
 import '../../core/widgets/gocode_wordmark.dart';
 import '../../services/push_permission_banner.dart';
 import '../active_runs/active_runs_screen.dart';
+import '../conversations/new_chat/new_chat_picker_screen.dart';
 import '../projects/project_list_screen.dart';
 import '../settings/settings_hub/settings_hub_screen.dart';
 import 'home_body.dart';
@@ -241,42 +242,44 @@ class HomeScreen extends ConsumerWidget {
       // MCPs directly. The FirstSignInBanner widget + its controller still
       // exist (global_mcps_screen still calls markMcpOptedIn()), but nothing
       // mounts the banner anymore so it never renders.
-      body: const Column(
+      body: Column(
         children: [
           // Phase 7: "notifications are off, tap to enable" nudge,
           // shown only after a sign-in whose POST_NOTIFICATIONS prompt
           // was denied. Collapses to nothing otherwise, so it sits
           // unconditionally beneath the first-sign-in banner.
-          PushPermissionBanner(),
+          const PushPermissionBanner(),
           // GOCODE_NOTIFY_ENHANCEMENT §5.1 (T-A6): the "set up phone
           // notifications" funnel card — shown ONLY when the user has 0
           // connected agents (collapses to nothing once paired, or while the
           // count is still loading/errored). Mirrors PushPermissionBanner's
           // self-hiding MaterialBanner style.
-          NotifyHomeSetupCard(),
+          const NotifyHomeSetupCard(),
           // GOCODE_HOME_UX §2.3: the "start of session" greeting header —
           // time-of-day greeting + active chat / project counts. Sits
           // above the work area and recomputes on each visit. Decorative
           // (no tap target); self-hides while signed out.
-          HomeGreetingCard(),
+          const HomeGreetingCard(),
           // GOCODE_HOME_UX §2.7: the Ralph status strip sits between the
           // greeting card and the "Recent chats" section. It tracks the
           // most-recently-active chat's loop and self-hides (zero height)
           // whenever no loop is running — so it only takes vertical space
           // while a Ralph loop is actually live.
-          HomeRalphStrip(),
+          const HomeRalphStrip(),
           // GOCODE_HOME_UX §3.1: the search bar — pinned here in the screen
           // chrome (above the scrollable body) so it stays put while results
           // scroll. Typing publishes to `homeSearchQueryProvider`, which
           // HomeBody watches to swap in the locally fuzzy-filtered results.
-          HomeSearchBar(),
-          // GOCODE_CHAT_HOME_UX §2.4: the "New chat" primary action — pinned
-          // here in the screen chrome, directly below the search bar and above
-          // the recent-chats list (HomeBody). Tapping it opens the new-chat
-          // picker page (§2.5); that page doesn't exist yet, so the tap is a
-          // no-op for now (wired in the next tracker task).
-          HomeNewChatButton(),
-          Expanded(child: HomeBody()),
+          const HomeSearchBar(),
+          // GOCODE_CHAT_HOME_UX §2.4 + §2.5: the "New chat" primary action —
+          // pinned here in the screen chrome, directly below the search bar
+          // and above the recent-chats list (HomeBody). Tapping it pushes the
+          // new-chat picker page (§2.5) so the back button returns to Home.
+          HomeNewChatButton(
+            onPressed: () =>
+                context.pushNamed(NewChatPickerScreen.routeName),
+          ),
+          const Expanded(child: HomeBody()),
         ],
       ),
       // GOCODE_HOME_UX §2.4: a Material 3 NavigationBar replaces the
