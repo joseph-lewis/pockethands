@@ -468,6 +468,18 @@ class RalphSupervisor:
             # shows the SPECIFIC pause reason ("context too long for cp/claude-…")
             # rather than a bare "paused". ``None`` until a block has occurred.
             'last_block_reason': state.get('last_block_reason'),
+            # In-iter Oracle-Prime takeover counters (2026-06-10). The OH runner
+            # (`ralph_runner_openhands.sh`) persists these into state.json each
+            # time a semantic SPIRAL or PROGRESS-STALL detector escalates an
+            # iteration to the Prime profile mid-run. They are the Autopilot
+            # parity for Homer's GUI "Prime takeovers" panel: without surfacing
+            # them here the app could never show "Prime stepped in N times".
+            # Absent on loops that predate the runner change → default 0.
+            'prime_takeovers_total': int(state.get('prime_takeovers_total', 0) or 0),
+            'prime_takeovers_spiral': int(state.get('prime_takeovers_spiral', 0) or 0),
+            'prime_takeovers_progress_stall': int(
+                state.get('prime_takeovers_progress_stall', 0) or 0
+            ),
         }
         payload.update(iter_fields)
         return payload
@@ -674,7 +686,12 @@ class RalphSupervisor:
         prd_path = workspace / _safe_basename(prd_filename)
         prd_path.write_text(prd_markdown, encoding='utf-8')
 
-        worker_profile, oracle_profile, prime_profile = self._resolve_ralph_profiles(
+        (
+            worker_profile,
+            oracle_profile,
+            prime_profile,
+            worker_fallbacks,
+        ) = self._resolve_ralph_profiles(
             user_id, model_override, oracle_model_override, oracle_prime_model_override
         )
         init_argv = self._build_init_argv(
@@ -687,6 +704,7 @@ class RalphSupervisor:
             effective_kind,
             oracle_profile,
             prime_profile,
+            worker_fallbacks,
         )
         init_result = self._run_command(init_argv, workspace, _INIT_TIMEOUT_SEC)
         if init_result.returncode != 0:
@@ -727,8 +745,16 @@ class RalphSupervisor:
         model_override: Optional[str],
         oracle_model_override: Optional[str],
         oracle_prime_model_override: Optional[str] = None,
-    ) -> tuple[Optional[str], Optional[str], Optional[str]]:
-        """Resolve the (worker, oracle, prime) LlmProfile names for ``ralph_init.sh``.
+    ) -> tuple[Optional[str], Optional[str], Optional[str], list[str]]:
+        """Resolve the (worker, oracle, prime, worker_fallbacks) for ``ralph_init.sh``.
+
+        The first three are the per-role PRIMARY LlmProfile names; the fourth is
+        the WORKER fallback cascade (PER_ROLE_CASCADE Phase 2) — the ordered
+        profile names the worker falls through to when its primary errors / can't
+        tool-call. Resolved from the user's ``default_ralph_runner_fallback_profiles``
+        (``[]`` when unset). Oracle/Prime fallback lists are persisted + projected
+        on GET ``/settings`` but their runtime consumption is a fast-follow, so
+        only the worker list is plumbed into the loop here.
 
         WORKER  = explicit ``model_override`` → the user's
                   ``default_ralph_runner_profile`` → ``None`` (init falls back to
@@ -752,12 +778,14 @@ class RalphSupervisor:
         worker = model_override
         oracle = oracle_model_override
         prime = oracle_prime_model_override
-        if user_id and (worker is None or oracle is None or prime is None):
+        worker_fallbacks: list[str] = []
+        if user_id:
             try:
                 from openhands.app_server.ralph_runner_profile import (
                     read_user_default_profile,
                     read_user_oracle_prime_profile,
                     read_user_oracle_profile,
+                    read_user_runner_fallback_profiles,
                 )
 
                 if worker is None:
@@ -772,9 +800,15 @@ class RalphSupervisor:
                     prime = read_user_oracle_prime_profile(
                         user_id, users_root=self._users_root
                     )
+                # PER_ROLE_CASCADE Phase 2 — read the worker fallback cascade.
+                # Best-effort like the scalar reads: a settings problem yields []
+                # ("no extra fallbacks") and never blocks loop start.
+                worker_fallbacks = read_user_runner_fallback_profiles(
+                    user_id, users_root=self._users_root
+                )
             except Exception:  # pragma: no cover - defensive; never block start
                 pass
-        return worker, oracle, prime
+        return worker, oracle, prime, worker_fallbacks
 
     def _build_init_argv(
         self,
@@ -787,6 +821,7 @@ class RalphSupervisor:
         runner_kind: Optional[str] = None,
         oracle_model_override: Optional[str] = None,
         oracle_prime_model_override: Optional[str] = None,
+        worker_fallback_profiles: Optional[Sequence[str]] = None,
     ) -> list[str]:
         argv = [
             str(self.scripts_dir / 'ralph_init.sh'),
@@ -803,6 +838,15 @@ class RalphSupervisor:
             argv += ['--oracle-model-override', oracle_model_override]
         if oracle_prime_model_override:
             argv += ['--oracle-prime-model-override', oracle_prime_model_override]
+        # PER_ROLE_CASCADE Phase 2 — pass the worker fallback cascade as a single
+        # comma-joined flag. Names are validated profile names (no commas); empty
+        # list → flag omitted (today's behaviour). ralph_init.sh splits + stamps
+        # them into runner.openhands.fallback_profiles.
+        if worker_fallback_profiles:
+            argv += [
+                '--worker-fallback-profiles',
+                ','.join(worker_fallback_profiles),
+            ]
         if max_iter is not None:
             argv += ['--max-iter', str(int(max_iter))]
         if runner_kind:

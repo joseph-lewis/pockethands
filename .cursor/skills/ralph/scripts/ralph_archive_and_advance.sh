@@ -150,8 +150,42 @@ find "$RESCUE_DIR" -name '*.tar.gz' -mtime +30 -delete 2>/dev/null || true
 # ----- Pop next queued PRD from the archive's queue.json -----
 ARCHIVED_QUEUE="$ARCHIVE/queue.json"
 if [[ ! -f "$ARCHIVED_QUEUE" ]]; then
-  echo "[archive] no queue.json in archive — nothing more to do."
-  exit 0
+  # LOUD DIAGNOSTIC (2026-06-04): a MISSING queue.json here used to silently end
+  # the advance, dropping every remaining queued PRD. The root cause was
+  # `git stash -u` deleting the un-ignored archive dir's files (fixed in
+  # ralph_init.sh's ensure_ralph_gitignore). If we STILL hit this, scream why
+  # and try to recover from the rescue tarball before giving up.
+  echo "[archive] ⚠️  NO queue.json in archive ($ARCHIVED_QUEUE)." >&2
+  echo "[archive]     Archive dir contents:" >&2
+  ls -la "$ARCHIVE" >&2 2>/dev/null || true
+  # Self-diagnose the likely cause: is .ralph-* git-ignored? If not, that's it.
+  if command -v git >/dev/null 2>&1 && git -C "$PROJECT_ROOT" rev-parse >/dev/null 2>&1; then
+    if ! git -C "$PROJECT_ROOT" check-ignore -q ".ralph-probe" 2>/dev/null; then
+      echo "[archive]     ROOT CAUSE LIKELY: .ralph-* is NOT git-ignored in $PROJECT_ROOT/.gitignore." >&2
+      echo "[archive]     => git stash -u / git clean reaped the archive's files." >&2
+      echo "[archive]     => Add '.ralph-*' and '.homer-*' to .gitignore (ralph_init now does this)." >&2
+    fi
+  fi
+  # Attempt rescue: newest tarball for THIS archive in ~/.ralph-rescue/.
+  _RESCUE_DIR="$HOME/.ralph-rescue"
+  _RESCUE_HIT="$(ls -t "$_RESCUE_DIR/$(basename "$PROJECT_ROOT")-$(basename "$ARCHIVE")"-*.tar.gz 2>/dev/null | head -1 || true)"
+  if [[ -n "$_RESCUE_HIT" && -f "$_RESCUE_HIT" ]]; then
+    echo "[archive]     Found rescue snapshot: $_RESCUE_HIT — restoring queue.json from it." >&2
+    _TMP_RESTORE="$(mktemp -d -t ralph_restore.XXXXXX)"
+    if tar -xzf "$_RESCUE_HIT" -C "$_TMP_RESTORE" 2>/dev/null \
+       && [[ -f "$_TMP_RESTORE/$(basename "$ARCHIVE")/queue.json" ]]; then
+      cp "$_TMP_RESTORE/$(basename "$ARCHIVE")/queue.json" "$ARCHIVED_QUEUE"
+      [[ -f "$_TMP_RESTORE/$(basename "$ARCHIVE")/state.json" && ! -f "$ARCHIVE/state.json" ]] \
+        && cp "$_TMP_RESTORE/$(basename "$ARCHIVE")/state.json" "$ARCHIVE/state.json"
+      echo "[archive]     ✓ queue.json restored from rescue snapshot — advance can proceed." >&2
+    fi
+    rm -rf "$_TMP_RESTORE" 2>/dev/null || true
+  fi
+  # If STILL no queue.json after rescue attempt, give up (but loudly).
+  if [[ ! -f "$ARCHIVED_QUEUE" ]]; then
+    echo "[archive] no queue.json in archive (and no rescue available) — nothing more to do." >&2
+    exit 0
+  fi
 fi
 
 # Read the PRD path the just-completed loop was running. ralph_init.sh records
@@ -191,21 +225,83 @@ if changed:
 PY
 fi
 
-# Read first pending entry. We intentionally look only at status=pending so
-# entries marked completed/active/failed are skipped (correct behavior post-fix).
-NEXT_OUTPUT="$(python3 - "$ARCHIVED_QUEUE" <<'PY' || true
+# ----- Build the SHIPPED-SET (2026-06-03 fix: cross-run repop guard) -----
+# The single-PRD safety net below only catches re-running the PRD that JUST
+# completed. It does NOT catch advancing to a PRD that shipped in an EARLIER
+# archived run — which is exactly how a completed PRD got re-popped (a queue
+# entry left as 'pending'/'active' for a PRD whose work is already in the tree).
+#
+# Defense: scan EVERY archived run (.ralph-<slug>/state.json) and collect the
+# `running_prd_path` of any whose status is completed/finished. The selector
+# below treats every path in this set as already-shipped: it marks the matching
+# queue entry completed AND skips past it to the next genuinely-pending PRD, so
+# the queue SELF-HEALS and advances correctly instead of re-running shipped work.
+SHIPPED_SET_FILE="$(mktemp -t ralph_shipped.XXXXXX)"
+# Include the just-completed PRD too (its archive is $ARCHIVE, scanned below).
+python3 - "$PROJECT_ROOT" "$SHIPPED_SET_FILE" <<'PY' || true
+import json, sys, glob, os
+project_root, out_path = sys.argv[1:]
+shipped = set()
+for state_file in glob.glob(os.path.join(project_root, '.ralph-*', 'state.json')):
+    try:
+        with open(state_file) as f:
+            s = json.load(f)
+    except Exception:
+        continue
+    if s.get('status') in ('completed', 'finished'):
+        p = s.get('running_prd_path') or ''
+        if p:
+            shipped.add(p)
+with open(out_path, 'w') as f:
+    for p in sorted(shipped):
+        f.write(p + '\n')
+PY
+SHIPPED_COUNT="$(wc -l < "$SHIPPED_SET_FILE" 2>/dev/null | tr -d ' ' || echo 0)"
+echo "[archive] shipped-set: $SHIPPED_COUNT previously-completed PRD(s) (cross-run repop guard)"
+
+# Read first pending entry that is NOT already shipped. Entries marked
+# completed/active/failed are skipped (correct post-2026-05-25 behavior); entries
+# whose prd_path is in the shipped-set are SELF-HEALED to completed in the archive
+# queue and skipped (cross-run repop guard, 2026-06-03).
+NEXT_OUTPUT="$(python3 - "$ARCHIVED_QUEUE" "$SHIPPED_SET_FILE" <<'PY' || true
 import json, sys
-with open(sys.argv[1]) as f:
+qpath, shipped_path = sys.argv[1:]
+with open(qpath) as f:
     q = json.load(f)
+try:
+    with open(shipped_path) as f:
+        shipped = {line.strip() for line in f if line.strip()}
+except Exception:
+    shipped = set()
+
+healed = False
+chosen = None
 for e in q.get('entries', []):
-    if e.get('status', 'pending') == 'pending':
-        print(e['prd_path'])
-        for a in e.get('init_args', []):
-            print(a)
-        sys.exit(0)
-sys.exit(1)
+    if e.get('status', 'pending') != 'pending':
+        continue
+    if e.get('prd_path') in shipped:
+        # Already shipped in a prior run but left pending — self-heal + skip.
+        e['status'] = 'completed'
+        healed = True
+        print(f"[archive] skipping already-shipped pending PRD: {e.get('prd_path')}", file=sys.stderr)
+        continue
+    chosen = e
+    break
+
+# Persist any self-heal so the propagated queue is correct and does not loop.
+if healed:
+    with open(qpath, 'w') as f:
+        json.dump(q, f, indent=2)
+
+if chosen is None:
+    sys.exit(1)
+print(chosen['prd_path'])
+for a in chosen.get('init_args', []):
+    print(a)
+sys.exit(0)
 PY
 )"
+rm -f "$SHIPPED_SET_FILE"
 
 if [[ -z "$NEXT_OUTPUT" ]]; then
   echo "[archive] queue is empty (no pending entries) — nothing more to do."
@@ -252,30 +348,62 @@ fi
 
 echo "[archive] next queued PRD: $NEXT_PRD"
 
-# ----- Init fresh .ralph/ -----
+# ----- Init the next PRD's .ralph/ IN PLACE, on the SAME worktree+branch -----
+# CRITICAL (2026-06-09 fix — see QUEUE_ADVANCE_FALSENEG_BUG_2026-06-09.md):
+# The queued PRD must INHERIT every commit the just-finished loop made. The ONLY
+# way that holds is to re-init IN PLACE: same worktree dir ($PROJECT_ROOT),
+# SAME branch (already checked out here). If we let ralph_init.sh run in its
+# default worktree mode it would instead spin up a BRAND-NEW worktree branched
+# off the origin repo's default branch — which (a) does NOT inherit the prior
+# PRD's code, and (b) writes .ralph/ into that NEW dir, so the post-init check
+# below (which looks at $PROJECT_ROOT/.ralph) falsely reports "init failed" and
+# aborts the advance. Both were real bugs. The fix: pin init to in-place mode
+# on the finished branch.
+#
+# $PROJECT_ROOT is ALREADY the finished loop's worktree, ALREADY checked out on
+# its branch. Capture that branch and force ralph_init.sh to reuse it in place.
+ADVANCE_BRANCH="$(git -C "$PROJECT_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")"
+if [[ -z "$ADVANCE_BRANCH" || "$ADVANCE_BRANCH" == "HEAD" ]]; then
+  echo "[archive] WARN: could not resolve current branch of $PROJECT_ROOT (got '$ADVANCE_BRANCH')." >&2
+  echo "[archive]       Falling back to init's default branch handling (may not inherit prior code)." >&2
+fi
+
 # ralph_init.sh runs in $PWD by default; pass --project-root explicitly.
-echo "[archive] running ralph_init.sh on next PRD..."
-# Portable: only pass NEXT_INIT_ARGS if non-empty (Bash 3.2 doesn't support
-# the ${ARR[@]+"${ARR[@]}"} dance on empty arrays under set -u).
+# --no-worktree: do NOT create a new worktree — re-init the existing one in place.
+# --branch <finished>: reuse the SAME branch so the new loop sees all prior commits.
+echo "[archive] running ralph_init.sh on next PRD (IN PLACE on branch '${ADVANCE_BRANCH:-<default>}')..."
+INPLACE_ARGS=( --project-root "$PROJECT_ROOT" --no-worktree )
+if [[ -n "$ADVANCE_BRANCH" && "$ADVANCE_BRANCH" != "HEAD" ]]; then
+  INPLACE_ARGS+=( --branch "$ADVANCE_BRANCH" )
+fi
+# Portable: only append NEXT_INIT_ARGS if non-empty (Bash 3.2 set -u safe).
 if [[ ${#NEXT_INIT_ARGS[@]} -gt 0 ]]; then
-  if ! "$SCRIPT_DIR/ralph_init.sh" "$NEXT_PRD" --project-root "$PROJECT_ROOT" "${NEXT_INIT_ARGS[@]}"; then
+  if ! "$SCRIPT_DIR/ralph_init.sh" "$NEXT_PRD" "${INPLACE_ARGS[@]}" "${NEXT_INIT_ARGS[@]}"; then
     echo "[archive] ralph_init.sh failed for $NEXT_PRD — leaving queue intact." >&2
     exit 1
   fi
 else
-  if ! "$SCRIPT_DIR/ralph_init.sh" "$NEXT_PRD" --project-root "$PROJECT_ROOT"; then
+  if ! "$SCRIPT_DIR/ralph_init.sh" "$NEXT_PRD" "${INPLACE_ARGS[@]}"; then
     echo "[archive] ralph_init.sh failed for $NEXT_PRD — leaving queue intact." >&2
     exit 1
   fi
 fi
 
-# Sanity-check: ralph_init.sh just wrote .ralph/, including queue.json (created
-# fresh as empty by ralph_init? no — ralph_init does NOT create queue.json,
-# only the original /ralph-queue command does. So the new .ralph/ has no
-# queue.json yet, which is fine — the next block writes it.).
+# Sanity-check: ralph_init.sh just wrote .ralph/ in $PROJECT_ROOT (guaranteed now
+# that we forced --no-worktree, so init can NOT have relocated PROJECT_ROOT to a
+# different worktree dir). queue.json is written by the next block, not init.
 if [[ ! -f "$PROJECT_ROOT/.ralph/config.json" ]] || [[ ! -f "$PROJECT_ROOT/.ralph/state.json" ]]; then
-  echo "[archive] ERROR: ralph_init.sh returned 0 but .ralph/{config,state}.json missing — aborting." >&2
+  echo "[archive] ERROR: ralph_init.sh returned 0 but $PROJECT_ROOT/.ralph/{config,state}.json missing — aborting." >&2
+  echo "[archive]   (If this recurs, check that --no-worktree is honored by ralph_init.sh and that PROJECT_ROOT is the finished worktree.)" >&2
   exit 1
+fi
+
+# Verify in-place inheritance actually held: the new loop's branch must still be
+# the finished branch (so it carries prior commits). Warn loudly if it drifted.
+_post_branch="$(git -C "$PROJECT_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")"
+if [[ -n "$ADVANCE_BRANCH" && "$ADVANCE_BRANCH" != "HEAD" && "$_post_branch" != "$ADVANCE_BRANCH" ]]; then
+  echo "[archive] WARN: after init, branch is '$_post_branch' but expected '$ADVANCE_BRANCH'." >&2
+  echo "[archive]       The queued PRD may NOT have inherited the previous PRD's code. Investigate before trusting the run." >&2
 fi
 
 # ----- Propagate queue entries to the new .ralph/queue.json -----
@@ -399,6 +527,7 @@ if [[ "$SPAWN_OK" -eq 0 ]]; then
     echo "[archive]   ---- last 20 lines of spawn log (the actual error is here) ----" >&2
     tail -n 20 "$SPAWN_LOG" >&2
     echo "[archive]   ---------------------------------------------------------------" >&2
+    # Capture the last non-empty spawn-log line for state.json (most likely the error).
     SPAWN_TAIL="$(grep -v '^[[:space:]]*$' "$SPAWN_LOG" 2>/dev/null | tail -n1 || true)"
   else
     echo "[archive]   (spawn log is empty — the grandchild never wrote anything; check ralph_run.sh exists + is executable)" >&2
@@ -411,6 +540,8 @@ spawn_tail = sys.argv[2] if len(sys.argv) > 2 else ''
 with open(p) as f: s = json.load(f)
 s['status'] = 'failed_to_start'
 base = 'queue-advance spawn produced no lock/log within 60s'
+# Append the spawn-log tail so the user/agent sees the REAL cause without
+# having to hunt for the spawn log (it lives inside the freshly-init'd .ralph/).
 s['last_error'] = f"{base} | spawn-log: {spawn_tail}" if spawn_tail else base
 with open(p, 'w') as f: json.dump(s, f, indent=2)
 PY

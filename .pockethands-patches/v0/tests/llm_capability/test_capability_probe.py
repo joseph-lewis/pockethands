@@ -186,6 +186,84 @@ def test_context_window_none_when_absent():
 
 
 # --------------------------------------------------------------------------
+# PER_ROLE_CASCADE — role-aware probing. The ADVISOR (oracle) role passes on a
+# non-empty prose completion and does NOT require a tool call; the AGENTIC
+# (worker / oracle_prime / default) role is unchanged.
+# --------------------------------------------------------------------------
+
+def _probe_role(transport, role, *, model='cp/claude-opus-4-8'):
+    return asyncio.run(
+        cap.probe_model(
+            model, _BASE, _SECRET_KEY, role=role, transport=transport
+        )
+    )
+
+def test_oracle_passes_on_prose_without_tool_call():
+    # The Sonnet "wedge" (prose, no tool call) is a HARD FAIL for the worker,
+    # but a PASS for the oracle — the overseer only needs to reason.
+    res = _probe_role(
+        _transport(status=200, body=_prose_completion()), 'oracle'
+    )
+    assert res['agentic_capable'] is True
+    assert res['reason'] == cap.REASON_OK
+
+def test_oracle_fails_on_empty_completion():
+    body = {'choices': [{'finish_reason': 'stop',
+                         'message': {'role': 'assistant', 'content': '   '}}]}
+    res = _probe_role(_transport(status=200, body=body), 'oracle')
+    assert res['agentic_capable'] is False
+    assert res['reason'] == cap.REASON_EMPTY_COMPLETION
+
+def test_oracle_passes_when_model_tool_calls_anyway():
+    # Agentic is a superset of advisor-capable → still a pass.
+    res = _probe_role(
+        _transport(status=200, body=_tool_call_completion()), 'oracle'
+    )
+    assert res['agentic_capable'] is True
+    assert res['reason'] == cap.REASON_OK
+
+def test_oracle_probe_sends_no_tools_in_body():
+    cap_capture: dict = {}
+    _probe_role(
+        _transport(status=200, body=_prose_completion(), capture=cap_capture),
+        'oracle',
+    )
+    sent = json.loads(cap_capture['content'])
+    assert 'tools' not in sent
+    assert 'tool_choice' not in sent
+
+def test_worker_role_still_requires_tool_call():
+    # Explicit worker role keeps the strict agentic gate (the prose wedge fails).
+    res = _probe_role(
+        _transport(status=200, body=_prose_completion()), 'worker'
+    )
+    assert res['agentic_capable'] is False
+    assert res['reason'] == cap.REASON_NO_TOOL_CALL
+
+def test_unknown_role_defaults_to_agentic():
+    res = _probe_role(
+        _transport(status=200, body=_prose_completion()), 'totally-unknown'
+    )
+    assert res['agentic_capable'] is False
+    assert res['reason'] == cap.REASON_NO_TOOL_CALL
+
+def test_none_role_is_byte_for_byte_agentic():
+    # The legacy client sends no role → strict agentic probe, tools present.
+    cap_capture: dict = {}
+    asyncio.run(
+        cap.probe_model(
+            'cp/x', _BASE, _SECRET_KEY, role=None,
+            transport=_transport(
+                status=200, body=_tool_call_completion(), capture=cap_capture
+            ),
+        )
+    )
+    sent = json.loads(cap_capture['content'])
+    assert sent['tools'][0]['function']['name'] == 'report_ok'
+    assert sent['tool_choice'] == 'auto'
+
+
+# --------------------------------------------------------------------------
 # read-timeout resolution (FOLLOW-UP T1: configurable, default raised to 30s)
 # --------------------------------------------------------------------------
 

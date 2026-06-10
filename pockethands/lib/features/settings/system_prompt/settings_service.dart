@@ -108,6 +108,9 @@ class UserSettings {
     this.defaultRalphRunnerProfile,
     this.defaultRalphOracleProfile,
     this.defaultRalphOraclePrimeProfile,
+    this.defaultRalphRunnerFallbackProfiles = const <String>[],
+    this.defaultRalphOracleFallbackProfiles = const <String>[],
+    this.defaultRalphOraclePrimeFallbackProfiles = const <String>[],
     this.defaultSentinelReviewProfile,
     this.memoryEnabled = true,
     this.oracleAutoanswerConfidenceThreshold = 0.85,
@@ -146,6 +149,26 @@ class UserSettings {
   /// Surfaced in the app as the "Oracle Prime model (rescuer)" tile (§5).
   /// Old settings documents without the field load as null.
   final String? defaultRalphOraclePrimeProfile;
+
+  /// PER_ROLE_CASCADE — ordered list of `LlmProfile` names the Autopilot
+  /// **Worker** falls through to, in priority order, when the primary
+  /// ([defaultRalphRunnerProfile]) errors / rate-limits / spirals. The
+  /// effective worker cascade is `[primary] + defaultRalphRunnerFallbackProfiles`
+  /// with the primary de-duplicated out of the tail. Stored under
+  /// `default_ralph_runner_fallback_profiles`. Empty (the default / a
+  /// missing key) means "no extra fallbacks — behave exactly as before".
+  final List<String> defaultRalphRunnerFallbackProfiles;
+
+  /// PER_ROLE_CASCADE — ordered fallback list for the Autopilot **Oracle**
+  /// (overseer). Stored under `default_ralph_oracle_fallback_profiles`.
+  /// Empty = no extra fallbacks.
+  final List<String> defaultRalphOracleFallbackProfiles;
+
+  /// PER_ROLE_CASCADE — ordered fallback list for the Autopilot **Oracle
+  /// Prime** (rescuer). Stored under
+  /// `default_ralph_oracle_prime_fallback_profiles`. Empty = no extra
+  /// fallbacks.
+  final List<String> defaultRalphOraclePrimeFallbackProfiles;
 
   /// SENTINEL_MULTI_TENANT PRD §5.1/§7.1 — name of the user's `LlmProfile`
   /// that Sentinel uses when reviewing their code. Null means "use the
@@ -213,6 +236,13 @@ class UserSettings {
           ralphOraclePrime is String && ralphOraclePrime.trim().isNotEmpty
               ? ralphOraclePrime.trim()
               : null,
+      defaultRalphRunnerFallbackProfiles:
+          _parseProfileList(raw['default_ralph_runner_fallback_profiles']),
+      defaultRalphOracleFallbackProfiles:
+          _parseProfileList(raw['default_ralph_oracle_fallback_profiles']),
+      defaultRalphOraclePrimeFallbackProfiles: _parseProfileList(
+        raw['default_ralph_oracle_prime_fallback_profiles'],
+      ),
       defaultSentinelReviewProfile: sentinel is String &&
               sentinel.trim().isNotEmpty
           ? sentinel.trim()
@@ -226,6 +256,24 @@ class UserSettings {
       oracleEscalationMode:
           OracleEscalationMode.fromWire(raw['oracle_escalation_mode']),
     );
+  }
+
+  /// PER_ROLE_CASCADE — forgiving parse for an ordered list of profile-name
+  /// strings (the per-role fallback keys). Accepts a JSON array; each element
+  /// must be a non-empty trimmed string. Non-string / blank elements are
+  /// dropped, order is preserved, and duplicates are removed (first wins).
+  /// A missing/null/non-list value reads as the empty list (= "no fallbacks").
+  static List<String> _parseProfileList(Object? value) {
+    if (value is! List) return const <String>[];
+    final out = <String>[];
+    final seen = <String>{};
+    for (final el in value) {
+      if (el is String) {
+        final s = el.trim();
+        if (s.isNotEmpty && seen.add(s)) out.add(s);
+      }
+    }
+    return List<String>.unmodifiable(out);
   }
 
   /// Forgiving parse for `oracle_autoanswer_confidence_threshold` (PRD §0.1).

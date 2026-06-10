@@ -60,6 +60,18 @@ OH_SPIRAL_SEEN_IDS=""        # processed event ids (poll-overlap dedup guard)
 OH_PRIME_ACTIVE=0            # 1 while Prime drives (detection suspended — T5)
 OH_SOH=$'\001'               # field delimiter between event id and signature
 
+# -------- PER_ROLE_CASCADE (Phase 2) — worker fallback cascade state --------
+# The OH runner falls through these saved-profile NAMEs, in order, when the
+# PRIMARY worker profile produces a model-capability failure (can't tool-call,
+# ErrorEvent/API failure, or context-overflow) — switching the SAME conversation
+# via switch_profile and re-sending the same turn, until one profile makes
+# progress or the list is exhausted (then the original marker stands). This is
+# distinct from Oracle-Prime takeover (which handles repeated-action SPIRALS):
+# the cascade handles "this model is the wrong tool for the job / is failing".
+OH_WORKER_FALLBACKS=()       # ordered fallback profile NAMEs (from config)
+OH_CASCADE_IDX=0             # how many fallbacks consumed so far this iter
+OH_TURN_MARKER=""            # marker the LAST poll-loop turn ended on (set at exits)
+
 # -------- Oracle Prime takeover/handback state (PRD §4.2/§4.3, T5) --------
 # On a declared spiral, the runner switches the SAME conversation's profile to
 # the resolved Prime profile (switch_profile), injects a takeover briefing, and
@@ -70,8 +82,18 @@ OH_SOH=$'\001'               # field delimiter between event id and signature
 OH_PRIME_ENABLED="${OH_PRIME_ENABLED:-false}"     # oracle_prime.enabled (gate)
 OH_PRIME_PROFILE="${OH_PRIME_PROFILE:-}"          # resolved Prime profile NAME (§4.5)
 OH_WORKER_PROFILE="${OH_WORKER_PROFILE:-}"        # Worker profile NAME (for handback)
-OH_PRIME_MAX_ROUNDS="${OH_PRIME_MAX_ROUNDS:-12}"  # hard rounds cap per takeover (§4.3)
+OH_PRIME_MAX_ROUNDS="${OH_PRIME_MAX_ROUNDS:-8}"   # hard rounds cap per takeover (§4.3); 12→8 2026-06-10 (force earlier handback, cheaper)
 OH_PRIME_ROUNDS=0                                  # action rounds counted while Prime drives
+OH_PROGRESS_WS=""                                  # workspace dir for git fingerprint (set in oh_main)
+
+# In-iter Prime takeover telemetry (2026-06-10, Autopilot parity with Homer).
+# Homer surfaces in-iter SPIRAL / PROGRESS-STALL takeovers in its GUI portal via
+# a SQLite `rescues` ledger. Autopilot has no such ledger — its only status
+# surface is `state.json`, read by ralph_supervisor.get_status() → the GoCode
+# app. So we persist per-kind takeover counters into state.json here; the server
+# exposes them so the app CAN show "Prime stepped in N times" (parity with
+# Homer's portal). Without this, in-iter takeovers were invisible end-to-end.
+OH_STATE_FILE=""                                   # .ralph/state.json (set in oh_main)
 
 # jq projection: for each agent ActionEvent emit "<id>\001<tool>|<key>" in
 # arrival order. Signature per §4.1: file tools → (tool, path); shell → (tool,
@@ -94,6 +116,51 @@ OH_SPIRAL_JQ='
     ) as $key
   | select($tool != "" and $key != "")
   | ((.id // .event_id // "") | tostring) + "" + $tool + "|" + $key'
+
+# -------- Semantic progress-stall detection (2026-06-10, ported from Homer) ----
+# OH_SPIRAL_JQ catches the SAME action repeated N times. It does NOT catch a
+# "semantic spiral": the worker makes lots of DIFFERENT tool calls round after
+# round but never actually changes the repo (no git delta) and never makes a
+# real external interaction (no MCP/Marionette call). That is the failure mode
+# the user hit on the emulator task. We detect it with a cheap git-worktree
+# fingerprint checked across poll rounds: if OH_PROGRESS_STALL_ROUNDS consecutive
+# poll rounds carry agent actions but the worktree fingerprint never changes AND
+# no MCP tool fired, inject a one-shot "you're not making progress" advisory (or,
+# when Prime is enabled, hand to Prime exactly like a same-action spiral).
+# If the env provides OH_PROGRESS_STALL_ROUNDS, honor it AND pin it (a test seam)
+# so oh_main's config read doesn't clobber it.
+if [[ -n "${OH_PROGRESS_STALL_ROUNDS:-}" ]]; then OH_PROGRESS_STALL_ROUNDS_ENV_SET=1; fi
+OH_PROGRESS_STALL_ROUNDS="${OH_PROGRESS_STALL_ROUNDS:-4}"   # action rounds w/ no git/MCP delta
+OH_PROGRESS_LAST_FP=""        # last git-worktree fingerprint observed
+OH_PROGRESS_STALL_COUNT=0     # consecutive action-bearing rounds with no progress
+OH_PROGRESS_INJECTED=0        # 1 once we've advised this iter (advise once)
+
+# OH_PROGRESS_JQ: classify ANY agent ActionEvent (broad — includes MCP/Marionette
+# tools that OH_SPIRAL_JQ deliberately drops because they carry no stable spiral
+# key). Used ONLY for "did the agent DO anything this round" + MCP-as-progress,
+# NOT for spiral keying. Emits one line per agent ActionEvent: "mcp" or "other".
+OH_PROGRESS_JQ='
+  (.items // .events // [])[]
+  | select((.source // "") == "agent" and (.kind // "") == "ActionEvent")
+  | ((.tool_name // .tool // "") | tostring | ascii_downcase) as $tool
+  | (if ($tool | test("mcp|marionette|playwright|browser|firebase|supabase|obsidian|sentinel")) then "mcp" else "other" end)'
+
+# oh_worktree_fingerprint <workspace>: cheap hash of the git working-tree state,
+# or empty on any error (non-git dir / no git). Mirrors Homer's _worktree_fingerprint.
+oh_worktree_fingerprint() {
+  local ws="$1" out
+  command -v git >/dev/null 2>&1 || { printf ''; return 0; }
+  out="$( { cd "$ws" 2>/dev/null && { git status --porcelain 2>/dev/null; git diff --stat 2>/dev/null; }; } | cksum 2>/dev/null)"
+  printf '%s' "$out"
+}
+
+# oh_progress_reset: clear the semantic-stall tracker (start of iter / after a
+# takeover-handback, so Prime's work doesn't count against the worker).
+oh_progress_reset() {
+  OH_PROGRESS_LAST_FP=""
+  OH_PROGRESS_STALL_COUNT=0
+  OH_PROGRESS_INJECTED=0
+}
 
 # Anchored marker regex. Markers must be on their OWN line, as the LAST
 # non-empty line of the assistant output. Includes the RALPH_ORACLE_* family
@@ -426,23 +493,52 @@ oh_prime_advisory() {
   oh_spiral_reset
 }
 
-# oh_prime_takeover <base> <conv_id> <prime_profile> <signature>: switch the
-# conversation to the Prime profile, inject the takeover briefing, suspend
+# oh_bump_takeover <kind>: atomically increment the per-kind in-iter Prime
+# takeover counter in state.json (kind ∈ spiral|progress_stall), plus a combined
+# total. Mirrors Homer's `rescues` ledger as the data source the GoCode app can
+# read via ralph_supervisor.get_status(). Best-effort: a missing/locked/invalid
+# state.json is tolerated (the counter is telemetry, never load-bearing). Keys:
+#   prime_takeovers_total, prime_takeovers_spiral, prime_takeovers_progress_stall
+oh_bump_takeover() {
+  local kind="${1:-in_iter}" key tmp
+  [[ -n "$OH_STATE_FILE" && -f "$OH_STATE_FILE" ]] || return 0
+  case "$kind" in
+    spiral)         key="prime_takeovers_spiral" ;;
+    progress_stall) key="prime_takeovers_progress_stall" ;;
+    *)              key="prime_takeovers_other" ;;
+  esac
+  command -v jq >/dev/null 2>&1 || return 0
+  tmp="$(mktemp 2>/dev/null)" || return 0
+  if jq --arg k "$key" \
+        '(.[$k] // 0) as $c | .[$k] = ($c + 1)
+         | (.prime_takeovers_total // 0) as $t | .prime_takeovers_total = ($t + 1)' \
+        "$OH_STATE_FILE" >"$tmp" 2>/dev/null && [[ -s "$tmp" ]]; then
+    mv "$tmp" "$OH_STATE_FILE"
+  else
+    rm -f "$tmp" 2>/dev/null
+  fi
+  return 0
+}
+
+# oh_prime_takeover <base> <conv_id> <prime_profile> <signature> [kind]: switch
+# the conversation to the Prime profile, inject the takeover briefing, suspend
 # detection. On a switch_profile error, degrade to the advisory (§4.4) and
-# return 1. On success return 0 with OH_PRIME_ACTIVE=1.
+# return 1. On success return 0 with OH_PRIME_ACTIVE=1. `kind` (spiral|
+# progress_stall) drives the state.json takeover counter (2026-06-10).
 oh_prime_takeover() {
-  local base="$1" conv_id="$2" prime="$3" sig="$4" briefing
+  local base="$1" conv_id="$2" prime="$3" sig="$4" kind="${5:-spiral}" briefing
   if ! oh_switch_profile "$base" "$conv_id" "$prime"; then
     log "takeover switch_profile failed — degrading to advisory"
     oh_prime_advisory "$base" "$conv_id" "$sig"
     return 1
   fi
-  briefing="You are now in control of this conversation. The previous (cheaper) worker model spiralled — it repeated the same action ($sig) ${OH_SPIRAL_THRESHOLD}+ times with no progress. Find the REAL root cause: it is almost certainly a different command/flag/env or a wholly different approach, NOT another identical edit. Make the fix, verify it, and only then output the sentinel on its own line: RALPH_PRIME_HANDBACK: <one-line summary of what you fixed>."
+  briefing="You are now in control of this conversation. The previous (cheaper) worker model got stuck ($sig) — repeating actions or running tools with no real progress. SCOPE DISCIPLINE: you are an EXPENSIVE model on a SHORT leash. Do the MINIMUM to break THIS specific blocker, then hand back IMMEDIATELY — do NOT try to finish the whole task, that is the cheap worker's job. Find the REAL root cause (almost always a different command/flag/env or a wholly different approach, NOT another identical edit), apply the smallest fix that unblocks, verify it works, then the MOMENT the worker can take the next concrete step, output the sentinel on its own line: RALPH_PRIME_HANDBACK: <one-line summary of what you fixed + the worker's next step>. You have a hard budget of ${OH_PRIME_MAX_ROUNDS} rounds but the GOAL is to use as FEW as possible (ideally 2-4). Every round you hold control is expensive — hand back early, do not keep working just because rounds remain."
   oh_post_turn "$base" "$conv_id" "$briefing" || true
   OH_PRIME_ACTIVE=1
   OH_PRIME_ROUNDS=0
   OH_SPIRAL_DECLARED=0
-  log "Oracle Prime takeover: switched to '$prime'; in-iter detection suspended"
+  oh_bump_takeover "$kind"   # surface this in-iter takeover to state.json (2026-06-10)
+  log "Oracle Prime takeover ($kind): switched to '$prime'; in-iter detection suspended"
   return 0
 }
 
@@ -458,8 +554,75 @@ oh_prime_handback() {
   OH_PRIME_ACTIVE=0
   OH_PRIME_ROUNDS=0
   oh_spiral_reset
+  oh_progress_reset
   log "Oracle Prime handback: switched back to '$worker'; in-iter detection re-enabled"
   return 0
+}
+
+# oh_progress_feed <events_json> <workspace>: fold a fetched events blob into the
+# semantic progress-stall tracker (2026-06-10). Returns 0 (and sets
+# OH_PROGRESS_STALL_COUNT >= OH_PROGRESS_STALL_ROUNDS) when the worker has run
+# OH_PROGRESS_STALL_ROUNDS action-bearing rounds in a row with NO git-worktree
+# change and NO MCP/Marionette tool call — i.e. it is busy but going nowhere.
+# Returns 1 otherwise. Progress on EITHER axis (git delta OR an MCP call) resets
+# the counter, so legitimate E2E work (Marionette screenshots, no git change) is
+# never falsely flagged, and a real edit (git delta, no MCP) is never flagged.
+oh_progress_feed() {
+  local events="$1" ws="$2" actions mcp_hits fp
+  # Did this round contain any agent action at all? (broad — includes MCP.)
+  actions="$(printf '%s' "$events" | jq -r "$OH_PROGRESS_JQ" 2>/dev/null | grep -c .)"
+  [[ "$actions" =~ ^[0-9]+$ ]] || actions=0
+  (( actions == 0 )) && return 1   # a quiet round (no actions) is not a stall round
+  # MCP / external-tool progress this round?
+  mcp_hits="$(printf '%s' "$events" | jq -r "$OH_PROGRESS_JQ" 2>/dev/null | grep -c '^mcp$')"
+  [[ "$mcp_hits" =~ ^[0-9]+$ ]] || mcp_hits=0
+  # Git-worktree progress since we last looked?
+  fp="$(oh_worktree_fingerprint "$ws")"
+  if [[ -z "$OH_PROGRESS_LAST_FP" ]]; then
+    OH_PROGRESS_LAST_FP="$fp"   # first observation — establish baseline, no verdict
+    return 1
+  fi
+  if (( mcp_hits > 0 )) || [[ "$fp" != "$OH_PROGRESS_LAST_FP" ]]; then
+    # Real progress on at least one axis → reset the stall run.
+    OH_PROGRESS_LAST_FP="$fp"
+    OH_PROGRESS_STALL_COUNT=0
+    return 1
+  fi
+  # Action-bearing round, but no git change and no MCP call → a stall round.
+  OH_PROGRESS_STALL_COUNT=$(( OH_PROGRESS_STALL_COUNT + 1 ))
+  if (( OH_PROGRESS_STALL_COUNT >= OH_PROGRESS_STALL_ROUNDS )); then
+    log "semantic progress stall: ${OH_PROGRESS_STALL_COUNT} action rounds with no git/MCP delta (>= ${OH_PROGRESS_STALL_ROUNDS})"
+    return 0
+  fi
+  return 1
+}
+
+# oh_progress_advisory <base> <conv_id>: the no-progress nudge (used when Prime
+# is disabled/unresolved). Injects a one-shot "you're busy but not changing
+# anything" user-turn, then marks injected so we advise once per iter.
+oh_progress_advisory() {
+  local base="$1" conv_id="$2" msg
+  msg="You have made several tool calls in a row but the repository has not changed and you have not interacted with any app/emulator (no MCP tool call). You are busy but not making progress. STOP repeating your current approach: re-read the task, check whether a build/command actually needs to run, fix the real blocker (a different command, flag, environment, or a fresh connection), and then make a concrete change. If you are blocked on something a human must resolve, emit RALPH_QUESTION with the specific blocker."
+  oh_post_turn "$base" "$conv_id" "$msg" || true
+  OH_PROGRESS_INJECTED=1
+  OH_PROGRESS_STALL_COUNT=0
+}
+
+# oh_progress_on_stall <base> <conv_id>: decide what to do when a semantic stall
+# is declared. Hand to Prime when enabled AND a Prime profile resolves (same as a
+# same-action spiral); otherwise the one-shot advisory. Advises at most once per
+# iter when Prime is unavailable, to avoid nagging every round.
+oh_progress_on_stall() {
+  local base="$1" conv_id="$2"
+  if [[ "$OH_PRIME_ENABLED" == "true" && -n "$OH_PRIME_PROFILE" && "$OH_PRIME_PROFILE" != "null" ]]; then
+    oh_prime_takeover "$base" "$conv_id" "$OH_PRIME_PROFILE" "no git/MCP progress for ${OH_PROGRESS_STALL_ROUNDS} action rounds" "progress_stall" || true
+    oh_progress_reset
+  elif (( OH_PROGRESS_INJECTED == 0 )); then
+    log "semantic stall declared but Prime disabled/unresolved — one-shot advisory"
+    oh_progress_advisory "$base" "$conv_id"
+  else
+    OH_PROGRESS_STALL_COUNT=0   # already advised this iter; just reset and keep going
+  fi
 }
 
 # oh_prime_on_spiral <base> <conv_id> <signature>: decide what to do when a
@@ -468,7 +631,7 @@ oh_prime_handback() {
 oh_prime_on_spiral() {
   local base="$1" conv_id="$2" sig="$3"
   if [[ "$OH_PRIME_ENABLED" == "true" && -n "$OH_PRIME_PROFILE" && "$OH_PRIME_PROFILE" != "null" ]]; then
-    oh_prime_takeover "$base" "$conv_id" "$OH_PRIME_PROFILE" "$sig" || true
+    oh_prime_takeover "$base" "$conv_id" "$OH_PRIME_PROFILE" "$sig" "spiral" || true
   else
     log "spiral declared but Prime disabled/unresolved — advisory fallback"
     oh_prime_advisory "$base" "$conv_id" "$sig"
@@ -581,6 +744,175 @@ oh_error_marker() {
   fi
 }
 
+# -------- PER_ROLE_CASCADE (Phase 2) — marker emit + capability classifier ----
+# _oh_pl_emit <marker>: the SINGLE chokepoint every poll-loop exit routes its
+# terminal marker through. Records it in OH_TURN_MARKER (so the cascade driver
+# can inspect WHY the turn ended without re-parsing stdout) AND echoes it to
+# stdout exactly as before (the driver's `grep | tail -1` still sees it). Keeping
+# the echo means a non-cascade install is byte-for-byte unchanged.
+_oh_pl_emit() { OH_TURN_MARKER="$1"; echo "$1"; }
+
+# oh_marker_is_capability_fail <marker>: return 0 iff this marker means "the
+# CURRENT model is the wrong tool / is failing" — i.e. a cascade to the next
+# fallback profile is the right move. Triggers (per the agreed Phase-2 design):
+#   * non-tool-caller wedge  — "model emitted a reply but no tool call"
+#   * context-too-long       — the model's context window was exceeded
+#   * ErrorEvent / API offline — a provider error surfaced mid-turn for THIS model
+# A clean RALPH_ITER_OK / RALPH_ALL_DONE / RALPH_QUESTION / a human-blocked
+# RALPH_BLOCKED (jwt/branch/etc.) is NOT a capability failure — the cascade must
+# never mask a genuine human-gating or success signal. Pure — no I/O.
+oh_marker_is_capability_fail() {
+  local m="$1"
+  case "$m" in
+    *"no tool call"*)               return 0 ;;  # non-agentic-capable wedge
+    *"context too long for model"*) return 0 ;;  # context-window overflow
+    "RALPH_API_OFFLINE:"*)          return 0 ;;  # provider/model error this turn
+    *) return 1 ;;
+  esac
+}
+
+# -------- PER_ROLE_CASCADE (Phase 2.1) — cooldowns (ported from Homer) ----------
+# Homer's multi-provider cascade persists a cooldown for a quota'd / wedged model
+# so it stays SKIPPED across iterations instead of being re-hammered every turn
+# (homer_runner.py _classify_error + _save_cooldowns; homer_cooldowns.sh). We port
+# that here, keyed by saved-profile NAME (the OH runner switches by NAME, not by
+# endpoint|model). Two files, merged on read (longest `until` wins), written to
+# both — IDENTICAL policy to Homer's shared-global + per-project split:
+#   * SHARED  ~/.openhands/cooldowns.json   — quota is account-wide, true for every
+#                                             project, so it's global (matches
+#                                             Homer's ~/.homer/cooldowns.json).
+#   * PROJECT <workspace>/.ralph/cooldowns.json — local inspection / back-compat.
+# Shape (keyed by "profile:<name>"):
+#   { "profile:<name>": {"until": <epoch>, "reason": "quota"|"wedge", "label": "<name>"} }
+# Durations (match Homer + your 24h→5h change): quota=5h, wedge=20m (a wedge is
+# payload-specific & may clear, so SHORT — just long enough to skip it this iter).
+OH_COOLDOWN_QUOTA_SEC="${OH_COOLDOWN_QUOTA_SEC:-18000}"   # 5h  (was 24h; matches the global change)
+OH_COOLDOWN_WEDGE_SEC="${OH_COOLDOWN_WEDGE_SEC:-1200}"    # 20m (matches Homer wedge_min default)
+
+# oh_cooldowns_global_path / oh_cooldowns_project_path: the two state files.
+oh_cooldowns_global_path()  { printf '%s/cooldowns.json' "${OPENHANDS_HOME:-$HOME/.openhands}"; }
+oh_cooldowns_project_path() { printf '%s/.ralph/cooldowns.json' "${WORKSPACE:-.}"; }
+
+# oh_classify_marker_reason <marker>: map a turn's terminal marker to a cooldown
+# reason, mirroring Homer's _classify_error taxonomy (quota|wedge|transient|none).
+#   quota     — 429 / rate-limit / quota / insufficient-balance / GLM 1302-1313.
+#               COOL the profile (5h) — it's out of budget, skip it going forward.
+#   wedge     — non-tool-call wedge OR context-overflow OR read/connect timeout.
+#               COOL the profile SHORT (20m) — payload-specific, may clear.
+#   transient — 5xx server error. NO cooldown (Homer same-target-retries these).
+#   none      — anything else (success/human-gate/permanent) — NO cooldown.
+# Pure (string match only). Echoes the reason word.
+oh_classify_marker_reason() {
+  local m="$1" low
+  low="$(printf '%s' "$m" | tr '[:upper:]' '[:lower:]')"
+  # quota — strongest signal first (body wins over a bare status, as in Homer).
+  case "$low" in
+    *" 429"*|*"http 429"*|*"rate limit"*|*"rate_limit"*|*quota*|\
+    *"insufficient balance"*|*"usage limit"*|*concurrency*)
+      printf 'quota'; return 0 ;;
+  esac
+  # GLM z.ai numeric quota/concurrency codes 1302..1313 (same family as Homer).
+  if printf '%s' "$m" | grep -Eq '\b(130[2-9]|131[0-3])\b'; then
+    printf 'quota'; return 0
+  fi
+  # wedge — non-tool-call / context-overflow / timeout (model hung or wrong tool).
+  case "$low" in
+    *"no tool call"*|*"context too long for model"*|*"timed out"*|*timeout*|\
+    *"connection refused"*|*"connection reset"*)
+      printf 'wedge'; return 0 ;;
+  esac
+  # transient — 5xx server error: retryable, NO cooldown (Homer policy).
+  case "$low" in
+    *" 500"*|*" 502"*|*" 503"*|*" 504"*|*"http 5"*) printf 'transient'; return 0 ;;
+  esac
+  printf 'none'
+}
+
+# oh_cooldown_active <profile>: return 0 iff <profile> is currently cooling in
+# EITHER state file (merged: a hit in either means skip). Tolerant — a missing or
+# corrupt file is "not cooling" (a flaky cooldown file must never wedge an iter,
+# same guarantee Homer makes in _read_cooldowns_file).
+oh_cooldown_active() {
+  local prof="$1" g p
+  g="$(oh_cooldowns_global_path)"; p="$(oh_cooldowns_project_path)"
+  python3 - "$prof" "$g" "$p" <<'PYEOF' 2>/dev/null
+import json, sys, time
+prof, gpath, ppath = sys.argv[1], sys.argv[2], sys.argv[3]
+key = f"profile:{prof}"
+now = time.time()
+def load(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+until = 0.0
+for d in (load(gpath), load(ppath)):
+    v = d.get(key)
+    if isinstance(v, dict):
+        try:
+            until = max(until, float(v.get("until") or 0))
+        except (TypeError, ValueError):
+            pass
+sys.exit(0 if until > now else 1)
+PYEOF
+}
+
+# oh_cooldown_set <profile> <reason>: persist a cooldown for <profile> to BOTH
+# state files (mirrors Homer's _save_cooldowns: per-project for inspection, global
+# so a sibling project skips the same dead account). Merge-on-write — never clobber
+# another key, and a longer existing `until` wins (never un-cool early). Duration
+# is reason-driven: quota=5h, wedge=20m, anything else is a no-op.
+oh_cooldown_set() {
+  local prof="$1" reason="$2" secs=0
+  case "$reason" in
+    quota) secs="$OH_COOLDOWN_QUOTA_SEC" ;;
+    wedge) secs="$OH_COOLDOWN_WEDGE_SEC" ;;
+    *)     return 0 ;;   # transient/none → no cooldown (Homer policy)
+  esac
+  local g p
+  g="$(oh_cooldowns_global_path)"; p="$(oh_cooldowns_project_path)"
+  mkdir -p "$(dirname "$g")" "$(dirname "$p")" 2>/dev/null || true
+  python3 - "$prof" "$reason" "$secs" "$g" "$p" <<'PYEOF' 2>/dev/null || true
+import json, os, sys, tempfile, time
+prof, reason, secs, gpath, ppath = sys.argv[1:6]
+key = f"profile:{prof}"
+until = time.time() + float(secs)
+entry = {"until": until, "reason": reason, "label": prof}
+def load(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+def merge_write(path):
+    d = load(path)
+    cur = d.get(key)
+    # Longest `until` wins — never shorten an existing (possibly longer) cooldown.
+    if isinstance(cur, dict):
+        try:
+            if float(cur.get("until") or 0) >= until:
+                return
+        except (TypeError, ValueError):
+            pass
+    d[key] = entry
+    tmp = tempfile.NamedTemporaryFile("w", dir=os.path.dirname(path) or ".",
+                                      delete=False, encoding="utf-8")
+    try:
+        json.dump(d, tmp, indent=2); tmp.flush(); os.fsync(tmp.fileno()); tmp.close()
+        os.replace(tmp.name, path)
+    except Exception:
+        try: os.unlink(tmp.name)
+        except OSError: pass
+        raise
+for pth in (gpath, ppath):
+    try: merge_write(pth)
+    except Exception: pass
+PYEOF
+}
+
 # -------- Poll the event stream until a marker / error / timeout --------
 oh_poll_loop() {
   local base="$1" conv_id="$2" poll="$3" idle_timeout="$4" total_timeout="$5" model="${6:-}"
@@ -597,11 +929,11 @@ oh_poll_loop() {
   local oh_hb_last="$start_ts"
   while :; do
     now="$(date +%s)"
-    if (( now - start_ts > total_timeout )); then echo "RALPH_BLOCKED: total timeout"; return 0; fi
+    if (( now - start_ts > total_timeout )); then _oh_pl_emit "RALPH_BLOCKED: total timeout"; return 0; fi
     # §4.1: at idle timeout, classify the wedge — prose-without-tool-call gets a
     # specific "not agentic-capable" marker; a true no-output hang stays generic.
     if (( now - idle_at  > idle_timeout  )); then
-      oh_idle_marker "$oh_actions_seen" "$oh_messages_seen"; return 0
+      _oh_pl_emit "$(oh_idle_marker "$oh_actions_seen" "$oh_messages_seen")"; return 0
     fi
     # Liveness heartbeat to stderr while waiting on a (possibly quiet) turn.
     if (( now - oh_hb_last >= oh_hb_every )); then
@@ -611,9 +943,13 @@ oh_poll_loop() {
     fi
 
     if ! oh_curl GET "$base/api/v1/conversation/$conv_id/events/search?sort_order=TIMESTAMP&limit=100&timestamp__gte=$last_iso" ""; then
-      echo "RALPH_API_OFFLINE: events poll curl failed"; return 0
+      _oh_pl_emit "RALPH_API_OFFLINE: events poll curl failed"; return 0
     fi
-    if ! oh_check_status "events-poll"; then return 0; fi
+    # oh_check_status echoes its own marker to stdout on a non-2xx; capture it so
+    # the cascade driver can see it in OH_TURN_MARKER, then re-emit unchanged.
+    local _cs_out _cs_rc
+    _cs_out="$(oh_check_status "events-poll")"; _cs_rc=$?
+    if (( _cs_rc != 0 )); then OH_TURN_MARKER="$_cs_out"; [[ -n "$_cs_out" ]] && echo "$_cs_out"; return 0; fi
 
     events="$OH_BODY"
     # API returns {"items":[...]} (not "events"). Support both for resilience.
@@ -633,7 +969,7 @@ oh_poll_loop() {
       # RALPH_BLOCKED marker (PRD §4.2, T5); any other ErrorEvent stays the
       # generic transient RALPH_API_OFFLINE the driver already retries.
       if printf '%s' "$events" | jq -e '(.items // .events // [])[] | select(.kind=="ErrorEvent")' >/dev/null 2>&1; then
-        oh_error_marker "$(oh_extract_error_text "$events")" "$model"; return 0
+        _oh_pl_emit "$(oh_error_marker "$(oh_extract_error_text "$events")" "$model")"; return 0
       fi
 
       # Stream assistant text from MessageEvent (source=agent, llm_message.role=assistant).
@@ -671,11 +1007,17 @@ oh_poll_loop() {
       elif [[ "$OH_SPIRAL_DECLARED" != "1" ]]; then
         if oh_spiral_feed "$events"; then
           oh_prime_on_spiral "$base" "$conv_id" "$OH_SPIRAL_LAST_SIG"
+        # Semantic progress-stall (2026-06-10): only check when no same-action
+        # spiral fired this round (a same-action spiral is the stronger signal
+        # and already handled). Catches "busy but going nowhere" — lots of
+        # DIFFERENT actions, no git change, no MCP call.
+        elif oh_progress_feed "$events" "$OH_PROGRESS_WS"; then
+          oh_progress_on_stall "$base" "$conv_id"
         fi
       fi
 
       if marker="$(oh_detect_marker "$assistant_buf")"; then
-        echo "$marker"; return 0
+        _oh_pl_emit "$marker"; return 0
       fi
     fi
     sleep "$poll"
@@ -716,7 +1058,18 @@ oh_main() {
   jwt_env="$(jq -r '.runner.openhands.jwt_env // "RALPH_OH_JWT"' "$CONFIG")"
   sys_suffix="$(jq -r '.runner.openhands.system_message_suffix // empty' "$CONFIG")"
   state_file="$WORKSPACE/.ralph/state.json"
+  OH_STATE_FILE="$state_file"   # in-iter takeover counters write here (2026-06-10)
   [[ "$poll" =~ ^[0-9]+$ ]] || poll=2
+
+  # Workspace for the semantic progress-stall git fingerprint (2026-06-10).
+  OH_PROGRESS_WS="$WORKSPACE"
+  # Semantic-stall threshold: action rounds with no git/MCP delta before we act.
+  # Reads oracle_prime.progress_stall_rounds (// 4), env override still wins for tests.
+  if [[ -z "${OH_PROGRESS_STALL_ROUNDS_ENV_SET:-}" ]]; then
+    OH_PROGRESS_STALL_ROUNDS="$(jq -r '.oracle_prime.progress_stall_rounds // 4' "$CONFIG" 2>/dev/null)"
+    [[ "$OH_PROGRESS_STALL_ROUNDS" =~ ^[0-9]+$ ]] || OH_PROGRESS_STALL_ROUNDS=4
+    (( OH_PROGRESS_STALL_ROUNDS < 2 )) && OH_PROGRESS_STALL_ROUNDS=2
+  fi
 
   # In-iter spiral threshold (§4.1/§6). Default 3; clamp to a min of 2 so an
   # edit-twice-in-a-row never trips it. Absent on configs that predate Oracle
@@ -725,17 +1078,33 @@ oh_main() {
   [[ "$OH_SPIRAL_THRESHOLD" =~ ^[0-9]+$ ]] || OH_SPIRAL_THRESHOLD=3
   (( OH_SPIRAL_THRESHOLD < 2 )) && OH_SPIRAL_THRESHOLD=2
   oh_spiral_reset
+  oh_progress_reset
 
   # Oracle Prime takeover/handback config (§4.2/§4.3/§6, T5). Capture the Worker
   # profile NAME NOW — `prof` is resolved to a full model string below, but
   # switch_profile takes a saved profile NAME, not a model id. The Prime profile
   # is resolved per §4.5 by the supervisor/init and persisted as profile_name.
   OH_WORKER_PROFILE="$prof"
+
+  # PER_ROLE_CASCADE (Phase 2) — load the WORKER fallback cascade (ordered saved
+  # profile NAMEs). On a model-capability failure (can't tool-call / ErrorEvent /
+  # context-overflow) the runner switch_profiles to the next NAME and re-sends the
+  # same turn, until one makes progress or the list is exhausted. NAMEs (not model
+  # ids) — switch_profile resolves base_url/api_key server-side, same as Prime.
+  OH_WORKER_FALLBACKS=()
+  OH_CASCADE_IDX=0
+  while IFS= read -r _fb; do
+    [[ -n "$_fb" && "$_fb" != "null" ]] && OH_WORKER_FALLBACKS+=("$_fb")
+  done < <(jq -r '(.runner.openhands.fallback_profiles // [])[]' "$CONFIG" 2>/dev/null)
+  if (( ${#OH_WORKER_FALLBACKS[@]} > 0 )); then
+    log "worker cascade: ${#OH_WORKER_FALLBACKS[@]} fallback profile(s) configured: ${OH_WORKER_FALLBACKS[*]}"
+  fi
+
   OH_PRIME_ENABLED="$(jq -r '.oracle_prime.enabled // false' "$CONFIG" 2>/dev/null)"
   [[ "$OH_PRIME_ENABLED" == "true" ]] || OH_PRIME_ENABLED="false"
   OH_PRIME_PROFILE="$(jq -r '.oracle_prime.profile_name // empty' "$CONFIG" 2>/dev/null)"
-  OH_PRIME_MAX_ROUNDS="$(jq -r '.oracle_prime.prime_max_rounds // 12' "$CONFIG" 2>/dev/null)"
-  [[ "$OH_PRIME_MAX_ROUNDS" =~ ^[0-9]+$ ]] || OH_PRIME_MAX_ROUNDS=12
+  OH_PRIME_MAX_ROUNDS="$(jq -r '.oracle_prime.prime_max_rounds // 8' "$CONFIG" 2>/dev/null)"
+  [[ "$OH_PRIME_MAX_ROUNDS" =~ ^[0-9]+$ ]] || OH_PRIME_MAX_ROUNDS=8
   OH_PRIME_ACTIVE=0
   OH_PRIME_ROUNDS=0
 
@@ -818,7 +1187,76 @@ print(m)
     fi
   fi
 
+  # First turn (primary worker profile already streaming in this conversation).
   oh_poll_loop "$base" "$conv_id" "$poll" "$IDLE_TIMEOUT" "$TOTAL_TIMEOUT" "$prof"
+
+  # PER_ROLE_CASCADE (Phase 2) — if the primary worker turn ended in a model-
+  # CAPABILITY failure (not a human-gate / success) AND fallbacks remain AND
+  # we're not in a loop-level Prime RESCUE (where the worker IS Prime), advance
+  # through the cascade: switch_profile to the next NAME, re-send the SAME turn,
+  # re-poll. Stop at the first turn that does NOT end in a capability failure
+  # (success, question, blocked-by-human, etc.) — the driver's `grep | tail -1`
+  # then reads that final marker. If the whole cascade is exhausted, the last
+  # turn's marker stands (today's behaviour for the primary).
+  if [[ -z "$OH_RESCUE_PROFILE" || "$OH_RESCUE_PROFILE" == "null" ]]; then
+    # The profile that just drove the turn (primary first, then each fallback).
+    local _failed_prof="$OH_WORKER_PROFILE"
+    while oh_marker_is_capability_fail "$OH_TURN_MARKER" \
+          && (( OH_CASCADE_IDX < ${#OH_WORKER_FALLBACKS[@]} )); do
+      # COOLDOWN (Phase 2.1, ported from Homer): a quota/wedge failure cools the
+      # just-failed profile so it's SKIPPED across iters, not re-hammered every
+      # turn. transient(5xx)/none → no cooldown (Homer keeps the retry budget).
+      local _reason; _reason="$(oh_classify_marker_reason "$OH_TURN_MARKER")"
+      if [[ "$_reason" == "quota" || "$_reason" == "wedge" ]]; then
+        oh_cooldown_set "$_failed_prof" "$_reason"
+        log "worker cascade: cooled '$_failed_prof' (reason=$_reason) — skipped across iters until it clears"
+      fi
+
+      # Pick the next fallback that is NOT currently cooling (Homer skips cooled
+      # targets when choosing the next hop). Exhaust the list if all are cooling.
+      local _next=""
+      while (( OH_CASCADE_IDX < ${#OH_WORKER_FALLBACKS[@]} )); do
+        local _cand="${OH_WORKER_FALLBACKS[$OH_CASCADE_IDX]}"
+        OH_CASCADE_IDX=$(( OH_CASCADE_IDX + 1 ))
+        if oh_cooldown_active "$_cand"; then
+          log "worker cascade: fallback '$_cand' is cooling — skipping to next"
+          continue
+        fi
+        _next="$_cand"; break
+      done
+      [[ -n "$_next" ]] || { log "worker cascade: no un-cooled fallback remains — last marker stands"; break; }
+
+      log "worker cascade: primary/fallback failed ($OH_TURN_MARKER) — switching to fallback '$_next' and retrying the same turn"
+      if ! oh_switch_profile "$base" "$conv_id" "$_next"; then
+        log "worker cascade: switch_profile to '$_next' failed — trying next fallback (if any)"
+        _failed_prof="$_next"   # so a switch failure doesn't re-cool the prior profile
+        continue
+      fi
+      # This fallback is now the worker for the rest of the iter; handback (if a
+      # later spiral takeover fires) should return HERE, not to the dead primary.
+      OH_WORKER_PROFILE="$_next"
+      _failed_prof="$_next"
+      if ! oh_send_message "$base" "$conv_id" "$prompt"; then
+        log "worker cascade: re-send under '$_next' failed — trying next fallback (if any)"
+        continue
+      fi
+      # Reset per-turn spiral/wedge accounting so the fallback gets a clean slate.
+      oh_spiral_reset
+      oh_progress_reset
+      OH_TURN_MARKER=""
+      oh_poll_loop "$base" "$conv_id" "$poll" "$IDLE_TIMEOUT" "$TOTAL_TIMEOUT" "$_next"
+    done
+    # COOLDOWN: if the cascade ENDED on a capability failure (whole list
+    # exhausted or all remaining cooled), cool the last profile too so the next
+    # iter doesn't lead with a known-dead model.
+    if oh_marker_is_capability_fail "$OH_TURN_MARKER"; then
+      local _last_reason; _last_reason="$(oh_classify_marker_reason "$OH_TURN_MARKER")"
+      if [[ "$_last_reason" == "quota" || "$_last_reason" == "wedge" ]]; then
+        oh_cooldown_set "$_failed_prof" "$_last_reason"
+        log "worker cascade: cooled final profile '$_failed_prof' (reason=$_last_reason)"
+      fi
+    fi
+  fi
   return 0
 }
 

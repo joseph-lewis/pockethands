@@ -59,6 +59,7 @@ import 'features/settings/llm_profiles/model_discovery_service.dart';
 import 'features/settings/llm_profiles/provider_credentials_screen.dart';
 import 'features/settings/llm_profiles/provider_picker_screen.dart';
 import 'features/settings/llm_profiles/provider_select_models_screen.dart';
+import 'features/settings/llm_profiles/role_cascade_screen.dart';
 import 'features/settings/mcp/mcp_block_dialog.dart';
 import 'features/settings/mcp/mcp_global_screen.dart';
 import 'features/settings/mcp/mcp_paste_import_screen.dart';
@@ -218,6 +219,20 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: AutopilotModelsScreen.routePath,
         name: AutopilotModelsScreen.routeName,
         builder: (context, state) => const AutopilotModelsScreen(),
+      ),
+      GoRoute(
+        // PER_ROLE_CASCADE — dedicated per-role model-cascade page. The three
+        // Autopilot role tiles on the LLM Profiles screen push here by name
+        // with a `:role` slug (worker / oracle / oracle-prime). An unknown
+        // slug falls back to the Worker page rather than 404-ing a deep link.
+        path: RoleCascadeScreen.routePath,
+        name: RoleCascadeScreen.routeName,
+        builder: (context, state) {
+          final role =
+              CascadeRole.fromSlug(state.pathParameters['role']) ??
+                  CascadeRole.worker;
+          return RoleCascadeScreen(role: role);
+        },
       ),
       GoRoute(
         // Offline-Ask PRD §5 T-L2 — the in-app Model Manager

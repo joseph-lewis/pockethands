@@ -791,3 +791,97 @@ Attach Marionette (§1.2), then:
   needed), and FLAG the live-server verify as pending-redeploy. That counts
   as satisfying the gate for that bug — but you MUST say so explicitly in
   the report, not silently.
+
+---
+
+## §10 — WSL SERVER REDEPLOY IS AUTONOMOUS (correction to earlier "HUMAN-NEEDED" framing)
+
+**Correction (2026-06-10):** earlier this PRD flagged WSL overlay redeploys as
+HUMAN-NEEDED. That was wrong. The Mac CAN redeploy WSL autonomously — verified
+end-to-end:
+
+- `sshpass` is installed (`/opt/homebrew/bin/sshpass`); the WSL password is at
+  `~/.config/openhandapp/wsl_password` (chmod 600). One-hop command pattern:
+  ```bash
+  sshpass -p "$(cat ~/.config/openhandapp/wsl_password)" \
+    ssh -o StrictHostKeyChecking=no MVRAdmin@100.74.102.102 \
+    'wsl -d Ubuntu-24.04 --user claude -- bash -s' < /tmp/<script>.sh
+  ```
+  (Pipe scripts via stdin to avoid nested-quote mangling through SSH→WSL→bash.)
+- The OpenHands deploy lives on WSL at
+  `/home/claude/openhands-build/current/` with `openhands-upstream/.pockethands-patches/v0/`
+  + incremental `Dockerfile.vNN` files. **Running image: `pockethands-openhands:e3d9abf-patches-v69`.**
+
+### §10.1 — Verified findings driving the deploy work
+
+- **Bug 3 (agent-config-sync 405) IS a real deploy gap, not just an old build.**
+  The running v69 image's `/app/openhands/server/agent_config_import/router.py`
+  has ONLY `@auto_import_router.get("/last-sync-status")` — **no `.delete(...)`**.
+  The WSL on-disk overlay also lacks it. But the **Mac repo overlay HAS it**
+  (`.pockethands-patches/v0/openhands/server/agent_config_import/router.py`
+  line 157 `@auto_import_router.delete("/last-sync-status")` + the
+  persist-only-on-success guard at line 115). So the fix = push the Mac overlay
+  to WSL and build a new image.
+- **Bug 5 (APK log tail / v69) is ALREADY deployed.** Running image is v69; the
+  `scrub_secrets` + real-tail-carry fix is live. So Send-to-AI already gets the
+  real log. No redeploy needed for Bug 5's server side — just verify on emulator.
+- **Drift to watch:** the systemd unit env declares
+  `POCKETHANDS_IMAGE=pockethands-openhands:e3d9abf-patches-v39` while the
+  running container is v69. When you bump to v70, set BOTH the unit's
+  `POCKETHANDS_IMAGE` (and/or the `sed` image-tag line per runbook §2.5) so a
+  restart doesn't silently revert to v39.
+
+### §10.2 — The incremental build convention (mirror v69 exactly)
+
+Each `Dockerfile.vNN`:
+1. `FROM pockethands-openhands:e3d9abf-patches-v(NN-1)`
+2. `COPY vNN-stage/<path> /app/<path>` for each changed file (LIVE tree)
+3. `COPY vNN-stage/<path> /app/.pockethands-patches/v0/<path>` (in-image mirror)
+4. `RUN find ... -name __pycache__ -prune -exec rm -rf {} +`
+5. A `RUN python -c "..."` import+behaviour smoke (routes registered, the new
+   symbol exists, etc.)
+6. `LABEL pockethands.deploy.version="e3d9abf-patches-vNN"`
+
+### §10.3 — NEW TASK T3.5 — Deploy the agent-config-sync DELETE fix to WSL (v70)
+
+- [ ] **T3.5 — Build + deploy `patches-v70` with the agent-config-sync overlay.**
+  Steps (run from the Mac, scripts piped over SSH→WSL):
+  1. Copy the Mac repo's updated overlay file(s) to WSL into a `v70-stage/` under
+     `/home/claude/openhands-build/current/`:
+     `openhands/server/agent_config_import/router.py` (and `core.py` if its
+     persist behaviour also changed — diff the Mac overlay vs the running image
+     first). Use `scp`/`rsync` over the same sshpass SSH, OR `cat | ssh ... 'cat >'`.
+  2. Write `Dockerfile.v70` `FROM ...-v69`, COPYing those file(s) into BOTH the
+     live tree and the `/app/.pockethands-patches/v0/` mirror, with a smoke
+     `RUN python -c` asserting `@auto_import_router.delete` route is registered
+     (`'/last-sync-status'` appears for the DELETE method on `auto_import_router`).
+  3. `docker build -f Dockerfile.v70 -t pockethands-openhands:e3d9abf-patches-v70 .`
+  4. Bump the image tag in the systemd unit (BOTH the `POCKETHANDS_IMAGE` env line
+     AND any hard-coded image ref), `systemctl --user daemon-reload`.
+  5. `systemctl --user restart openhands-app; sleep 15; systemctl --user is-active
+     openhands-app` — must be `active`. Tail `journalctl --user -u openhands-app
+     -n 40` for stack traces.
+  6. Smoke from the Mac:
+     `curl -s -X DELETE -H "Authorization: Bearer <joseph JWT>"
+     https://oh.jeltechsolutions.com/api/v1/admin/agent-config/last-sync-status`
+     → expect 200 (NOT 405). Also clears Joseph's stale status file.
+  7. **If the build fails or the service won't come back active, ROLL BACK**: set
+     the unit image tag back to v69, restart, confirm active — NEVER leave the
+     production server down. Capture the failure and FLAG it.
+- [ ] **T3.5-VERIFY — Re-run Bug 3 emulator E2E against the redeployed server.**
+  After v70 is live, the emulator "Dismiss" should fully clear server-side (200,
+  no 405) and "Errors: 1" should not reappear after a refresh. Screenshot.
+
+### §10.4 — Production-safety rules for ANY WSL deploy in this loop
+
+- This is the LIVE production server Joseph + other users hit. A bad
+  `docker build` is harmless (old image keeps running); a bad `restart` is NOT.
+- ALWAYS keep a known-good rollback tag (v69) and roll back on any failure to
+  reach `active` within 30s. NEVER leave `openhands-app` inactive.
+- Do the build FIRST, confirm the smoke `RUN` passed (build won't tag if the
+  `RUN python -c` assert fails), and only THEN flip the unit + restart.
+- Do NOT touch the env file's secrets, the OAuth strategy, the JWT secret, or
+  `OPENHANDS_ALLOWED_GITHUB_LOGINS`. Image swap only.
+- Restart during a quiet window if possible; the restart is ~15s of downtime.
+- If a concurrent Homer/Ralph is mid-build on the same host, serialize — don't
+  run two `docker build`s of the OpenHands image at once.

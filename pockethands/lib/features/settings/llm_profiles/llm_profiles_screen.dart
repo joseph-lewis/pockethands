@@ -48,6 +48,7 @@ import '../system_prompt/settings_service.dart';
 import 'autopilot_models_screen.dart';
 import 'capability_probe_service.dart';
 import 'provider_picker_screen.dart';
+import 'role_cascade_screen.dart';
 import 'sentinel_strings.dart';
 
 // ─── List / state controller ──────────────────────────────────────
@@ -813,11 +814,16 @@ class _DefaultRalphRunnerProfileTileState
             ? 'Not set — Autopilot will use your active profile'
             : 'Currently: $selected',
       ),
-      // Snappy-save fix: the capability probe is now non-blocking (runs in the
-      // background after the pick saves), so the tile always shows a chevron
-      // and is always tappable — no more pre-save spinner freeze.
+      // PER_ROLE_CASCADE: tapping the tile opens the dedicated Worker cascade
+      // page (primary + ordered fallbacks + role test). Long-press keeps the
+      // fast in-place picker (with its snappy-save + background verify) for
+      // users who just want to swap the primary without leaving the list.
       trailing: const Icon(Icons.chevron_right),
-      onTap: () => _pickRalphProfile(context),
+      onTap: () => context.pushNamed(
+        RoleCascadeScreen.routeName,
+        pathParameters: {'role': CascadeRole.worker.slug},
+      ),
+      onLongPress: () => _pickRalphProfile(context),
     );
   }
 
@@ -971,9 +977,14 @@ class _DefaultRalphOracleProfileTileState
             ? 'Same as worker — the oracle reuses your worker model'
             : 'Currently: $selected',
       ),
-      // Snappy-save fix: probe is non-blocking now (background), so no spinner.
+      // PER_ROLE_CASCADE: tap → dedicated Oracle cascade page; long-press →
+      // fast in-place primary picker.
       trailing: const Icon(Icons.chevron_right),
-      onTap: () => _pickOracleProfile(context),
+      onTap: () => context.pushNamed(
+        RoleCascadeScreen.routeName,
+        pathParameters: {'role': CascadeRole.oracle.slug},
+      ),
+      onLongPress: () => _pickOracleProfile(context),
     );
   }
 
@@ -1097,9 +1108,14 @@ class _DefaultRalphOraclePrimeProfileTileState
             ? 'Same as Oracle — Oracle Prime reuses your oracle model'
             : 'Currently: $selected',
       ),
-      // Snappy-save fix: probe is non-blocking now (background), so no spinner.
+      // PER_ROLE_CASCADE: tap → dedicated Oracle Prime cascade page;
+      // long-press → fast in-place primary picker.
       trailing: const Icon(Icons.chevron_right),
-      onTap: () => _pickOraclePrimeProfile(context),
+      onTap: () => context.pushNamed(
+        RoleCascadeScreen.routeName,
+        pathParameters: {'role': CascadeRole.oraclePrime.slug},
+      ),
+      onLongPress: () => _pickOraclePrimeProfile(context),
     );
   }
 
@@ -1513,8 +1529,18 @@ class LlmProfilesScreen extends ConsumerWidget {
           // Five-Bug Fix PRD §2.3 T1.4 — LLM-Profiles menu restructure.
           // The three Ralph-loop model tiles (Worker, Oracle, Oracle Prime)
           // are grouped into a single "Autopilot models" menu item that
-          // pushes a sub-screen. "On-device (local) models" follows as
-          // another menu item. Then Sentinel, then the cloud profile list.
+          // pushes a sub-screen (AutopilotModelsScreen). "On-device (local)
+          // models" follows as another menu item. Then Sentinel, then the
+          // cloud profile list.
+          //
+          // MERGE NOTE (2026-06-10, homer/20260609-234147 ← main): main's
+          // PER_ROLE_CASCADE feature previously rendered the three role tiles
+          // (DefaultRalphOraclePrime/Oracle/Runner ProfileTile) INLINE here.
+          // Per the resolved design, those tiles now live INSIDE
+          // AutopilotModelsScreen (reached via the grouped menu item below),
+          // and main's per-role cascade pages (RoleCascadeScreen) remain the
+          // deeper layer that the sub-screen's tiles push into. So the inline
+          // tiles are intentionally NOT duplicated on this top-level screen.
           ListTile(
             key: const ValueKey('llm-profiles-autopilot-models'),
             leading: const Icon(Icons.smart_toy_outlined),
