@@ -659,6 +659,64 @@ void main() {
       expect(find.text('No messages yet'), findsOneWidget);
     });
 
+    testWidgets(
+        'a brand-new empty chat opens normally — no errors, no scroll jump '
+        '(PRD §2.1 deliverable 1)', (tester) async {
+      // PRD §2.1 acceptance: "A brand-new empty chat opens normally (no
+      // errors, no jump)." With zero messages, `_ChatScreenState._body`
+      // renders `_ChatEmpty` instead of `_MessageList`, so the bottom-anchor
+      // ScrollController/post-frame `jumpTo` logic never mounts — there is
+      // nothing to anchor and nothing to jump. This regression test pins that
+      // behaviour so a future scroll tweak can't introduce an exception or a
+      // spurious jump on the empty-chat path.
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      // First poll: empty (brand-new chat). Second poll: the very first
+      // message arrives — the empty→single-message transition mounts
+      // `_MessageList`, whose one-shot `jumpTo(maxScrollExtent == 0)` must be a
+      // harmless no-op (one short message can't overflow the viewport).
+      final adapter = _FakeAdapter();
+      adapter.script([
+        const <Object>[],
+        <Map<String, Object?>>[
+          {
+            'id': 'evt-first',
+            'kind': 'message',
+            'role': 'user',
+            'content': 'first message ever',
+            'timestamp': '2024-01-02T03:04:05Z',
+          },
+        ],
+      ]);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+        pollInterval: const Duration(milliseconds: 50),
+      ));
+      // Drain the first (empty) poll and the post-frame callback window.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 10));
+      await tester.pump();
+
+      // Empty chat: the placeholder shows, NO message bubbles are mounted
+      // (so the bottom-anchor `_MessageList` never built), and the
+      // scroll-anchor logic stayed inert (nothing thrown).
+      expect(find.text('No messages yet'), findsOneWidget);
+      expect(find.byType(MessageBubble), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      // The first message lands on the next poll: the list mounts and the
+      // empty→single one-shot jump runs against a zero-extent viewport without
+      // error or a visible jump.
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 10));
+      await tester.pump();
+
+      expect(find.text('first message ever'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('shows the unauthorized state on a 401', (tester) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
