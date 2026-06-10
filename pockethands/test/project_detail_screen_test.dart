@@ -27,6 +27,7 @@ import 'package:pockethands/core/auth/account_store.dart';
 import 'package:pockethands/core/auth/github_oauth_service.dart';
 import 'package:pockethands/features/conversations/chat_screen.dart';
 import 'package:pockethands/features/conversations/events_service.dart';
+import 'package:pockethands/features/conversations/new_chat/new_chat_screen.dart';
 import 'package:pockethands/features/conversations/repo_identity.dart';
 import 'package:pockethands/features/projects/app_conversation.dart';
 import 'package:pockethands/features/projects/app_conversations_service.dart';
@@ -133,6 +134,23 @@ ProviderScope _harness({
               builder: (context, state) {
                 final id = state.pathParameters['id'] ?? '';
                 return ChatScreen(conversationId: id);
+              },
+            ),
+            // Stub the new-chat destination so the FAB-path test can assert
+            // the navigation + carried query params without spinning up
+            // NewChatScreen's real branch-loading network work. The §2.7
+            // home redesign removed the Projects *section* from the home
+            // body but the old project→FAB→new-chat path must still work.
+            GoRoute(
+              path: NewChatScreen.routePath,
+              name: NewChatScreen.routeName,
+              builder: (context, state) {
+                final repo = state.uri.queryParameters['repo'] ?? '';
+                final provider =
+                    state.uri.queryParameters['gitProvider'] ?? '';
+                return Scaffold(
+                  body: Center(child: Text('new-chat:$repo:$provider')),
+                );
               },
             ),
           ],
@@ -452,6 +470,37 @@ void main() {
       // fallback so the check tracks the production label, not a stale one.
       expect(
         find.text(fallbackConversationLabel('conv-1')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets(
+        'old project→FAB path: FAB opens NewChatScreen with repo + provider',
+        (tester) async {
+      // §2.7 regression: the home redesign removed the Projects *section*
+      // from the home body, but the legacy way of starting a chat —
+      // Projects tab → project → ProjectDetailScreen FAB → NewChatScreen —
+      // must still work. This asserts the FAB navigates to the new-chat
+      // route carrying the project's repo + gitProvider.
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        fullName: 'octocat/Hello-World',
+      ));
+      await tester.pumpAndSettle();
+
+      final fab = find.byKey(const ValueKey('project-detail-new-chat-fab'));
+      expect(fab, findsOneWidget);
+      await tester.tap(fab);
+      await tester.pumpAndSettle();
+
+      // Landed on the new-chat destination with the project repo +
+      // provider carried through (gitProvider defaults to 'github').
+      expect(
+        find.text('new-chat:octocat/Hello-World:github'),
         findsOneWidget,
       );
     });
