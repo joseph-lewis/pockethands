@@ -91,7 +91,7 @@ class StartConversationError extends StartConversationResult {
 @immutable
 class StartConversationRequest {
   const StartConversationRequest({
-    required this.selectedRepository,
+    this.selectedRepository,
     this.conversationId,
     this.selectedBranch,
     this.gitProvider = 'github',
@@ -111,9 +111,12 @@ class StartConversationRequest {
   /// page. Optional: omit it and the server mints one (legacy behaviour).
   final String? conversationId;
 
-  /// `owner/repo` — required. Without it the sandbox has nothing to
-  /// clone and the server rejects the request.
-  final String selectedRepository;
+  /// `owner/repo` — the repo to clone into the sandbox. Optional: omit it
+  /// (null) to start a LOCAL-FIRST chat with NO repo (PRD §2.6 / deliverable
+  /// 6) — the sandbox boots empty and a real `git init` is done afterwards via
+  /// `POST /api/v1/git/local-init`. When non-null the sandbox clones it as
+  /// before.
+  final String? selectedRepository;
 
   /// Branch to check out after clone. Optional — server defaults to
   /// the repo's default branch when omitted.
@@ -136,9 +139,12 @@ class StartConversationRequest {
 
   Map<String, Object> toJson() {
     final out = <String, Object>{
-      'selected_repository': selectedRepository,
       'git_provider': gitProvider,
     };
+    // Omit `selected_repository` entirely for a local-first (no-repo) start so
+    // the server boots an empty sandbox instead of trying to clone (PRD §2.6).
+    final repo = selectedRepository?.trim();
+    if (repo != null && repo.isNotEmpty) out['selected_repository'] = repo;
     final cid = conversationId?.trim();
     if (cid != null && cid.isNotEmpty) out['conversation_id'] = cid;
     final b = selectedBranch?.trim();
@@ -212,17 +218,15 @@ class NewAppConversationService {
     if (normalized == null) {
       return const StartConversationError('Server URL is not configured.');
     }
-    if (request.selectedRepository.trim().isEmpty) {
-      return const StartConversationError(
-          'A repository must be selected before starting a chat.');
-    }
+    // A null/empty repository is VALID: it's a local-first (no-repo) start
+    // (PRD §2.6) — the sandbox boots empty and is `git init`-ed afterwards.
     final url = '$normalized/api/v1/app-conversations/stream-start';
     final cancelToken = CancelToken();
     // PRD §5/T4 log #1 — before the POST. Makes the request shape visible
     // in `flutter run` / `adb logcat` so a silent-close repro can be tied
     // to the exact repo + message length that triggered it.
     debugPrint('[NewAppConversationService] POST stream-start '
-        'repo=${request.selectedRepository} '
+        'repo=${request.selectedRepository ?? "(local-first/no-repo)"} '
         'conv_id=${request.conversationId ?? "(server-minted)"} '
         'msg_len=${request.initialMessage?.length ?? 0}');
     try {

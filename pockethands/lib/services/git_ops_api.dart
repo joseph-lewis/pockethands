@@ -115,6 +115,15 @@ class GitOpException implements Exception {
     'pr_opener_unconfigured':
         'Opening pull requests is not set up on this server.',
     'pr_failed': 'Could not open the pull request.',
+    // local-first new project (PRD §2.6)
+    'init_failed': 'Could not set up a local git repo for this project.',
+    // create-remote (PRD §2.6 — auto-create remote + push)
+    'empty_project':
+        'There’s nothing to push yet — create some files first.',
+    'remote_exists': 'This project already has a remote.',
+    'repo_creator_unconfigured':
+        'Creating repositories is not set up on this server.',
+    'create_remote_failed': 'Could not create the repository.',
     // routing / validation
     'invalid_request': 'That request was missing or had an invalid value.',
     'not_a_repo': 'This conversation has no git repository yet.',
@@ -127,6 +136,117 @@ class GitOpException implements Exception {
 }
 
 // ─── Models ─────────────────────────────────────────────────────────
+
+/// Result of `POST /api/v1/git/local-init` (`{ok, initialized, branch,
+/// has_remote}`) — the local-first new-project flow (PRD §2.6 / deliverable 6).
+@immutable
+class GitLocalInitResult {
+  const GitLocalInitResult({
+    required this.initialized,
+    required this.branch,
+    this.hasRemote = false,
+  });
+
+  /// True only when THIS call created the repo (`git init`); false when the
+  /// sandbox already had a git work tree (idempotent no-op).
+  final bool initialized;
+
+  /// The repo's current branch (the initial branch on a fresh init).
+  final String branch;
+
+  /// Whether the repo already has a git remote. The GitBar keeps Pull hidden
+  /// until this is true (a remote is created on first Push — later deliverables).
+  final bool hasRemote;
+
+  factory GitLocalInitResult.fromJson(Object? raw) {
+    final m = _map(raw);
+    return GitLocalInitResult(
+      initialized: _boolOr(m?['initialized'], false),
+      branch: _strOr(m?['branch'], 'main'),
+      hasRemote: _boolOr(m?['has_remote'], false),
+    );
+  }
+}
+
+/// Result of `GET /api/v1/git/local-status` (`{ok, is_repo, has_files,
+/// has_remote, branch}`) — the read-only working-tree probe that gates the
+/// local-first GitBar (PRD §2.6): **Push** stays hidden until [hasFiles],
+/// **Pull** until [hasRemote].
+@immutable
+class GitLocalStatus {
+  const GitLocalStatus({
+    this.isRepo = false,
+    this.hasFiles = false,
+    this.hasRemote = false,
+    this.branch = '',
+  });
+
+  /// Whether the conversation sandbox is a git work tree yet — `false` before
+  /// `local-init` runs or while the sandbox is still warming.
+  final bool isRepo;
+
+  /// Whether the work tree holds at least one real file (tracked OR untracked).
+  /// The GitBar keeps **Push** HIDDEN while this is `false` and shows it once
+  /// `true` (PRD §2.6 — never push an empty project).
+  final bool hasFiles;
+
+  /// Whether a git remote is configured. **Pull** stays hidden until `true`.
+  final bool hasRemote;
+
+  /// The repo's current branch (best-effort; may be empty before first commit).
+  final String branch;
+
+  factory GitLocalStatus.fromJson(Object? raw) {
+    final m = _map(raw);
+    return GitLocalStatus(
+      isRepo: _boolOr(m?['is_repo'], false),
+      hasFiles: _boolOr(m?['has_files'], false),
+      hasRemote: _boolOr(m?['has_remote'], false),
+      branch: _strOr(m?['branch'], ''),
+    );
+  }
+}
+
+/// Result of `POST /api/v1/git/create-remote` (`{ok, provider, repo_full_name,
+/// clone_url, remote, branch}`) — the local-first auto-create-remote + push flow
+/// (PRD §2.6 / deliverable 6). The GitBar uses this to confirm the push and to
+/// refresh the chat's repo identity so it shows as a normal remote repo.
+@immutable
+class GitCreateRemoteResult {
+  const GitCreateRemoteResult({
+    required this.provider,
+    required this.repoFullName,
+    required this.cloneUrl,
+    required this.branch,
+    this.remote = 'origin',
+  });
+
+  /// `"github"` | `"gitlab"` — the provider the repo was created under.
+  final String provider;
+
+  /// The new repo's `owner/repo` path.
+  final String repoFullName;
+
+  /// The clone URL `origin` was set to.
+  final String cloneUrl;
+
+  /// The branch that was pushed (the project's initial/default branch).
+  final String branch;
+
+  /// The git remote name the URL was added under (always `origin`).
+  final String remote;
+
+  factory GitCreateRemoteResult.fromJson(Object? raw) {
+    final m = _map(raw);
+    return GitCreateRemoteResult(
+      provider: _strOr(m?['provider'], ''),
+      repoFullName: _strOr(m?['repo_full_name'], ''),
+      cloneUrl: _strOr(m?['clone_url'], ''),
+      branch: _strOr(m?['branch'], ''),
+      remote: _strOr(m?['remote'], 'origin'),
+    );
+  }
+}
 
 /// Result of `POST /api/v1/git/pull` (`{ok, detail}`).
 @immutable
@@ -417,6 +537,57 @@ class GitOpsApi {
   final Dio _dio;
 
   static const String _base = '/api/v1/git';
+
+  /// `POST /local-init` — ensure a local git repo exists in the conversation's
+  /// sandbox for the local-first new-project flow (PRD §2.6 / deliverable 6).
+  /// Idempotent server-side: a chat whose sandbox is already a git work tree is
+  /// left untouched. Returns whether it initialised the repo, the branch, and
+  /// whether a remote exists yet (drives Pull visibility).
+  Future<GitLocalInitResult> localInit({
+    required String baseUrl,
+    required String conversationId,
+  }) async {
+    final data = await _post('$_base/local-init', baseUrl, <String, dynamic>{
+      'conversation_id': conversationId,
+    });
+    return GitLocalInitResult.fromJson(data);
+  }
+
+  /// `GET /local-status` — read-only working-tree probe for the local-first
+  /// GitBar (PRD §2.6). Reports whether the sandbox is a repo yet, whether it
+  /// holds any files (gates Push visibility), and whether it has a remote (gates
+  /// Pull visibility).
+  Future<GitLocalStatus> localStatus({
+    required String baseUrl,
+    required String conversationId,
+  }) async {
+    final data =
+        await _get('$_base/local-status', baseUrl, query: <String, dynamic>{
+      'conversation_id': conversationId,
+    });
+    return GitLocalStatus.fromJson(data);
+  }
+
+  /// `POST /create-remote` — create a remote repo for a no-remote local-first
+  /// project and push it (PRD §2.6 / deliverable 6). [name] is the validated
+  /// repo slug the user confirmed in the name dialog; [provider] is the resolved
+  /// `github`/`gitlab` kind. The server holds the user's provider OAuth token and
+  /// rejects an empty project. Returns the new repo identity so the client can
+  /// refresh the GitBar to a normal remote repo.
+  Future<GitCreateRemoteResult> createRemote({
+    required String baseUrl,
+    required String conversationId,
+    required String name,
+    required String provider,
+  }) async {
+    final data =
+        await _post('$_base/create-remote', baseUrl, <String, dynamic>{
+      'conversation_id': conversationId,
+      'name': name,
+      'provider': provider,
+    });
+    return GitCreateRemoteResult.fromJson(data);
+  }
 
   /// `POST /pull` — rebase-autostash pull of the conversation's branch (§11.2).
   Future<GitPullResult> pull({

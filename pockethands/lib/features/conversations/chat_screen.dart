@@ -56,6 +56,7 @@ import '../local_models/local_chat_repository.dart';
 import '../../core/server/server_config.dart';
 import '../../services/autopilot_classifier_api.dart';
 import '../../services/clipboard_image_service.dart';
+import '../../services/git_ops_api.dart';
 import '../../services/file_attachment_service.dart';
 import '../../services/image_attachment_service.dart';
 import '../../services/push_notification_service.dart';
@@ -1043,6 +1044,33 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
+  /// Local-first new project (PRD §2.6 / deliverable 6): once the no-repo
+  /// sandbox is READY, `git init` a real local repo in it via
+  /// `POST /api/v1/git/local-init` so the agent creates files in a true git
+  /// work tree (and a later Push can just add a remote). Idempotent server-side,
+  /// so a duplicate call is harmless. Best-effort: any failure (incl. the 404
+  /// before the server overlay is rebuilt) is swallowed — it must never break
+  /// the chat. Runs once per chat (guarded by the [_handoffFlushed] latch set by
+  /// the caller).
+  Future<void> _localInitForHandoff(String conversationId) async {
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    try {
+      final result = await ref
+          .read(gitOpsApiProvider)
+          .localInit(baseUrl: baseUrl, conversationId: conversationId);
+      debugPrint('[ChatScreen] local-init for $conversationId: '
+          'initialized=${result.initialized} branch=${result.branch}');
+    } on GitOpException catch (e) {
+      // Endpoint not live yet (operator rebuild pending) or a transient error —
+      // the chat still works; the user just won't have a git repo until the
+      // overlay ships. Breadcrumb only.
+      debugPrint('[ChatScreen] local-init skipped for $conversationId: '
+          '${e.message}');
+    } catch (e) {
+      debugPrint('[ChatScreen] local-init error for $conversationId: $e');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final conversationId = widget.conversationId;
@@ -1058,6 +1086,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         (prev, next) {
           if (!_handoffFlushed && next.isReady) {
             _handoffFlushed = true;
+            // Local-first new project (PRD §2.6): the sandbox booted with NO
+            // repo, so `git init` a real local repo in it now that it's READY,
+            // before any first message runs — the agent then creates files in
+            // a true git work tree. Fire-and-forget + swallow (best-effort, like
+            // warm-on-open): until the server overlay is rebuilt the endpoint
+            // 404s, which must not break the chat.
+            if (handoff.isLocalFirst) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                unawaited(_localInitForHandoff(conversationId));
+              });
+            }
             final msg = handoff.initialMessage?.trim();
             if (msg != null && msg.isNotEmpty) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1176,6 +1216,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               key: const ValueKey('chat-status-pill'),
               status: s.agentStatus,
             ),
+            // PRD §2.2 (deliverable 2 polish): a "pending question" indicator
+            // that appears while a question round is unanswered and clears once
+            // the user answers (the optimistic answer bubble flips
+            // `conversationHasPendingQuestion` to false, so this stops
+            // mounting). Sits under the status pill, above the transcript.
+            if (!s.unauthorized && conversationHasPendingQuestion(s))
+              const _PendingQuestionIndicator(
+                key: ValueKey('chat-pending-question-indicator'),
+              ),
             // Optimistic-warmup pill (Issues 7+8): only when this chat was
             // opened straight from the new-chat launcher for a still-booting
             // sandbox. Shows "Warming up…"/"Sandbox ready" without blocking the
@@ -1217,7 +1266,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             // also wires auto-publish-on-finish (§11.6). Collapses while the
             // user types (driven by [composerActiveProvider]).
             if (!s.unauthorized)
-              GitBarHost(conversationId: conversationId),
+              GitBarHost(
+                conversationId: conversationId,
+                // PRD §2.6 — telling the AI to push: when the agent emits a
+                // push-request signal, route it through the same `_push()` flow
+                // the Push button uses (name → provider → create-remote → push).
+                pushRequestId: conversationPendingPushRequest(s),
+              ),
             if (!s.unauthorized)
               Composer(conversationId: conversationId),
           ],
@@ -3477,21 +3532,36 @@ class _FilePreviewRow extends StatelessWidget {
 //     local-only mirror (documented gap) — see
 //     `pending_messages_service.dart`.
 
-class PendingMessagesBar extends ConsumerWidget {
+class PendingMessagesBar extends ConsumerStatefulWidget {
   const PendingMessagesBar({super.key, required this.conversationId});
 
   final String conversationId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<PendingMessagesBar> createState() =>
+      _PendingMessagesBarState();
+}
+
+class _PendingMessagesBarState extends ConsumerState<PendingMessagesBar> {
+  // PRD §2.3 (deliverable 3): the queued-message bar is a slim, tappable COUNT
+  // BANNER by default. Collapsed, it shows just the queued count as a thin pill
+  // directly above the composer; tapping it reveals the existing
+  // reorder/edit/delete chip list. Collapsed-by-default keeps the queue
+  // unobtrusive and the composer flush against the message list. The expand
+  // sizing/scroll cap + live-append polish are tracked as later tasks; this
+  // task introduces the collapsed count banner without changing queue logic.
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
     final pending = ref
-        .watch(chatEventsControllerProvider(conversationId))
+        .watch(chatEventsControllerProvider(widget.conversationId))
         .pending;
     if (pending.isEmpty) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final notifier =
-        ref.read(chatEventsControllerProvider(conversationId).notifier);
+    final notifier = ref
+        .read(chatEventsControllerProvider(widget.conversationId).notifier);
 
     // When any row was buffered to the offline outbox (PRD §4.6) the queue is
     // waiting on reconnect, not on a busy agent — say so in the header.
@@ -3511,65 +3581,103 @@ class PendingMessagesBar extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Icon(
-                  anyOffline ? Icons.cloud_off : Icons.schedule,
-                  size: 16,
-                  color: scheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    headerLabel,
-                    key: const ValueKey('chat-pending-header'),
-                    style: textTheme.labelMedium?.copyWith(
+            // Slim count banner: a thin, tappable pill showing the queued
+            // count. Tap to expand/collapse the queue's chip list below.
+            InkWell(
+              key: const ValueKey('chat-pending-banner-toggle'),
+              onTap: () => setState(() => _expanded = !_expanded),
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(
+                  children: [
+                    Icon(
+                      _expanded
+                          ? Icons.keyboard_arrow_down
+                          : Icons.keyboard_arrow_right,
+                      size: 18,
                       color: scheme.onSurfaceVariant,
-                      fontWeight: FontWeight.w600,
                     ),
-                  ),
-                ),
-                if (pending.length > 1)
-                  Text(
-                    'drag to reorder · tap to edit',
-                    key: const ValueKey('chat-pending-hint'),
-                    style: textTheme.labelSmall?.copyWith(
-                      color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+                    const SizedBox(width: 2),
+                    Icon(
+                      anyOffline ? Icons.cloud_off : Icons.schedule,
+                      size: 16,
+                      color: scheme.onSurfaceVariant,
                     ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            SizedBox(
-              height: 48,
-              child: ReorderableListView.builder(
-                scrollDirection: Axis.horizontal,
-                buildDefaultDragHandles: false,
-                itemCount: pending.length,
-                // onReorder→onReorderItem migration changes newIndex semantics
-                // across the handler + its widget tests; deferred as a standalone
-                // migration to keep behavior identical.
-                // ignore: deprecated_member_use
-                onReorder: notifier.reorderPending,
-                proxyDecorator: (child, index, animation) => Material(
-                  color: Colors.transparent,
-                  elevation: 4,
-                  child: child,
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        headerLabel,
+                        key: const ValueKey('chat-pending-header'),
+                        style: textTheme.labelMedium?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (_expanded && pending.length > 1)
+                      Text(
+                        'drag to reorder · tap to edit',
+                        key: const ValueKey('chat-pending-hint'),
+                        style: textTheme.labelSmall?.copyWith(
+                          color:
+                              scheme.onSurfaceVariant.withValues(alpha: 0.7),
+                        ),
+                      ),
+                  ],
                 ),
-                itemBuilder: (context, i) {
-                  final row = pending[i];
-                  return _PendingChip(
-                    key: ValueKey('chat-pending-chip-${row.id}'),
-                    index: i,
-                    text: row.text ?? '',
-                    isOffline: row.isOffline,
-                    onRemove: () => notifier.deletePending(row.id),
-                    onEdit: (newText) =>
-                        notifier.editPending(row.id, newText),
-                  );
-                },
               ),
             ),
+            if (_expanded) ...[
+              const SizedBox(height: 6),
+              // PRD §2.3 / resolved O2: the expanded panel sizes to its
+              // content so a single queued message shows a small panel, and
+              // it grows with the queue until it hits ~65% of the screen
+              // height — beyond that the inner list scrolls. A vertical list
+              // (rather than the old fixed-height horizontal strip) is what
+              // lets the panel grow row-by-row up to the cap then scroll.
+              ConstrainedBox(
+                key: const ValueKey('chat-pending-expanded-panel'),
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(context).size.height * 0.65,
+                ),
+                child: ReorderableListView.builder(
+                  shrinkWrap: true,
+                  buildDefaultDragHandles: false,
+                  itemCount: pending.length,
+                  // onReorder→onReorderItem migration changes newIndex semantics
+                  // across the handler + its widget tests; deferred as a
+                  // standalone migration to keep behavior identical.
+                  // ignore: deprecated_member_use
+                  onReorder: notifier.reorderPending,
+                  proxyDecorator: (child, index, animation) => Material(
+                    color: Colors.transparent,
+                    elevation: 4,
+                    child: child,
+                  ),
+                  itemBuilder: (context, i) {
+                    final row = pending[i];
+                    return Padding(
+                      // The reorderable item key lives on the outer row so the
+                      // list tracks identity across reorders.
+                      key: ValueKey('chat-pending-chip-${row.id}'),
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: _PendingChip(
+                          index: i,
+                          text: row.text ?? '',
+                          isOffline: row.isOffline,
+                          onRemove: () => notifier.deletePending(row.id),
+                          onEdit: (newText) =>
+                              notifier.editPending(row.id, newText),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -3579,7 +3687,6 @@ class PendingMessagesBar extends ConsumerWidget {
 
 class _PendingChip extends StatelessWidget {
   const _PendingChip({
-    super.key,
     required this.index,
     required this.text,
     required this.onRemove,
@@ -3753,14 +3860,226 @@ class _EditPendingDialogState extends State<_EditPendingDialog> {
   }
 }
 
-class _MessageList extends ConsumerWidget {
+/// Index of the unanswered question round in [messages], or null when none.
+///
+/// A round is treated as ANSWERED once a user message follows it in the
+/// transcript (the answer summary is echoed as an optimistic user bubble on
+/// submit — see `_submitAnswerRound`). Assistant messages after a round do NOT
+/// count as an answer, so a question the agent left above its own follow-up
+/// chatter still counts as pending. Scans newest → oldest so the most recent
+/// pending question is chosen. Shared by the open-time scroll anchor
+/// (`_MessageListState`) and the PRD §2.2 "pending question" indicator so both
+/// surfaces flip on/off in lock-step.
+int? unansweredQuestionRoundIndex(List<ConversationEvent> messages) {
+  for (var i = messages.length - 1; i >= 0; i--) {
+    if (!messages[i].isQuestionRound) continue;
+    var answered = false;
+    for (var j = i + 1; j < messages.length; j++) {
+      final e = messages[j];
+      if (e.role == MessageRole.user &&
+          (e.isRenderableMessage || e.isOptimistic)) {
+        answered = true;
+        break;
+      }
+    }
+    if (!answered) return i;
+  }
+  return null;
+}
+
+/// PRD §2.2 (deliverable 2 polish): true when the chat currently holds an
+/// agent question round the user has not yet answered. Builds the same
+/// server+optimistic renderable list `_body` shows so the indicator and the
+/// transcript never disagree, then reuses [unansweredQuestionRoundIndex].
+bool conversationHasPendingQuestion(ChatEventsState s) {
+  final messages = <ConversationEvent>[
+    for (final e in s.events)
+      if (e.isRenderableMessage || e.isQuestionRound) e,
+    for (final e in s.optimistic)
+      if (e.isRenderableMessage) e,
+  ];
+  return unansweredQuestionRoundIndex(messages) != null;
+}
+
+/// PRD §2.6 (deliverable 6): the [PushRequest.requestId] of the most recent
+/// agent-originated push request in the transcript, or null when there is none.
+/// Scans the server event stream (push requests only ever arrive from the
+/// server/agent, never optimistically) newest-first and returns the first one
+/// found. [GitBarHost] watches this and runs the SAME `_push()` flow the Push
+/// button uses — once per [requestId] — so telling the AI to push and tapping
+/// Push are one code path.
+String? conversationPendingPushRequest(ChatEventsState s) {
+  for (final e in s.events.reversed) {
+    final req = e.pushRequest;
+    if (req != null) return req.requestId;
+  }
+  return null;
+}
+
+/// PRD §2.2: a subtle, always-on-while-unanswered strip under the status pill
+/// telling the user an agent question is waiting on them. Self-removes (the
+/// caller stops mounting it) the moment the round is answered, so it "clears
+/// once answered" with no extra state. Tasteful single-line pill, themed off
+/// the color scheme so it reads in both light and Autopilot-orange chrome.
+class _PendingQuestionIndicator extends StatelessWidget {
+  const _PendingQuestionIndicator({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.secondaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        child: Row(
+          children: [
+            Icon(
+              Icons.help_outline,
+              size: 16,
+              color: scheme.onSecondaryContainer,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Question awaiting your answer',
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: scheme.onSecondaryContainer,
+                      fontWeight: FontWeight.w600,
+                    ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MessageList extends ConsumerStatefulWidget {
   const _MessageList({required this.messages, required this.conversationId});
   final List<ConversationEvent> messages;
   final String conversationId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_MessageList> createState() => _MessageListState();
+}
+
+class _MessageListState extends ConsumerState<_MessageList> {
+  final ScrollController _scrollController = ScrollController();
+
+  // PRD §2.2 (deliverable 2 polish): when the chat opens with an UNANSWERED
+  // question round present, that pending question "wins the scroll target" —
+  // we anchor it into view instead of the bottom so the user notices it even
+  // when later (assistant) messages sit below it. This key is attached to the
+  // pending card so the one-shot open can `Scrollable.ensureVisible` it.
+  final GlobalKey _pendingQuestionKey = GlobalKey();
+
+  // PRD §2.1 (deliverable 1): on first open of a chat that already has
+  // messages, land on the NEWEST message ("where we left off") instead of
+  // the oldest at the top. One-shot — guarded so later poll-driven rebuilds
+  // never yank a user who has scrolled up to read history.
+  bool _didInitialJump = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleInitialJump();
+  }
+
+  @override
+  void didUpdateWidget(covariant _MessageList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Messages can arrive asynchronously after the first build (the list may
+    // be briefly empty, then filled once events load). If we haven't anchored
+    // to the bottom yet and there is now something to show, do the one-shot
+    // jump.
+    if (!_didInitialJump && widget.messages.isNotEmpty) {
+      _scheduleInitialJump();
+      return;
+    }
+    // PRD §2.1 (deliverable: auto-stick to bottom). After the one-shot open
+    // anchor, when a NEW message arrives AND the user is already parked at the
+    // bottom of the transcript, keep them pinned to the newest message. If the
+    // user has scrolled up to read history, leave their offset untouched (the
+    // `_isAtBottom` check, evaluated against the PRE-rebuild position, is what
+    // distinguishes the two cases).
+    if (_didInitialJump &&
+        widget.messages.length > oldWidget.messages.length &&
+        _isAtBottom()) {
+      _scheduleStickToBottom();
+    }
+  }
+
+  void _scheduleInitialJump() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _didInitialJump) return;
+      if (!_scrollController.hasClients || widget.messages.isEmpty) return;
+      _didInitialJump = true;
+      // PRD §2.2: an unanswered question round wins the open scroll target —
+      // bring it into view (near the top of the viewport) so the §2.1
+      // bottom-anchor does not hide a question that sits above later messages.
+      // The first layout pass is top-anchored, so a pending card near the top
+      // is already built and has a context to `ensureVisible`. If it is null
+      // (no pending question, or it is below the fold and not yet built by the
+      // lazy ListView) we fall through to the plain bottom-anchor — which, for
+      // the common "question is the latest item" case, lands it in view anyway.
+      if (_pendingQuestionIndex(widget.messages) != null) {
+        final ctx = _pendingQuestionKey.currentContext;
+        if (ctx != null) {
+          Scrollable.ensureVisible(
+            ctx,
+            alignment: 0.1,
+            duration: Duration.zero,
+          );
+          return;
+        }
+      }
+      _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+    });
+  }
+
+  /// Index of the unanswered question round that should win the open scroll
+  /// target, or null when there is none. Delegates to the shared top-level
+  /// [unansweredQuestionRoundIndex] so the open-scroll anchor (here) and the
+  /// PRD §2.2 "pending question" indicator (built at the screen level) agree on
+  /// exactly when a round counts as unanswered.
+  int? _pendingQuestionIndex(List<ConversationEvent> messages) =>
+      unansweredQuestionRoundIndex(messages);
+
+  /// True when the viewport is at (or within a few px of) the very bottom of
+  /// the transcript. The fuzz threshold absorbs sub-pixel rounding and the
+  /// trailing separator so "essentially at the bottom" still counts.
+  bool _isAtBottom() {
+    if (!_scrollController.hasClients) return false;
+    final position = _scrollController.position;
+    const threshold = 80.0;
+    return position.pixels >= position.maxScrollExtent - threshold;
+  }
+
+  void _scheduleStickToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+    });
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final messages = widget.messages;
+    final conversationId = widget.conversationId;
+    // Computed once per build (not per row) so the pending question card can be
+    // tagged with `_pendingQuestionKey` for the open-time `ensureVisible`.
+    final pendingQuestionIndex = _pendingQuestionIndex(messages);
     return ListView.separated(
+      controller: _scrollController,
       // Always-scrollable so RefreshIndicator engages even for short
       // lists (matches ProjectDetailScreen).
       physics: const AlwaysScrollableScrollPhysics(),
@@ -3775,12 +4094,18 @@ class _MessageList extends ConsumerWidget {
         // via the existing optimistic-message path.
         final round = event.questionRound;
         if (round != null) {
-          return QuestionCard(
+          final card = QuestionCard(
             key: ValueKey('question-card-${round.roundId}'),
             round: round,
             onSubmit: (answer, summary) =>
-                _submitAnswerRound(ref, answer, summary),
+                _submitAnswerRound(answer, summary),
           );
+          // The unanswered question that wins the open scroll target is wrapped
+          // in a keyed subtree so `_scheduleInitialJump` can ensureVisible it.
+          if (i == pendingQuestionIndex) {
+            return KeyedSubtree(key: _pendingQuestionKey, child: card);
+          }
+          return card;
         }
         // T13b: a Failed optimistic row gets Retry / Discard wired to the
         // chat controller so the held text can be re-sent (without a
@@ -3811,10 +4136,10 @@ class _MessageList extends ConsumerWidget {
   /// the optimistic-message mechanism). Returns true on success so the
   /// card can lock itself.
   Future<bool> _submitAnswerRound(
-    WidgetRef ref,
     AnswerRound answer,
     String summary,
   ) async {
+    final conversationId = widget.conversationId;
     final baseUrl = ref.read(serverConfigProvider).baseUrl;
     final service = ref.read(answerRoundServiceProvider);
     final notifier =

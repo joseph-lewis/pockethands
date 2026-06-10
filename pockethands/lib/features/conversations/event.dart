@@ -32,6 +32,7 @@
 
 import 'package:flutter/foundation.dart';
 
+import '../../services/structured_push.dart';
 import '../../services/structured_questions.dart';
 
 /// Coarse-grained event kind, matching `EventKind` in PRD §4.3.
@@ -58,6 +59,7 @@ class ConversationEvent {
     this.imageUrls = const <String>[],
     this.agentState,
     this.questionRound,
+    this.pushRequest,
     this.isOptimistic = false,
     this.sendFailed = false,
     this.isOffline = false,
@@ -144,6 +146,18 @@ class ConversationEvent {
   /// as an inline answerable card rather than a plain bubble.
   bool get isQuestionRound => questionRound != null;
 
+  /// A decoded `pockethands.push_request.v1` signal (PRD §2.6) when this event
+  /// carries one — emitted by the agent (or the server fallback) when the user
+  /// tells the AI to push a local-first project. Null for ordinary events. When
+  /// non-null the [GitBarHost] runs the SAME name → provider → create-remote →
+  /// push flow the Push button uses, so the AI-originated push and the
+  /// tap-Push are one code path.
+  final PushRequest? pushRequest;
+
+  /// True when this event carries an agent-originated push request the app
+  /// should honour by running the standard push flow.
+  bool get isPushRequest => pushRequest != null;
+
   /// True when this row was synthesised locally by the composer's
   /// optimistic-UI path (PRD §7.4, tracker "Optimistic UI: user bubble
   /// appears instantly, then reconciles with the server event"). The
@@ -196,6 +210,7 @@ class ConversationEvent {
     List<String>? imageUrls,
     String? agentState,
     QuestionRound? questionRound,
+    PushRequest? pushRequest,
     bool? isOptimistic,
     bool? sendFailed,
     bool? isOffline,
@@ -210,6 +225,7 @@ class ConversationEvent {
       imageUrls: imageUrls ?? this.imageUrls,
       agentState: agentState ?? this.agentState,
       questionRound: questionRound ?? this.questionRound,
+      pushRequest: pushRequest ?? this.pushRequest,
       isOptimistic: isOptimistic ?? this.isOptimistic,
       sendFailed: sendFailed ?? this.sendFailed,
       isOffline: isOffline ?? this.isOffline,
@@ -277,6 +293,7 @@ class ConversationEvent {
       imageUrls: imageUrls,
       agentState: agentState,
       questionRound: _extractQuestionRound(raw),
+      pushRequest: _extractPushRequest(raw),
       raw: Map<String, dynamic>.from(raw),
     );
   }
@@ -396,6 +413,55 @@ class ConversationEvent {
   static QuestionRound? _questionRoundOrNull(Map<dynamic, dynamic> raw) {
     if (raw['schema'] != kQuestionRoundSchema) return null;
     return QuestionRound.fromJson(raw.cast<String, dynamic>());
+  }
+
+  /// Look for a `pockethands.push_request.v1` signal on the event (PRD §2.6 —
+  /// "telling the AI to push"). Mirrors [_extractQuestionRound]: the server may
+  /// surface it as the row itself (the row carries
+  /// `schema: pockethands.push_request.v1`) or nested inside a known carrier
+  /// key, so we probe both. Detection is strict (the exact schema discriminator
+  /// must be present) so an ordinary action/observation never masquerades as a
+  /// push request.
+  static PushRequest? _extractPushRequest(Map<dynamic, dynamic> raw) {
+    final direct = _pushRequestOrNull(raw);
+    if (direct != null) return direct;
+    for (final key in const <String>[
+      'content',
+      'message',
+      'llm_message',
+      'payload',
+      'extras',
+      'data',
+      'observation',
+      'text',
+    ]) {
+      final found = _scanForPushRequest(raw[key]);
+      if (found != null) return found;
+    }
+    final llm = raw['llm_message'];
+    if (llm is Map) {
+      final found = _scanForPushRequest(llm['content']);
+      if (found != null) return found;
+    }
+    return null;
+  }
+
+  static PushRequest? _scanForPushRequest(Object? v) {
+    if (v is Map) return _pushRequestOrNull(v);
+    if (v is List) {
+      for (final part in v) {
+        if (part is Map) {
+          final r = _pushRequestOrNull(part);
+          if (r != null) return r;
+        }
+      }
+    }
+    return null;
+  }
+
+  static PushRequest? _pushRequestOrNull(Map<dynamic, dynamic> raw) {
+    if (raw['schema'] != kPushRequestSchema) return null;
+    return PushRequest.fromJson(raw.cast<String, dynamic>());
   }
 
   /// Decode a list of events from either:
@@ -568,6 +634,7 @@ class ConversationEvent {
       _listEquals(other.imageUrls, imageUrls) &&
       other.agentState == agentState &&
       other.questionRound == questionRound &&
+      other.pushRequest == pushRequest &&
       other.isOptimistic == isOptimistic &&
       other.sendFailed == sendFailed &&
       other.isOffline == isOffline;
@@ -582,6 +649,7 @@ class ConversationEvent {
         Object.hashAll(imageUrls),
         agentState,
         questionRound,
+        pushRequest,
         isOptimistic,
         sendFailed,
         isOffline,

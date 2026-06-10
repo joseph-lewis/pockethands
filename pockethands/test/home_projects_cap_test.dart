@@ -1,15 +1,20 @@
-// Tests for the home "Projects" section 8-item cap (GOCODE_HOME_UX §2.6;
-// tracker: "Projects section is a full scrollable list (not
-// height-constrained to 50%); shows 8 items with a 'Browse all' button if
-// more exist.").
+// Tests for the home body's Projects-section behaviour.
+//
+// GOCODE_CHAT_HOME_UX §2.7 (tracker: "The Projects section no longer appears
+// in the home body.") REMOVED the Projects section from the has-recents home
+// layout: when the user has recent chats, the body shows ONLY recent chats —
+// no Projects header, no project rows, no "Browse all N projects" row.
+// Projects now live in the Projects tab (bottom nav) and the new-chat picker.
+//
+// The no-recents fallback (`_ProjectsPane`, full-height projects-only) is
+// retained for now and is replaced by the inviting empty state in a later
+// §2.7 tracker task; its 8-item cap (GOCODE_HOME_UX §2.6) still applies.
 //
 // Covers:
-//   - With chats present (the collapsible single-scroll layout): at most
-//     [kHomeProjectsCap] project rows render, and a "Browse all N projects"
-//     row appears when there are more than the cap.
-//   - With no chats (the full-height projects-only layout): the same cap +
-//     "Browse all N projects" row applies.
-//   - At/under the cap: no "Browse all" row is shown.
+//   - With chats present: NO project rows and NO "Browse all" row render in
+//     the home body (the Projects section is gone).
+//   - With no chats (the full-height projects-only fallback): the
+//     [kHomeProjectsCap] cap + "Browse all N projects" row still apply.
 
 import 'dart:convert';
 
@@ -100,40 +105,43 @@ Future<void> _pumpHome(
 }
 
 void main() {
-  group('Home projects 8-item cap (§2.6)', () {
+  group('Home body Projects section removed when chats exist (§2.7)', () {
     testWidgets(
-        'with chats: caps at 8 rows + shows "Browse all N projects" when more',
+        'with chats: NO project rows and NO "Browse all" row render',
         (tester) async {
       await _pumpHome(tester, chats: _chats(3), repos: _repos(10));
 
-      // Exactly the first 8 repos render; the 9th and 10th do not.
-      for (var i = 0; i < kHomeProjectsCap; i++) {
-        expect(find.byKey(ValueKey('home-project-owner/repo-$i')),
-            findsOneWidget);
-      }
-      expect(find.byKey(const ValueKey('home-project-owner/repo-8')),
-          findsNothing);
-      expect(find.byKey(const ValueKey('home-project-owner/repo-9')),
-          findsNothing);
+      // Recent chats DO render (the section that stays).
+      expect(find.text('chat 0'), findsOneWidget);
 
-      // The "Browse all N projects" row reports the FULL count (10).
-      final browseAll = find.byKey(const ValueKey('home-projects-browse-all'));
-      expect(browseAll, findsOneWidget);
-      expect(find.text('Browse all 10 projects'), findsOneWidget);
+      // The Projects section is GONE from the home body: no project rows…
+      for (var i = 0; i < 10; i++) {
+        expect(find.byKey(ValueKey('home-project-owner/repo-$i')),
+            findsNothing);
+      }
+      // …no "Browse all N projects" row…
+      expect(find.byKey(const ValueKey('home-projects-browse-all')),
+          findsNothing);
+      // …and no "Projects" section header.
+      expect(find.text('Projects'), findsNothing);
     });
 
-    testWidgets('with chats: exactly 8 projects → no "Browse all" row',
+    testWidgets(
+        'with chats: even under the old 8-item cap, no projects render',
         (tester) async {
       await _pumpHome(tester, chats: _chats(3), repos: _repos(8));
 
       for (var i = 0; i < 8; i++) {
         expect(find.byKey(ValueKey('home-project-owner/repo-$i')),
-            findsOneWidget);
+            findsNothing);
       }
       expect(find.byKey(const ValueKey('home-projects-browse-all')),
           findsNothing);
+      expect(find.text('Projects'), findsNothing);
     });
+  });
 
+  group('Home projects-only fallback 8-item cap (no chats, §2.6)', () {
     testWidgets('no chats: same cap + "Browse all N projects" row applies',
         (tester) async {
       await _pumpHome(tester, chats: const [], repos: _repos(12));

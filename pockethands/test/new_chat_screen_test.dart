@@ -22,6 +22,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pockethands/features/conversations/new_chat/app_conversation_start_task.dart';
 import 'package:pockethands/features/conversations/new_chat/new_app_conversation_service.dart';
+import 'package:pockethands/features/conversations/new_chat/new_chat_screen.dart'
+    show NewChatHandoff;
 
 /// HTTP adapter that returns a streaming NDJSON body. Each entry in
 /// [chunks] is written as a separate `\n`-terminated line so the
@@ -402,15 +404,31 @@ void main() {
       expect((r as StartConversationError).message, contains('500'));
     });
 
-    test('errors when the repo is empty', () async {
-      final adapter = _StreamingAdapter();
-      final service = NewAppConversationService(dio: _fakeDio(adapter));
-      final r = await service.start(
-        baseUrl: 'https://example.com',
-        request: const StartConversationRequest(selectedRepository: ''),
-      );
-      expect(r, isA<StartConversationError>());
-      expect(adapter.requests, isEmpty);
+    // Local-first new project (PRD §2.6 / deliverable 6): an empty/absent repo
+    // is now a VALID start — it boots an empty sandbox (no clone) that is
+    // `git init`-ed afterwards. The request IS dispatched and simply OMITS
+    // `selected_repository`.
+    test('starts a local-first chat (no clone) when the repo is empty/absent',
+        () async {
+      for (final req in const <StartConversationRequest>[
+        StartConversationRequest(selectedRepository: ''),
+        StartConversationRequest(selectedRepository: '   '),
+        StartConversationRequest(), // null repo
+      ]) {
+        final adapter = _StreamingAdapter(chunks: [
+          {'status': 'ready', 'conversation_id': 'conv-lf'},
+        ]);
+        final service = NewAppConversationService(dio: _fakeDio(adapter));
+        final r = await service.start(
+          baseUrl: 'https://example.com',
+          request: req,
+        );
+        expect(r, isA<StartConversationStreaming>());
+        // The request IS made, and omits the repo (local-first).
+        final body = adapter.requests.single.data as Map<String, Object?>;
+        expect(body.containsKey('selected_repository'), isFalse);
+        expect(body['git_provider'], 'github');
+      }
     });
 
     test('errors when the base URL is malformed', () async {
@@ -427,4 +445,31 @@ void main() {
     });
   });
 
+  // Local-first new project (PRD §2.6 / deliverable 6): a null/empty repository
+  // on the chat hand-off is the signal that this is a no-repo chat the chat
+  // screen should `git init` once warm.
+  group('NewChatHandoff.isLocalFirst', () {
+    test('true when repository is null or blank', () {
+      expect(const NewChatHandoff(gitProvider: 'github').isLocalFirst, isTrue);
+      expect(
+        const NewChatHandoff(repository: '', gitProvider: 'github').isLocalFirst,
+        isTrue,
+      );
+      expect(
+        const NewChatHandoff(repository: '   ', gitProvider: 'github')
+            .isLocalFirst,
+        isTrue,
+      );
+    });
+
+    test('false when a real repository is carried', () {
+      expect(
+        const NewChatHandoff(
+          repository: 'octocat/Hello-World',
+          gitProvider: 'github',
+        ).isLocalFirst,
+        isFalse,
+      );
+    });
+  });
 }

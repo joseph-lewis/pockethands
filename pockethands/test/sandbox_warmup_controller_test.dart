@@ -112,6 +112,32 @@ void main() {
       await controller.close();
     });
 
+    // Local-first new project (PRD §2.6 / deliverable 6): a no-repo warmup boots
+    // an empty sandbox — the request must carry NO repository (null), so the
+    // server doesn't try to clone anything.
+    test('local-first warmup sends a null repository (no clone)', () async {
+      final controller = StreamController<StartTaskUpdate>();
+      final svc = _FakeStartService(_streaming(controller.stream));
+      final container = ProviderContainer(overrides: [
+        newAppConversationServiceProvider.overrideWithValue(svc),
+      ]);
+      addTearDown(container.dispose);
+
+      const id = '44444444-4444-4444-8444-444444444444';
+      container.read(sandboxWarmupControllerProvider(id).notifier).warmUp(
+            conversationId: id,
+            selectedRepository: null, // local-first
+            gitProvider: 'github',
+          );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(svc.lastRequest?.selectedRepository, isNull);
+      // The wire body omits the key entirely.
+      expect(svc.lastRequest?.toJson().containsKey('selected_repository'),
+          isFalse);
+      await controller.close();
+    });
+
     test('surfaces a terminal failure as failed phase', () async {
       final svc = _FakeStartService(
         const StartConversationError('boom', retryable: false),

@@ -34,6 +34,7 @@ import 'package:pockethands/features/conversations/chat_screen.dart';
 import 'package:pockethands/features/conversations/event.dart';
 import 'package:pockethands/features/conversations/events_service.dart';
 import 'package:pockethands/features/conversations/message_bubble.dart';
+import 'package:pockethands/features/conversations/question_card.dart';
 import 'package:pockethands/features/conversations/repo_identity.dart';
 import 'package:pockethands/features/conversations/status_pill.dart';
 
@@ -405,6 +406,246 @@ void main() {
           '/api/v1/conversation/conv-1/events/search');
     });
 
+    testWidgets(
+        'opens an existing chat scrolled to the NEWEST message at the bottom '
+        '(PRD §2.1 deliverable 1)', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      // Seed enough messages to overflow the test viewport so "top" vs
+      // "bottom" is observable: ListView builds lazily, so the OLDEST rows are
+      // not in the tree when we open at the bottom, and the NEWEST are.
+      final backlog = <Map<String, Object?>>[
+        for (var i = 0; i < 40; i++)
+          {
+            'id': 'evt-$i',
+            'kind': 'message',
+            'role': i.isEven ? 'user' : 'assistant',
+            'content': 'scroll line $i',
+            'timestamp':
+                '2024-01-02T03:04:${(5 + i).toString().padLeft(2, '0')}Z',
+          },
+      ];
+      final adapter = _FakeAdapter(statusCode: 200, body: backlog);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      // Newest message is visible at the bottom; oldest is scrolled off-screen
+      // above (and thus not built by the lazy ListView). Opening at the TOP
+      // would invert both expectations.
+      expect(find.text('scroll line 39'), findsOneWidget);
+      expect(find.text('scroll line 0'), findsNothing);
+    });
+
+    testWidgets(
+        'resuming an old chat whose history streams in AFTER the first frame '
+        'still opens at the bottom (PRD §2.1 deliverable 1 — resume timing)',
+        (tester) async {
+      // PRD §1.1: an existing (synced OR resumed) chat is `newChatHandoff ==
+      // null` and renders the same `_MessageList`, so the bottom-anchor fix is
+      // shared. This test isolates the RESUME race the synchronous-backlog
+      // test above does not: the screen mounts with an EMPTY list (the server
+      // is still assembling the old transcript), then the multi-screen history
+      // arrives on a later poll. The one-shot jump must fire via
+      // `didUpdateWidget` when the backlog first fills, landing on the newest
+      // message — not leaving the view stuck at the top.
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final backlog = <Map<String, Object?>>[
+        for (var i = 0; i < 40; i++)
+          {
+            'id': 'evt-$i',
+            'kind': 'message',
+            'role': i.isEven ? 'user' : 'assistant',
+            'content': 'resume line $i',
+            'timestamp':
+                '2024-01-02T03:04:${(5 + i).toString().padLeft(2, '0')}Z',
+          },
+      ];
+      final adapter = _FakeAdapter();
+      // First poll: empty (transcript not ready yet). Second poll: full
+      // backlog — exercises the empty→filled `didUpdateWidget` re-jump.
+      adapter.script([const <Object>[], backlog]);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+        pollInterval: const Duration(milliseconds: 50),
+      ));
+      // A periodic poll timer stays pending, so `pumpAndSettle` would never
+      // settle — pump bounded frames instead (drain first empty poll, let the
+      // 50ms timer fire the backlog poll, then run the post-frame jump + its
+      // resulting layout pass).
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 10));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 10));
+      await tester.pump();
+
+      // Anchored to the newest message at the bottom even though the history
+      // arrived asynchronously after the first frame; oldest is scrolled off
+      // the top (and thus not built by the lazy ListView).
+      expect(find.text('resume line 39'), findsOneWidget);
+      expect(find.text('resume line 0'), findsNothing);
+    });
+
+    testWidgets(
+        'scrolling up to read history is NOT undone when a new message '
+        'arrives on a poll (PRD §2.1 deliverable 1 — respect manual scroll)',
+        (tester) async {
+      // PRD §2.1: after the one-shot open-at-bottom anchor, a user who has
+      // scrolled UP to read history must NOT be force-scrolled back to the
+      // bottom when a new message lands on a poll. The `_didInitialJump`
+      // guard means later poll-driven rebuilds never re-jump; this test
+      // proves the scroll offset the user chose survives a new arrival.
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final backlog = <Map<String, Object?>>[
+        for (var i = 0; i < 40; i++)
+          {
+            'id': 'evt-$i',
+            'kind': 'message',
+            'role': i.isEven ? 'user' : 'assistant',
+            'content': 'history line $i',
+            'timestamp':
+                '2024-01-02T03:04:${(5 + i).toString().padLeft(2, '0')}Z',
+          },
+      ];
+      // First poll: the full backlog (view anchors to newest at the bottom).
+      // Second poll: a brand-new agent message arriving while the user is
+      // reading history at the top.
+      final adapter = _FakeAdapter();
+      adapter.script([
+        backlog,
+        <Map<String, Object?>>[
+          {
+            'id': 'evt-new',
+            'kind': 'message',
+            'role': 'assistant',
+            'content': 'brand new arrival',
+            'timestamp': '2024-01-02T03:05:00Z',
+          },
+        ],
+      ]);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+        pollInterval: const Duration(milliseconds: 50),
+      ));
+      // Drain the first poll + run the one-shot bottom jump.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 10));
+      await tester.pump();
+
+      // The message list's scroll position. The ListView's own Scrollable is
+      // the first in the tree (bubbles may nest their own horizontal code
+      // scrollables further down, so we cannot match by descendant alone).
+      ScrollPosition listPosition() => tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+
+      // Anchored at the bottom: newest visible, oldest off the top.
+      expect(find.text('history line 39'), findsOneWidget);
+      expect(find.text('history line 0'), findsNothing);
+
+      // User scrolls all the way UP to read the start of the conversation.
+      listPosition().jumpTo(0);
+      await tester.pump();
+      expect(find.text('history line 0'), findsOneWidget);
+      expect(listPosition().pixels, 0);
+
+      // A new agent message lands on the next poll.
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 10));
+      await tester.pump();
+
+      // The new arrival was appended (transcript grew)…
+      expect(listPosition().maxScrollExtent, greaterThan(0));
+      // …but the user is STILL parked at the top reading history — not yanked
+      // to the bottom. Oldest line still on screen; the brand-new arrival
+      // (appended below) is off-screen.
+      expect(listPosition().pixels, 0);
+      expect(find.text('history line 0'), findsOneWidget);
+      expect(find.text('brand new arrival'), findsNothing);
+    });
+
+    testWidgets(
+        'a user parked at the bottom is auto-stuck to the newest message '
+        'when a new one arrives on a poll (PRD §2.1 — auto-stick to bottom)',
+        (tester) async {
+      // PRD §2.1: the converse of the manual-scroll guard above. When the
+      // user has NOT scrolled away (they are sitting at the bottom on the
+      // newest message), a fresh arrival on a poll should keep them pinned
+      // to the bottom so the new message is visible without manual scrolling.
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final backlog = <Map<String, Object?>>[
+        for (var i = 0; i < 40; i++)
+          {
+            'id': 'evt-$i',
+            'kind': 'message',
+            'role': i.isEven ? 'user' : 'assistant',
+            'content': 'history line $i',
+            'timestamp':
+                '2024-01-02T03:04:${(5 + i).toString().padLeft(2, '0')}Z',
+          },
+      ];
+      final adapter = _FakeAdapter();
+      adapter.script([
+        backlog,
+        <Map<String, Object?>>[
+          {
+            'id': 'evt-new',
+            'kind': 'message',
+            'role': 'assistant',
+            'content': 'brand new arrival',
+            'timestamp': '2024-01-02T03:05:00Z',
+          },
+        ],
+      ]);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+        pollInterval: const Duration(milliseconds: 50),
+      ));
+      // Drain the first poll + run the one-shot bottom jump.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 10));
+      await tester.pump();
+
+      ScrollPosition listPosition() => tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+
+      // Anchored at the bottom by the one-shot open jump — and we DON'T
+      // scroll away. Newest visible, oldest off the top.
+      expect(find.text('history line 39'), findsOneWidget);
+      expect(find.text('history line 0'), findsNothing);
+      expect(
+        listPosition().pixels,
+        greaterThanOrEqualTo(listPosition().maxScrollExtent - 1),
+      );
+
+      // A new agent message lands on the next poll.
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 10));
+      await tester.pump();
+
+      // The transcript grew AND the user got stuck to the new bottom: the
+      // brand-new arrival is on screen and we are still pinned to (within the
+      // auto-stick threshold of) the very bottom of the now-taller content.
+      expect(find.text('brand new arrival'), findsOneWidget);
+      expect(
+        listPosition().pixels,
+        greaterThanOrEqualTo(listPosition().maxScrollExtent - 1),
+      );
+    });
+
     testWidgets('shows the empty state when the backlog is empty',
         (tester) async {
       final store = InMemoryAccountStore();
@@ -417,6 +658,396 @@ void main() {
       ));
       await tester.pumpAndSettle();
       expect(find.text('No messages yet'), findsOneWidget);
+    });
+
+    testWidgets(
+        'a brand-new empty chat opens normally — no errors, no scroll jump '
+        '(PRD §2.1 deliverable 1)', (tester) async {
+      // PRD §2.1 acceptance: "A brand-new empty chat opens normally (no
+      // errors, no jump)." With zero messages, `_ChatScreenState._body`
+      // renders `_ChatEmpty` instead of `_MessageList`, so the bottom-anchor
+      // ScrollController/post-frame `jumpTo` logic never mounts — there is
+      // nothing to anchor and nothing to jump. This regression test pins that
+      // behaviour so a future scroll tweak can't introduce an exception or a
+      // spurious jump on the empty-chat path.
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      // First poll: empty (brand-new chat). Second poll: the very first
+      // message arrives — the empty→single-message transition mounts
+      // `_MessageList`, whose one-shot `jumpTo(maxScrollExtent == 0)` must be a
+      // harmless no-op (one short message can't overflow the viewport).
+      final adapter = _FakeAdapter();
+      adapter.script([
+        const <Object>[],
+        <Map<String, Object?>>[
+          {
+            'id': 'evt-first',
+            'kind': 'message',
+            'role': 'user',
+            'content': 'first message ever',
+            'timestamp': '2024-01-02T03:04:05Z',
+          },
+        ],
+      ]);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+        pollInterval: const Duration(milliseconds: 50),
+      ));
+      // Drain the first (empty) poll and the post-frame callback window.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 10));
+      await tester.pump();
+
+      // Empty chat: the placeholder shows, NO message bubbles are mounted
+      // (so the bottom-anchor `_MessageList` never built), and the
+      // scroll-anchor logic stayed inert (nothing thrown).
+      expect(find.text('No messages yet'), findsOneWidget);
+      expect(find.byType(MessageBubble), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      // The first message lands on the next poll: the list mounts and the
+      // empty→single one-shot jump runs against a zero-extent viewport without
+      // error or a visible jump.
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 10));
+      await tester.pump();
+
+      expect(find.text('first message ever'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'the bottom-anchor scroll refactor does NOT regress the inline '
+        'question card, the pending bar, or the composer (PRD §2.1 acceptance)',
+        (tester) async {
+      // PRD §2.1 acceptance: "No regression to the question card, pending bar,
+      // or composer." Deliverable 1 converted `_MessageList` into a stateful
+      // ScrollController widget with a one-shot bottom anchor + auto-stick.
+      // The QuestionCard is rendered INSIDE `_MessageList.itemBuilder` (the
+      // most at-risk surface — it lives in the refactored list), while the
+      // PendingMessagesBar and Composer are siblings mounted ABOVE the list in
+      // the body Column. This regression test pins that all three still render
+      // and behave after the scroll refactor.
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      // A small backlog: two plain messages bracketing an inline question
+      // round. Few enough rows that none are culled by the lazy ListView, so
+      // the question card is guaranteed in the tree regardless of where the
+      // one-shot bottom anchor lands.
+      final adapter = _FakeAdapter(
+        statusCode: 200,
+        body: <Map<String, Object?>>[
+          {
+            'id': 'evt-1',
+            'kind': 'message',
+            'role': 'user',
+            'content': 'before the question',
+            'timestamp': '2024-01-02T03:04:05Z',
+          },
+          {
+            // Inline `pockethands.question.v1` round carried on the event row
+            // itself — the direct-probe shape `_extractQuestionRound` detects.
+            'id': 'evt-q',
+            'kind': 'message',
+            'timestamp': '2024-01-02T03:04:06Z',
+            'schema': 'pockethands.question.v1',
+            'round_id': 'qr_regression',
+            'origin': 'agent_clarify',
+            'conversation_id': 'conv-1',
+            'questions': <Map<String, Object?>>[
+              {
+                'id': 'q1',
+                'header': 'Pick',
+                'prompt': 'Which path forward?',
+                'multiSelect': false,
+                'options': <Map<String, Object?>>[
+                  {'id': 'a', 'label': 'Option A'},
+                  {'id': 'b', 'label': 'Option B'},
+                ],
+              },
+            ],
+          },
+          {
+            'id': 'evt-2',
+            'kind': 'message',
+            'role': 'assistant',
+            'content': 'after the question',
+            'timestamp': '2024-01-02T03:04:07Z',
+          },
+        ],
+      );
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      // Question card still renders inline within the refactored _MessageList,
+      // with its prompt + options + stable key intact.
+      expect(find.byType(QuestionCard), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('question-card-qr_regression')),
+        findsOneWidget,
+      );
+      expect(find.text('Which path forward?'), findsOneWidget);
+      expect(find.text('Option A'), findsOneWidget);
+
+      // Composer still renders below the list.
+      expect(find.byType(Composer), findsOneWidget);
+
+      // Pending bar: absent while the queue is empty (its documented
+      // self-hide), then appears the moment a message is queued — proving the
+      // sibling bar is untouched by the scroll refactor.
+      expect(find.byType(PendingMessagesBar), findsNothing);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatScreen)),
+      );
+      container
+          .read(chatEventsControllerProvider('conv-1').notifier)
+          .addPendingMessage('queued while busy');
+      await tester.pump();
+      expect(find.byType(PendingMessagesBar), findsOneWidget);
+      expect(find.text('1 queued — agent is busy'), findsOneWidget);
+
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'an UNANSWERED question above later messages wins the open scroll '
+        'target — it is brought into view instead of the bottom (PRD §2.2)',
+        (tester) async {
+      // PRD §2.2 acceptance: "An unanswered question card is scrolled into view
+      // when the chat opens … the pending question wins the scroll target if
+      // one is unanswered." The agent asked a question, then kept streaming
+      // assistant messages BELOW it without the user answering. A plain
+      // bottom-anchor (§2.1) would scroll the question off the top of the
+      // viewport and hide it. The pending-question ensureVisible must override
+      // that and land the unanswered card on screen.
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final body = <Map<String, Object?>>[
+        {
+          'id': 'evt-q',
+          'kind': 'message',
+          'timestamp': '2024-01-02T03:04:00Z',
+          'schema': 'pockethands.question.v1',
+          'round_id': 'qr_pending',
+          'origin': 'agent_clarify',
+          'conversation_id': 'conv-1',
+          'questions': <Map<String, Object?>>[
+            {
+              'id': 'q1',
+              'header': 'Pick',
+              'prompt': 'Which unanswered path?',
+              'multiSelect': false,
+              'options': <Map<String, Object?>>[
+                {'id': 'a', 'label': 'Option A'},
+                {'id': 'b', 'label': 'Option B'},
+              ],
+            },
+          ],
+        },
+        // A wall of assistant chatter AFTER the question — none of it is a user
+        // answer, so the round stays pending. Enough rows to overflow the test
+        // viewport so a bottom-anchor would cull the question off the top.
+        for (var i = 0; i < 40; i++)
+          {
+            'id': 'evt-$i',
+            'kind': 'message',
+            'role': 'assistant',
+            'content': 'assistant follow-up $i',
+            'timestamp':
+                '2024-01-02T03:05:${(5 + i).toString().padLeft(2, '0')}Z',
+          },
+      ];
+      final adapter = _FakeAdapter(statusCode: 200, body: body);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      // The unanswered question is on screen (ensureVisible built + scrolled it
+      // into view) even though 40 later messages sit below it.
+      expect(find.byType(QuestionCard), findsOneWidget);
+      expect(find.text('Which unanswered path?'), findsOneWidget);
+      // It won over the bottom-anchor: the NEWEST assistant message is pushed
+      // off-screen below (the lazy ListView has not built it).
+      expect(find.text('assistant follow-up 39'), findsNothing);
+    });
+
+    testWidgets(
+        'an ANSWERED question does NOT win the scroll target — the chat still '
+        'opens at the bottom (PRD §2.2 / §2.1)', (tester) async {
+      // PRD §2.2: only an UNANSWERED round wins the scroll target. A question
+      // the user already answered (a user bubble follows it — the echoed answer
+      // summary) must not hijack the open; the chat anchors on the newest
+      // message as usual (§2.1).
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final body = <Map<String, Object?>>[
+        {
+          'id': 'evt-q',
+          'kind': 'message',
+          'timestamp': '2024-01-02T03:04:00Z',
+          'schema': 'pockethands.question.v1',
+          'round_id': 'qr_answered',
+          'origin': 'agent_clarify',
+          'conversation_id': 'conv-1',
+          'questions': <Map<String, Object?>>[
+            {
+              'id': 'q1',
+              'header': 'Pick',
+              'prompt': 'Which answered path?',
+              'multiSelect': false,
+              'options': <Map<String, Object?>>[
+                {'id': 'a', 'label': 'Option A'},
+                {'id': 'b', 'label': 'Option B'},
+              ],
+            },
+          ],
+        },
+        // The user's answer echo immediately after the round marks it answered.
+        {
+          'id': 'evt-answer',
+          'kind': 'message',
+          'role': 'user',
+          'content': 'I chose Option A',
+          'timestamp': '2024-01-02T03:04:30Z',
+        },
+        for (var i = 0; i < 40; i++)
+          {
+            'id': 'evt-$i',
+            'kind': 'message',
+            'role': 'assistant',
+            'content': 'post-answer line $i',
+            'timestamp':
+                '2024-01-02T03:05:${(5 + i).toString().padLeft(2, '0')}Z',
+          },
+      ];
+      final adapter = _FakeAdapter(statusCode: 200, body: body);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      // Bottom-anchored on the newest message; the answered question is culled
+      // off the top by the lazy ListView (it did NOT win the scroll target).
+      expect(find.text('post-answer line 39'), findsOneWidget);
+      expect(find.byType(QuestionCard), findsNothing);
+    });
+
+    testWidgets(
+        'a "pending question" indicator appears while a round is unanswered '
+        '(PRD §2.2 deliverable 2)', (tester) async {
+      // PRD §2.2 acceptance: "A pending question indicator appears while a round
+      // is unanswered and clears once answered." Here the agent asked a
+      // question and only assistant chatter follows — the round stays pending,
+      // so the indicator strip is mounted under the status pill.
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final body = <Map<String, Object?>>[
+        {
+          'id': 'evt-q',
+          'kind': 'message',
+          'timestamp': '2024-01-02T03:04:00Z',
+          'schema': 'pockethands.question.v1',
+          'round_id': 'qr_pending',
+          'origin': 'agent_clarify',
+          'conversation_id': 'conv-1',
+          'questions': <Map<String, Object?>>[
+            {
+              'id': 'q1',
+              'header': 'Pick',
+              'prompt': 'Which unanswered path?',
+              'multiSelect': false,
+              'options': <Map<String, Object?>>[
+                {'id': 'a', 'label': 'Option A'},
+                {'id': 'b', 'label': 'Option B'},
+              ],
+            },
+          ],
+        },
+        {
+          'id': 'evt-chatter',
+          'kind': 'message',
+          'role': 'assistant',
+          'content': 'still thinking it over',
+          'timestamp': '2024-01-02T03:05:00Z',
+        },
+      ];
+      final adapter = _FakeAdapter(statusCode: 200, body: body);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('chat-pending-question-indicator')),
+        findsOneWidget,
+      );
+      expect(find.text('Question awaiting your answer'), findsOneWidget);
+    });
+
+    testWidgets(
+        'the "pending question" indicator clears once the round is answered '
+        '(PRD §2.2 deliverable 2)', (tester) async {
+      // PRD §2.2: the indicator must clear once answered. A user bubble follows
+      // the round (the echoed answer summary), so the round is no longer
+      // pending and the indicator is NOT mounted.
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final body = <Map<String, Object?>>[
+        {
+          'id': 'evt-q',
+          'kind': 'message',
+          'timestamp': '2024-01-02T03:04:00Z',
+          'schema': 'pockethands.question.v1',
+          'round_id': 'qr_answered',
+          'origin': 'agent_clarify',
+          'conversation_id': 'conv-1',
+          'questions': <Map<String, Object?>>[
+            {
+              'id': 'q1',
+              'header': 'Pick',
+              'prompt': 'Which answered path?',
+              'multiSelect': false,
+              'options': <Map<String, Object?>>[
+                {'id': 'a', 'label': 'Option A'},
+                {'id': 'b', 'label': 'Option B'},
+              ],
+            },
+          ],
+        },
+        {
+          'id': 'evt-answer',
+          'kind': 'message',
+          'role': 'user',
+          'content': 'I chose Option A',
+          'timestamp': '2024-01-02T03:04:30Z',
+        },
+      ];
+      final adapter = _FakeAdapter(statusCode: 200, body: body);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('chat-pending-question-indicator')),
+        findsNothing,
+      );
+      expect(find.text('Question awaiting your answer'), findsNothing);
     });
 
     testWidgets('shows the unauthorized state on a 401', (tester) async {

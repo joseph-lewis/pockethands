@@ -214,4 +214,49 @@ void main() {
       expect(find.textContaining('Then I finish.'), findsWidgets);
     },
   );
+
+  // PRD §2.1 (deliverable 1, T3): opening a synced-from-IDE transcript that is
+  // longer than one screen anchors to the NEWEST message at the bottom, not the
+  // oldest at the top. ListView builds lazily, so opening at the bottom means
+  // the OLDEST rows are NOT in the tree while the NEWEST are; opening at the top
+  // would invert both expectations.
+  testWidgets(
+    'a long synced IDE transcript opens scrolled to the newest message (bottom)',
+    (tester) async {
+      final backlog = <IdeChatMessage>[
+        for (var i = 0; i < 40; i++)
+          IdeChatMessage(
+            // Alternate roles so consecutive-merge does not collapse the list.
+            role: i.isEven ? 'user' : 'assistant',
+            content: 'synced line $i',
+          ),
+      ];
+      final detail = IdeChatDetail(
+        externalChatId: 'scroll-test',
+        source: 'cursor',
+        status: 'finished',
+        messages: backlog,
+        title: 'Long transcript',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ideChatsServiceProvider.overrideWithValue(
+              _FakeIdeChatsService(detail),
+            ),
+          ],
+          child: const MaterialApp(
+            home: ExternalIdeChatScreen(externalChatId: 'scroll-test'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Newest message visible at the bottom; oldest scrolled off-screen above
+      // (and thus not built by the lazy ListView).
+      expect(find.textContaining('synced line 39'), findsOneWidget);
+      expect(find.textContaining('synced line 0'), findsNothing);
+    },
+  );
 }

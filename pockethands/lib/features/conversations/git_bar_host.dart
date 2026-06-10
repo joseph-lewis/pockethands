@@ -38,10 +38,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/server/server_config.dart';
 import '../../services/git_ops_api.dart';
+import '../home/home_body.dart';
 import '../settings/project_settings/project_settings_model.dart';
 import '../settings/project_settings/project_settings_service.dart';
 import 'autopilot_loop_active.dart';
 import 'git_bar.dart';
+import 'push_provider_drawer.dart';
+import 'push_repo_name_dialog.dart';
 import 'repo_identity.dart';
 import 'review_merge_sheet.dart';
 
@@ -52,6 +55,29 @@ import 'review_merge_sheet.dart';
 /// open chat. Lives here so the composer and the host share one source.
 final composerActiveProvider =
     StateProvider.autoDispose.family<bool, String>((ref, _) => false);
+
+/// The local-first working-tree status for a conversation (PRD §2.6).
+///
+/// Drives the GitBar's local-first visibility: **Push** stays HIDDEN until the
+/// project has files, **Pull** until a remote exists. Best-effort — any failure
+/// (the 404 before the server overlay is rebuilt, a no-repo/still-warming
+/// sandbox, a transport error) resolves to `null` so the bar degrades to "no
+/// files / no remote yet" rather than throwing. `autoDispose` + per-id family so
+/// it refreshes per open chat; [GitBarHost] invalidates it on agent activity so
+/// Push appears once the agent writes a file.
+final chatLocalGitStatusProvider =
+    FutureProvider.autoDispose.family<GitLocalStatus?, String>(
+        (ref, conversationId) async {
+  final baseUrl = ref.read(serverConfigProvider).baseUrl;
+  try {
+    return await ref.read(gitOpsApiProvider).localStatus(
+          baseUrl: baseUrl,
+          conversationId: conversationId,
+        );
+  } on GitOpException {
+    return null;
+  }
+});
 
 /// The effective `git_publish` defaults for a conversation's repo (PRD C / §11).
 ///
@@ -87,9 +113,18 @@ class GitBarHost extends ConsumerStatefulWidget {
   const GitBarHost({
     super.key,
     required this.conversationId,
+    this.pushRequestId,
   });
 
   final String conversationId;
+
+  /// The [PushRequest.requestId] of the most recent agent-originated push
+  /// request in the transcript, or null when there is none (PRD §2.6 — "telling
+  /// the AI to push"). When this transitions to a new non-null value the host
+  /// fires the SAME `_push()` flow the Push button uses — exactly once per id —
+  /// so an AI-originated push and a tap-Push are one code path. The chat screen
+  /// computes it via [conversationPendingPushRequest].
+  final String? pushRequestId;
 
   @override
   ConsumerState<GitBarHost> createState() => _GitBarHostState();
@@ -100,6 +135,60 @@ class _GitBarHostState extends ConsumerState<GitBarHost> {
   /// stateless [GitBar]'s `ValueListenableBuilder` has a stable target across
   /// rebuilds.
   final ValueNotifier<bool> _composerActive = ValueNotifier<bool>(false);
+
+  /// The push-request id we have already acted on, so re-polling the same
+  /// `pockethands.push_request.v1` event never re-prompts (PRD §2.6). Null until
+  /// the first AI-originated push request is handled.
+  String? _handledPushRequestId;
+
+  @override
+  void initState() {
+    super.initState();
+    // An AI push request can already be present on first mount (the chat opened
+    // on a transcript that ends with one). React after first layout so the bar
+    // exists and a dialog/drawer has a context to mount in.
+    WidgetsBinding.instance.addPostFrameCallback(
+        (_) => unawaited(_maybeHandlePushRequest()));
+  }
+
+  @override
+  void didUpdateWidget(covariant GitBarHost old) {
+    super.didUpdateWidget(old);
+    // A new push request arrived via poll (the id changed) → honour it.
+    if (widget.pushRequestId != old.pushRequestId) {
+      unawaited(_maybeHandlePushRequest());
+    }
+  }
+
+  /// PRD §2.6 — telling the AI to push. When a fresh agent push request appears,
+  /// run the SAME `_push()` flow the Push button uses (no-remote → name →
+  /// provider → create-remote → push; remote → plain push), exactly once per id.
+  Future<void> _maybeHandlePushRequest() async {
+    if (!mounted) return;
+    final id = widget.pushRequestId;
+    if (id == null || id == _handledPushRequestId) return;
+    // Mark handled up-front so a re-poll of the same event (or a duplicate
+    // post-frame) never re-prompts, even while the resolves below are pending.
+    _handledPushRequestId = id;
+    // The request can arrive before the repo-identity / local-status probes
+    // resolve (e.g. the chat opened on a transcript that ends with one). Wait
+    // for them so `_push()` reads a settled no-remote-vs-remote posture rather
+    // than the loading null. Best-effort — a probe failure just means `_push()`
+    // falls back to the local-first (name → create) branch.
+    try {
+      await ref.read(conversationRepoIdentityProvider(_id).future);
+    } catch (_) {}
+    try {
+      await ref.read(chatLocalGitStatusProvider(_id).future);
+    } catch (_) {}
+    if (!mounted) return;
+    // A newer request superseded this one while we waited → let it drive.
+    if (widget.pushRequestId != id) return;
+    // Don't stack on top of an in-flight op (e.g. a tap already opened the
+    // dialog); it stays handled so it won't re-trigger later.
+    if (_busy) return;
+    unawaited(_push());
+  }
 
   @override
   void dispose() {
@@ -118,6 +207,13 @@ class _GitBarHostState extends ConsumerState<GitBarHost> {
 
   /// Guards against firing auto-publish twice for a single loop run.
   bool _autoPublishedThisRun = false;
+
+  /// The user's linked-provider kinds, captured each [build] from
+  /// [homeLinkedProviderKinds] (which `ref.watch`es the linked-providers state).
+  /// Read by the push-name flow's provider resolution so it never calls
+  /// `ref.watch` from an async callback. Defaults to GitHub-only (the
+  /// always-present primary) until the list resolves.
+  List<String> _linkedKinds = const <String>[kPushProviderGithub];
 
   String get _id => widget.conversationId;
 
@@ -147,10 +243,86 @@ class _GitBarHostState extends ConsumerState<GitBarHost> {
   }
 
   Future<void> _push() async {
+    // Local-first project with no remote yet → tapping Push runs the
+    // name → provider → create-remote → push flow (PRD §2.6 step 3). Once a
+    // remote exists (a real repo identity, OR the local-status probe reports a
+    // remote after a successful create-remote) it's a normal push.
+    final repo = ref.read(conversationRepoIdentityProvider(_id)).valueOrNull;
+    final localStatus = ref.read(chatLocalGitStatusProvider(_id)).valueOrNull;
+    final hasRemote = repo != null || (localStatus?.hasRemote ?? false);
+    if (!hasRemote) {
+      await _promptRepoNameForPush();
+      return;
+    }
     setState(() => _busy = true);
     try {
       final res = await _api().push(baseUrl: _baseUrl(), conversationId: _id);
       _notify('Pushed ${res.branch} to ${res.remote}.');
+    } on GitOpException catch (e) {
+      _notify(e.userMessage);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Prompt for a repository name when pushing a no-remote local-first project,
+  /// then create the remote + push (PRD §2.6 step 3). Pre-fills a sanitized slug
+  /// derived from the chat title (resolved open question O1) which the user can
+  /// edit; validation lives in the dialog. After the name is confirmed it
+  /// resolves the target provider (silent when only one is linked, a
+  /// bottom-drawer when both are), then calls `create-remote` to auto-create the
+  /// repo under that provider and push. On success it refreshes the repo identity
+  /// + local-status probe so the chat shows as a normal remote repo (push/pull
+  /// work); on failure it surfaces the server's message and leaves the project
+  /// local so the tap can be retried.
+  Future<void> _promptRepoNameForPush() async {
+    String title = '';
+    try {
+      title = await ref.read(conversationTitleProvider(_id).future);
+    } catch (_) {
+      // Title lookup failed → start from an empty slug (still fully editable).
+    }
+    if (!mounted) return;
+    final initial = sanitizeRepoName(title);
+    final name = await showPushRepoNameDialog(context, initialName: initial);
+    if (name == null) return; // cancelled / dismissed
+    if (!mounted) return;
+
+    // Provider selection (PRD §2.6 step 3): only-github → github silently,
+    // only-gitlab → gitlab silently, BOTH linked → bottom-drawer selector.
+    final resolution = resolvePushProvider(_linkedKinds);
+    String provider;
+    if (resolution.needsSelection) {
+      final picked = await showPushProviderDrawer(
+        context,
+        options: resolution.options,
+      );
+      if (picked == null) return; // dismissed the drawer without choosing
+      provider = picked;
+    } else {
+      provider = resolution.provider!;
+    }
+
+    if (!mounted) return;
+    final providerLabel =
+        provider == kPushProviderGitlab ? 'GitLab' : 'GitHub';
+    // Auto-create the remote repo under the chosen provider and push (PRD §2.6
+    // step 3 — "All automatic from here").
+    setState(() => _busy = true);
+    try {
+      final res = await _api().createRemote(
+        baseUrl: _baseUrl(),
+        conversationId: _id,
+        name: name,
+        provider: provider,
+      );
+      _notify('Created ${res.repoFullName.isEmpty ? name : res.repoFullName} '
+          'on $providerLabel and pushed.');
+      // A remote now exists → refresh the visibility probe (Pull appears, and
+      // Push becomes a plain push) and the repo identity so the chat shows as a
+      // normal remote repo (PRD §2.6 — "push/pull work").
+      ref.invalidate(chatLocalGitStatusProvider(_id));
+      ref.invalidate(conversationRepoIdentityProvider(_id));
     } on GitOpException catch (e) {
       _notify(e.userMessage);
     } finally {
@@ -364,6 +536,12 @@ class _GitBarHostState extends ConsumerState<GitBarHost> {
       (prev, next) {
         final was = prev?.valueOrNull ?? false;
         final now = next.valueOrNull ?? false;
+        if (was != now) {
+          // The agent just started or finished working — it may have created
+          // files in a local-first repo, so refresh the Push-visibility probe
+          // (PRD §2.6: Push appears once files exist).
+          ref.invalidate(chatLocalGitStatusProvider(_id));
+        }
         if (was && !now) {
           _onLoopFinished();
         } else if (now) {
@@ -377,14 +555,41 @@ class _GitBarHostState extends ConsumerState<GitBarHost> {
     // the composer writes (idempotent — only notifies on a real change).
     _composerActive.value = ref.watch(composerActiveProvider(_id));
 
+    // Snapshot the linked-provider kinds for the push-name provider resolution
+    // (PRD §2.6 step 3). Captured here (the build method, where `ref.watch` is
+    // valid) so the async push flow reads a field instead of watching.
+    _linkedKinds = homeLinkedProviderKinds(ref);
+
     final repo =
         ref.watch(conversationRepoIdentityProvider(_id)).valueOrNull;
     final settings = ref.watch(chatGitPublishSettingsProvider(_id)).valueOrNull;
+    final hasRemoteRepo = repo != null;
+
+    // Push visibility (PRD §2.6 — never push an empty project). A normal repo
+    // (a real remote identity) always shows Push. A local-first project (no
+    // remote identity) HIDES Push until the sandbox has files; while the probe
+    // is loading / unavailable it reads as "no files yet" so an empty new
+    // project never flashes a Push it can't honour.
+    final localStatus =
+        ref.watch(chatLocalGitStatusProvider(_id)).valueOrNull;
+    final showPush = hasRemoteRepo || (localStatus?.hasFiles ?? false);
+
+    // Pull visibility (PRD §2.6 — Pull is hidden until a real remote exists). A
+    // normal repo (a real remote identity) always shows Pull. A local-first
+    // project (no remote identity) HIDES Pull until the sandbox has a remote;
+    // while the probe is loading / unavailable it reads as "no remote yet" so a
+    // freshly-init'd local project never flashes a Pull it can't honour.
+    final showPull = hasRemoteRepo || (localStatus?.hasRemote ?? false);
 
     return GitBar(
       composerActive: _composerActive,
-      hasRepo: repo != null,
+      hasRepo: hasRemoteRepo,
       canReviewMerge: _loopFinished,
+      showPull: showPull,
+      showPush: showPush,
+      // Local-first project (no remote identity) → keep Push tappable so it can
+      // start the name → create-remote → push flow (PRD §2.6 step 3).
+      localFirst: !hasRemoteRepo,
       busy: _busy,
       onPull: () => unawaited(_pull()),
       onPush: () => unawaited(_push()),

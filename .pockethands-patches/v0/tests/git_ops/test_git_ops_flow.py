@@ -16,17 +16,22 @@ from typing import Sequence
 import pytest
 
 from openhands.server.routes.git_ops_flow import (
+    CreatedRemote,
     GitOpError,
     GitResult,
     RemoteInfo,
     do_branches_search,
+    do_create_remote,
     do_diff,
+    do_local_init,
+    do_local_status,
     do_merge,
     do_pull,
     do_pull_request,
     do_push,
     parse_numstat,
     parse_remote,
+    unconfigured_repo_creator,
 )
 
 
@@ -318,3 +323,397 @@ def test_branches_search_dedupes_collapses_remote_and_filters():
 
     filtered = do_branches_search(git, 'ralph')['branches']
     assert filtered == ['ralph/123']
+
+
+# --------------------------------------------------------------------------
+# do_local_init (local-first new project — PRD §2.6 / deliverable 6)
+# --------------------------------------------------------------------------
+
+
+def test_local_init_fresh_dir_inits_on_main_and_seeds_identity():
+    # Not yet a repo → `rev-parse --is-inside-work-tree` fails.
+    git = FakeGit(
+        {
+            ('rev-parse', '--is-inside-work-tree'): GitResult(128, stderr='not a git repo'),
+            ('config', 'user.name'): GitResult(1, stdout=''),
+            ('config', 'user.email'): GitResult(1, stdout=''),
+        }
+    )
+    out = do_local_init(git)
+    assert out == {
+        'ok': True,
+        'initialized': True,
+        'branch': 'main',
+        'has_remote': False,
+    }
+    assert git.ran('init', '-b', 'main')
+    # A fresh sandbox has no identity → we seed a repo-local one so the agent's
+    # first commit doesn't fail.
+    assert git.ran('config', 'user.name', 'PocketHands')
+    assert git.ran('config', 'user.email', 'pockethands@localhost')
+
+
+def test_local_init_is_idempotent_when_already_a_repo():
+    # Already a repo → leave it completely untouched (no init, no config write).
+    git = FakeGit(
+        {
+            **_REPO_OK,
+            ('rev-parse', '--abbrev-ref', 'HEAD'): GitResult(0, stdout='feature-x\n'),
+            ('remote',): GitResult(0, stdout=''),
+        }
+    )
+    out = do_local_init(git)
+    assert out == {
+        'ok': True,
+        'initialized': False,
+        'branch': 'feature-x',
+        'has_remote': False,
+    }
+    assert not git.ran('init')
+    assert not git.ran('config', 'user.name', 'PocketHands')
+
+
+def test_local_init_reports_existing_remote():
+    git = FakeGit(
+        {
+            **_REPO_OK,
+            ('rev-parse', '--abbrev-ref', 'HEAD'): GitResult(0, stdout='main\n'),
+            ('remote',): GitResult(0, stdout='origin\n'),
+        }
+    )
+    out = do_local_init(git)
+    assert out['initialized'] is False
+    assert out['has_remote'] is True
+
+
+def test_local_init_does_not_seed_identity_when_already_set():
+    git = FakeGit(
+        {
+            ('rev-parse', '--is-inside-work-tree'): GitResult(128, stderr='not a git repo'),
+            ('config', 'user.name'): GitResult(0, stdout='Joseph\n'),
+            ('config', 'user.email'): GitResult(0, stdout='j@example.com\n'),
+        }
+    )
+    do_local_init(git)
+    # Existing identity is honoured — we never overwrite it.
+    assert not git.ran('config', 'user.name', 'PocketHands')
+    assert not git.ran('config', 'user.email', 'pockethands@localhost')
+
+
+def test_local_init_falls_back_to_symbolic_ref_when_init_b_unsupported():
+    # Older git: `init -b main` fails; plain `init` succeeds; HEAD is pointed at
+    # the desired initial branch before the first commit.
+    git = FakeGit(
+        {
+            ('rev-parse', '--is-inside-work-tree'): GitResult(128, stderr='not a git repo'),
+            ('init', '-b'): GitResult(129, stderr="unknown switch `b'"),
+            ('init',): GitResult(0, stdout='Initialized empty repository'),
+            ('config', 'user.name'): GitResult(1, stdout=''),
+            ('config', 'user.email'): GitResult(1, stdout=''),
+        }
+    )
+    out = do_local_init(git)
+    assert out['initialized'] is True
+    assert out['branch'] == 'main'
+    assert git.ran('symbolic-ref', 'HEAD', 'refs/heads/main')
+
+
+def test_local_init_raises_init_failed_when_init_cannot_run():
+    git = FakeGit(
+        {
+            ('rev-parse', '--is-inside-work-tree'): GitResult(128, stderr='not a git repo'),
+            ('init', '-b'): GitResult(127, stderr='git: command not found'),
+            ('init',): GitResult(127, stderr='git: command not found'),
+        }
+    )
+    with pytest.raises(GitOpError) as ei:
+        do_local_init(git)
+    assert ei.value.reason == 'init_failed'
+
+
+# --------------------------------------------------------------------------
+# do_local_status (local-first Push/Pull visibility probe — PRD §2.6)
+# --------------------------------------------------------------------------
+
+
+def test_local_status_not_a_repo_reports_is_repo_false():
+    git = FakeGit(
+        {('rev-parse', '--is-inside-work-tree'): GitResult(128, stderr='not a git repo')}
+    )
+    out = do_local_status(git)
+    assert out['is_repo'] is False
+    assert out['has_files'] is False
+    assert out['has_remote'] is False
+    assert out['branch'] == ''
+
+
+def test_local_status_fresh_repo_no_files():
+    git = FakeGit(
+        {
+            **_REPO_OK,
+            ('ls-files',): GitResult(0, stdout=''),
+            ('status', '--porcelain'): GitResult(0, stdout=''),
+            ('remote',): GitResult(0, stdout=''),
+            ('rev-parse', '--abbrev-ref'): GitResult(0, stdout='main\n'),
+        }
+    )
+    out = do_local_status(git)
+    assert out['is_repo'] is True
+    assert out['has_files'] is False
+    assert out['has_remote'] is False
+    assert out['branch'] == 'main'
+
+
+def test_local_status_untracked_file_counts_as_files():
+    git = FakeGit(
+        {
+            **_REPO_OK,
+            ('ls-files',): GitResult(0, stdout=''),
+            ('status', '--porcelain'): GitResult(0, stdout='?? notes.txt\n'),
+        }
+    )
+    assert do_local_status(git)['has_files'] is True
+
+
+def test_local_status_tracked_file_counts_as_files_without_status():
+    git = FakeGit({**_REPO_OK, ('ls-files',): GitResult(0, stdout='lib/main.dart\n')})
+    out = do_local_status(git)
+    assert out['has_files'] is True
+    # Tracked files short-circuit — no need to fall back to `git status`.
+    assert not git.ran('status', '--porcelain')
+
+
+def test_local_status_reports_configured_remote():
+    git = FakeGit(
+        {
+            **_REPO_OK,
+            ('ls-files',): GitResult(0, stdout='a.txt\n'),
+            ('remote',): GitResult(0, stdout='origin\n'),
+        }
+    )
+    assert do_local_status(git)['has_remote'] is True
+
+
+# --------------------------------------------------------------------------
+# do_create_remote (auto-create remote + push — PRD §2.6 / deliverable 6)
+# --------------------------------------------------------------------------
+
+
+def _creator(provider='github', full_name='joseph/my-app', clone_url='https://github.com/joseph/my-app.git'):
+    seen: dict = {}
+
+    def create_repo(user_id, prov, name):
+        seen.update(user_id=user_id, provider=prov, name=name)
+        return CreatedRemote(provider=provider, full_name=full_name, clone_url=clone_url)
+
+    create_repo.seen = seen  # type: ignore[attr-defined]
+    return create_repo
+
+
+def test_create_remote_commits_adds_origin_and_pushes_with_upstream():
+    create_repo = _creator()
+    git = FakeGit(
+        {
+            **_REPO_OK,
+            ('ls-files',): GitResult(0, stdout=''),
+            # Uncommitted working files exist (fresh init) → committed before push.
+            ('status', '--porcelain'): GitResult(0, stdout='?? main.py\n'),
+            ('remote',): GitResult(0, stdout=''),  # no remote yet
+            ('rev-parse', '--abbrev-ref', 'HEAD'): GitResult(0, stdout='main\n'),
+            ('config', 'user.name'): GitResult(0, stdout='Joseph\n'),
+            ('config', 'user.email'): GitResult(0, stdout='j@example.com\n'),
+            ('push',): GitResult(0),
+        }
+    )
+    out = do_create_remote(git, 'my-app', 'github', create_repo=create_repo, user_id='u-joseph')
+    assert out['ok'] is True
+    assert out['provider'] == 'github'
+    assert out['repo_full_name'] == 'joseph/my-app'
+    assert out['branch'] == 'main'
+    # Working tree was committed, origin added at the created URL, pushed -u.
+    assert git.ran('add', '-A')
+    assert git.ran('commit', '-m', 'Initial commit')
+    assert git.ran('remote', 'add', 'origin', 'https://github.com/joseph/my-app.git')
+    assert git.ran('push', '-u', 'origin', 'main')
+    # NEVER --force on the initial push.
+    assert not any('--force' in c or '-f' in c for c in git.calls)
+    # The seam was asked to create the repo with the validated name + provider,
+    # scoped to the REQUESTING user's id (so it uses that user's own token).
+    assert create_repo.seen == {'user_id': 'u-joseph', 'provider': 'github', 'name': 'my-app'}
+
+
+def test_create_remote_rejects_empty_project():
+    create_repo = _creator()
+    git = FakeGit(
+        {
+            **_REPO_OK,
+            ('ls-files',): GitResult(0, stdout=''),
+            ('status', '--porcelain'): GitResult(0, stdout=''),  # no files at all
+        }
+    )
+    with pytest.raises(GitOpError) as ei:
+        do_create_remote(git, 'app', 'github', create_repo=create_repo, user_id='u-joseph')
+    assert ei.value.reason == 'empty_project'
+    # Never created the repo / pushed an empty project.
+    assert not git.ran('remote', 'add')
+    assert not git.ran('push')
+
+
+def test_create_remote_rejects_when_remote_already_exists():
+    create_repo = _creator()
+    git = FakeGit(
+        {
+            **_REPO_OK,
+            ('ls-files',): GitResult(0, stdout='a.txt\n'),
+            ('remote',): GitResult(0, stdout='origin\n'),  # already published
+        }
+    )
+    with pytest.raises(GitOpError) as ei:
+        do_create_remote(git, 'app', 'github', create_repo=create_repo, user_id='u-joseph')
+    assert ei.value.reason == 'remote_exists'
+    assert not git.ran('remote', 'add')
+
+
+def test_create_remote_rejects_invalid_name():
+    create_repo = _creator()
+    git = FakeGit({**_REPO_OK, ('ls-files',): GitResult(0, stdout='a.txt\n')})
+    with pytest.raises(GitOpError) as ei:
+        do_create_remote(git, '-bad name', 'github', create_repo=create_repo, user_id='u-joseph')
+    assert ei.value.reason == 'invalid_request'
+    assert ei.value.status == 422
+
+
+def test_create_remote_rejects_unsupported_provider():
+    create_repo = _creator()
+    git = FakeGit({**_REPO_OK, ('ls-files',): GitResult(0, stdout='a.txt\n')})
+    with pytest.raises(GitOpError) as ei:
+        do_create_remote(git, 'app', 'bitbucket', create_repo=create_repo, user_id='u-joseph')
+    assert ei.value.reason == 'invalid_request'
+
+
+def test_create_remote_skips_commit_when_tree_clean():
+    create_repo = _creator()
+    git = FakeGit(
+        {
+            **_REPO_OK,
+            ('ls-files',): GitResult(0, stdout='a.txt\n'),  # tracked file already committed
+            ('status', '--porcelain'): GitResult(0, stdout=''),  # clean tree
+            ('remote',): GitResult(0, stdout=''),
+            ('rev-parse', '--abbrev-ref', 'HEAD'): GitResult(0, stdout='main\n'),
+            ('config', 'user.name'): GitResult(0, stdout='Joseph\n'),
+            ('config', 'user.email'): GitResult(0, stdout='j@example.com\n'),
+            ('push',): GitResult(0),
+        }
+    )
+    out = do_create_remote(git, 'app', 'gitlab', create_repo=create_repo, user_id='u-joseph')
+    assert out['ok'] is True
+    # A clean tree → no new commit, just add origin + push.
+    assert not git.ran('add', '-A')
+    assert not git.ran('commit')
+    assert git.ran('push', '-u', 'origin', 'main')
+
+
+def test_create_remote_maps_non_fast_forward_push():
+    create_repo = _creator()
+    git = FakeGit(
+        {
+            **_REPO_OK,
+            ('ls-files',): GitResult(0, stdout='a.txt\n'),
+            ('status', '--porcelain'): GitResult(0, stdout=''),
+            ('remote',): GitResult(0, stdout=''),
+            ('rev-parse', '--abbrev-ref', 'HEAD'): GitResult(0, stdout='main\n'),
+            ('config', 'user.name'): GitResult(0, stdout='J\n'),
+            ('config', 'user.email'): GitResult(0, stdout='j@x\n'),
+            ('push',): GitResult(1, stderr='! [rejected] main -> main (non-fast-forward)'),
+        }
+    )
+    with pytest.raises(GitOpError) as ei:
+        do_create_remote(git, 'app', 'github', create_repo=create_repo, user_id='u-joseph')
+    assert ei.value.reason == 'non_fast_forward'
+
+
+def test_create_remote_set_url_when_remote_add_fails():
+    # A partial earlier attempt left `origin` set; `remote add` fails, so the
+    # flow falls back to `remote set-url` and still pushes.
+    create_repo = _creator()
+    # `('remote', 'add')` is listed BEFORE `('remote',)` so FakeGit's
+    # first-matching-prefix lookup returns the 128 for the add (the bare
+    # `('remote',)` probe still matches the `git remote` _has_remote call).
+    git = FakeGit(
+        {
+            **_REPO_OK,
+            ('ls-files',): GitResult(0, stdout='a.txt\n'),
+            ('status', '--porcelain'): GitResult(0, stdout=''),
+            ('remote', 'add'): GitResult(128, stderr='error: remote origin already exists.'),
+            ('remote',): GitResult(0, stdout=''),  # _has_remote check sees none
+            ('rev-parse', '--abbrev-ref', 'HEAD'): GitResult(0, stdout='main\n'),
+            ('config', 'user.name'): GitResult(0, stdout='J\n'),
+            ('config', 'user.email'): GitResult(0, stdout='j@x\n'),
+            ('push',): GitResult(0),
+        }
+    )
+    out = do_create_remote(git, 'app', 'github', create_repo=create_repo, user_id='u-joseph')
+    assert out['ok'] is True
+    assert git.ran('remote', 'set-url', 'origin', 'https://github.com/joseph/my-app.git')
+
+
+# --------------------------------------------------------------------------
+# Per-user isolation: the creator is handed the REQUESTING user's id so it
+# uses THAT user's own provider token — no cross-user token leakage (PRD §2.6
+# final acceptance criterion).
+# --------------------------------------------------------------------------
+
+
+def _ready_git():
+    """A FakeGit whose probes let do_create_remote reach the create_repo seam."""
+    return FakeGit(
+        {
+            **_REPO_OK,
+            ('ls-files',): GitResult(0, stdout='a.txt\n'),
+            ('status', '--porcelain'): GitResult(0, stdout=''),  # clean → skip commit
+            ('remote',): GitResult(0, stdout=''),  # no remote yet
+            ('rev-parse', '--abbrev-ref', 'HEAD'): GitResult(0, stdout='main\n'),
+            ('config', 'user.name'): GitResult(0, stdout='J\n'),
+            ('config', 'user.email'): GitResult(0, stdout='j@x\n'),
+            ('push',): GitResult(0),
+        }
+    )
+
+
+def test_create_remote_passes_requesting_user_id_to_creator():
+    create_repo = _creator()
+    do_create_remote(_ready_git(), 'app', 'github', create_repo=create_repo, user_id='user-A')
+    # The creator received the caller's id → it resolves THAT user's own token.
+    assert create_repo.seen['user_id'] == 'user-A'
+
+
+def test_create_remote_no_cross_user_token_leak():
+    # Two different callers → the creator is handed each caller's OWN id, never a
+    # shared/other user's. This is the seam that prevents user B's repo being
+    # created with user A's provider token (cross-user token leakage).
+    calls: list[tuple[str, str, str]] = []
+
+    def create_repo(user_id, prov, name):
+        calls.append((user_id, prov, name))
+        return CreatedRemote(
+            provider=prov,
+            full_name=f'{user_id}/{name}',
+            clone_url=f'https://github.com/{user_id}/{name}.git',
+        )
+
+    out_a = do_create_remote(_ready_git(), 'app', 'github', create_repo=create_repo, user_id='user-A')
+    out_b = do_create_remote(_ready_git(), 'app', 'github', create_repo=create_repo, user_id='user-B')
+
+    assert [c[0] for c in calls] == ['user-A', 'user-B']
+    # Each user's repo identity is derived from their OWN id — no bleed.
+    assert out_a['repo_full_name'] == 'user-A/app'
+    assert out_b['repo_full_name'] == 'user-B/app'
+
+
+def test_unconfigured_repo_creator_raises_with_user_id_signature():
+    # The default seam is unconfigured → structured 503, and its signature now
+    # carries user_id so the wiring can't silently drop the isolation argument.
+    with pytest.raises(GitOpError) as ei:
+        unconfigured_repo_creator('user-A', 'github', 'app')
+    assert ei.value.reason == 'repo_creator_unconfigured'
+    assert ei.value.status == 503

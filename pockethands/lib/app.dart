@@ -31,6 +31,8 @@ import 'core/auth/refresh_service.dart';
 import 'features/active_runs/active_runs_screen.dart';
 import 'features/conversations/chat_screen.dart';
 import 'features/conversations/new_chat/new_chat_screen.dart';
+import 'features/conversations/new_chat/new_chat_picker_screen.dart';
+import 'features/conversations/new_chat/new_local_project_screen.dart';
 import 'core/cache/cache_maintenance.dart';
 import 'core/cache/cache_warmer.dart';
 import 'features/conversations/outbox_flusher.dart';
@@ -194,6 +196,25 @@ final goRouterProvider = Provider<GoRouter>((ref) {
               state.uri.queryParameters['gitProvider'] ?? 'github';
           return NewChatScreen(fullName: repo, gitProvider: provider);
         },
+      ),
+      GoRoute(
+        // GOCODE_CHAT_HOME_UX §2.5: the new-chat picker page opened by the
+        // Home "New chat" button. A pushed route so the back button returns
+        // to Home. Its body (search + "New Project" row + recency-sorted
+        // projects) is filled in by the deliverable-5 tasks.
+        path: NewChatPickerScreen.routePath,
+        name: NewChatPickerScreen.routeName,
+        builder: (context, state) => const NewChatPickerScreen(),
+      ),
+      GoRoute(
+        // GOCODE_CHAT_HOME_UX §2.6: the local-first new-project flow, entered
+        // from the picker's always-visible "New Project" row. A pushed route so
+        // the back button returns to the picker. The landing page introduces
+        // the local-first project; the following §2.6 tasks build the working
+        // local-repo chat it leads into.
+        path: NewLocalProjectScreen.routePath,
+        name: NewLocalProjectScreen.routeName,
+        builder: (context, state) => const NewLocalProjectScreen(),
       ),
       GoRoute(
         path: ActiveRunsScreen.routePath,

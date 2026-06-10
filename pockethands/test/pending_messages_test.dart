@@ -378,6 +378,10 @@ void main() {
       expect(find.byKey(const ValueKey('chat-pending-header')),
           findsOneWidget);
       expect(find.text('1 queued — agent is busy'), findsOneWidget);
+      // Expand the slim count banner to reveal the chip list (PRD §2.3).
+      await tester.tap(
+          find.byKey(const ValueKey('chat-pending-banner-toggle')));
+      await tester.pumpAndSettle();
       // The chip carries our text.
       expect(
         find.descendant(
@@ -569,6 +573,11 @@ void main() {
       // Header reads "2 queued — agent is busy".
       expect(find.text('2 queued — agent is busy'), findsOneWidget);
 
+      // Expand the slim count banner to reveal the chips (PRD §2.3).
+      await tester.tap(
+          find.byKey(const ValueKey('chat-pending-banner-toggle')));
+      await tester.pumpAndSettle();
+
       // Tap the × on the first chip. The chips share a tooltip we
       // can target with `find.byTooltip` — first match is the first
       // chip.
@@ -643,6 +652,284 @@ void main() {
     });
   });
 
+  // PRD §2.3 acceptance: "The banner remains visible and tappable while the
+  // keyboard is open." The slim count banner is mounted in the chat body
+  // Column directly ABOVE the Composer (which owns the viewInsets.bottom
+  // padding), so the resizing Scaffold keeps it clear of the on-screen
+  // keyboard. This locks that layout in — it fails if the banner is ever moved
+  // below the Composer or into the keyboard-occluded region.
+  group('queued banner keyboard-safety (PRD §2.3)', () {
+    testWidgets(
+        'the queued banner stays clear of the keyboard inset and remains '
+        'tappable while the keyboard is open', (tester) async {
+      // A tall surface with dpr 1 so the keyboard-inset math is in plain
+      // logical pixels and there's ample vertical room (no flex overflow).
+      tester.view.physicalSize = const Size(1000, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _runningStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/pending-messages', 200, {'ok': true});
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      // Queue a message so the slim count banner mounts above the composer.
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        'queue me',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('chat-pending-banner-toggle')),
+          findsOneWidget);
+
+      // Simulate the on-screen keyboard by pushing a bottom view inset. The
+      // banner is mounted ABOVE the Composer in the body Column, so the
+      // resizing Scaffold must keep it clear of the keyboard region.
+      const keyboardInset = 600.0;
+      tester.view.viewInsets = const FakeViewPadding(bottom: keyboardInset);
+      await tester.pumpAndSettle();
+
+      final screenH =
+          tester.view.physicalSize.height / tester.view.devicePixelRatio;
+      final bannerRect = tester.getRect(
+        find.byKey(const ValueKey('chat-pending-banner-toggle')),
+      );
+      // The banner's bottom edge must sit at or above the top of the keyboard
+      // inset — i.e. it is not hidden behind the keyboard.
+      expect(
+        bannerRect.bottom,
+        lessThanOrEqualTo(screenH - keyboardInset + 1.0),
+        reason: 'the queued banner must sit above the open keyboard, not '
+            'behind it',
+      );
+
+      // Still tappable with the keyboard up: tapping expands the banner and
+      // reveals the queued chip.
+      await tester.tap(
+          find.byKey(const ValueKey('chat-pending-banner-toggle')));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('chat-pending-bar')),
+          matching: find.text('queue me'),
+        ),
+        findsOneWidget,
+      );
+    });
+  });
+
+  // PRD §2.3 / resolved O2: tapping the banner expands it upward. A single
+  // queued message yields a small panel sized to its content; many messages
+  // grow the panel until it hits the ~65%-of-screen cap, beyond which the
+  // inner list scrolls. The expanded panel carries the key
+  // 'chat-pending-expanded-panel' so we can measure its rendered height.
+  group('queued banner expand sizing (PRD §2.3)', () {
+    Future<void> queueMsg(WidgetTester tester, String text) async {
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        text,
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+        'one queued message expands to a small content-sized panel well '
+        'under the cap', (tester) async {
+      // A tall surface so the 65% cap is large (1300px) — a single short chip
+      // must produce a panel much smaller than that, proving it sizes to
+      // content rather than stretching to the cap.
+      tester.view.physicalSize = const Size(1000, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _runningStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/pending-messages', 200, {'ok': true});
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      await queueMsg(tester, 'only one');
+      await tester.tap(
+          find.byKey(const ValueKey('chat-pending-banner-toggle')));
+      await tester.pumpAndSettle();
+
+      final panel = find.byKey(const ValueKey('chat-pending-expanded-panel'));
+      expect(panel, findsOneWidget);
+      final panelHeight = tester.getSize(panel).height;
+      const cap = 2000 * 0.65;
+      expect(panelHeight, lessThan(cap),
+          reason: 'a single queued message must not stretch to the cap');
+      expect(panelHeight, lessThan(200),
+          reason: 'a single short chip should be a small panel');
+    });
+
+    testWidgets(
+        'many queued messages grow the panel and it is capped at ~65% of '
+        'the screen with a scrollable list', (tester) async {
+      tester.view.physicalSize = const Size(1000, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _runningStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/pending-messages', 200, {'ok': true});
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      // One message first: small panel.
+      await queueMsg(tester, 'first');
+      await tester.tap(
+          find.byKey(const ValueKey('chat-pending-banner-toggle')));
+      await tester.pumpAndSettle();
+      final panel = find.byKey(const ValueKey('chat-pending-expanded-panel'));
+      final oneHeight = tester.getSize(panel).height;
+
+      // Fill the queue up to the local cap (kPendingMessagesLimit = 10).
+      for (var i = 1; i < 10; i++) {
+        await queueMsg(tester, 'queued message number $i');
+      }
+      expect(find.text('10 queued — agent is busy'), findsOneWidget);
+      await tester.pumpAndSettle();
+
+      // The panel grows with the queue.
+      final manyHeight = tester.getSize(panel).height;
+      expect(manyHeight, greaterThan(oneHeight),
+          reason: 'the expanded panel grows as more messages are queued');
+
+      // The cap is wired: the ConstrainedBox limits the panel to ~65% of the
+      // screen height, beyond which the inner list scrolls.
+      const cap = 2000 * 0.65;
+      final box = tester.widget<ConstrainedBox>(panel);
+      expect(box.constraints.maxHeight, closeTo(cap, 0.5),
+          reason: 'the expanded panel must be capped at ~65% of screen height');
+      expect(manyHeight, lessThanOrEqualTo(cap + 1.0));
+
+      // The expanded content is a real scroll view, so it scrolls once the
+      // content exceeds the cap.
+      expect(
+        find.descendant(of: panel, matching: find.byType(Scrollable)),
+        findsWidgets,
+      );
+    });
+  });
+
+  // PRD §2.3 acceptance: "Queuing another message while expanded appends it
+  // live + increments the count." The banner keeps a stable ValueKey and stores
+  // `_expanded` in its own State, while it watches `pending` reactively — so a
+  // new enqueue made WHILE the panel is open must append a chip in place
+  // (without re-tapping the toggle) and bump the header count. This locks that
+  // in — it fails if the panel ever collapses on enqueue or the new row is not
+  // rendered live.
+  group('queued banner live-append while expanded (PRD §2.3)', () {
+    Future<void> queueMsg(WidgetTester tester, String text) async {
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        text,
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+        'enqueuing while the panel is expanded appends the chip live and '
+        'increments the count without re-tapping the toggle', (tester) async {
+      tester.view.physicalSize = const Size(1000, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _runningStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/pending-messages', 200, {'ok': true});
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      // Queue one, then OPEN the panel.
+      await queueMsg(tester, 'first');
+      expect(find.text('1 queued — agent is busy'), findsOneWidget);
+      await tester.tap(
+          find.byKey(const ValueKey('chat-pending-banner-toggle')));
+      await tester.pumpAndSettle();
+
+      final panel = find.byKey(const ValueKey('chat-pending-expanded-panel'));
+      expect(panel, findsOneWidget);
+      // First chip is visible in the open panel.
+      expect(
+        find.descendant(of: panel, matching: find.text('first')),
+        findsOneWidget,
+      );
+
+      // Enqueue a SECOND message while the panel is still open — DO NOT tap the
+      // toggle again.
+      await queueMsg(tester, 'second');
+
+      // The panel stayed open (its key is still present, the arrow is still the
+      // "expanded" down-chevron).
+      expect(find.byKey(const ValueKey('chat-pending-expanded-panel')),
+          findsOneWidget);
+      // The count incremented live.
+      expect(find.text('2 queued — agent is busy'), findsOneWidget);
+      // BOTH chips are rendered in the expanded panel — the new one appended
+      // live without re-expanding.
+      final panelAfter =
+          find.byKey(const ValueKey('chat-pending-expanded-panel'));
+      expect(
+        find.descendant(of: panelAfter, matching: find.text('first')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: panelAfter, matching: find.text('second')),
+        findsOneWidget,
+      );
+    });
+  });
+
   group('T13c pending queue mutations (edit + real delete)', () {
     Future<void> queueMsg(WidgetTester tester, String text) async {
       await tester.enterText(
@@ -675,6 +962,11 @@ void main() {
       await queueMsg(tester, 'first');
       await queueMsg(tester, 'second');
       expect(find.text('2 queued — agent is busy'), findsOneWidget);
+
+      // Expand the slim count banner to reveal the chips (PRD §2.3).
+      await tester.tap(
+          find.byKey(const ValueKey('chat-pending-banner-toggle')));
+      await tester.pumpAndSettle();
 
       // Tap the first chip's text to open the edit dialog.
       await tester.tap(find.text('first'));
@@ -723,6 +1015,11 @@ void main() {
 
       await queueMsg(tester, 'gone');
       await queueMsg(tester, 'stay');
+
+      // Expand the slim count banner to reveal the chips (PRD §2.3).
+      await tester.tap(
+          find.byKey(const ValueKey('chat-pending-banner-toggle')));
+      await tester.pumpAndSettle();
 
       final closeFinder = find.descendant(
         of: find.byKey(const ValueKey('chat-pending-bar')),
@@ -806,6 +1103,10 @@ void main() {
       expect(find.text('1 queued offline — will send on reconnect'),
           findsOneWidget);
       expect(find.text('1 queued — agent is busy'), findsNothing);
+      // Expand the slim count banner to reveal the offline chip (PRD §2.3).
+      await tester.tap(
+          find.byKey(const ValueKey('chat-pending-banner-toggle')));
+      await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('chat-pending-offline-label-0')),
           findsOneWidget);
       expect(
@@ -839,6 +1140,445 @@ void main() {
       expect(find.textContaining('queued offline'), findsNothing);
       expect(find.byKey(const ValueKey('chat-pending-offline-label-0')),
           findsNothing);
+    });
+  });
+
+  // PRD §2.3 acceptance: "Offline-queued vs agent-busy-queued is
+  // distinguishable in the header." The chip-label tests above prove the
+  // per-row marker; this group locks the BANNER HEADER itself — the keyed
+  // `chat-pending-header` Text plus its leading status icon (cloud_off for
+  // offline vs schedule for busy) — so the collapsed banner alone tells the
+  // two states apart without expanding. It also covers the MIXED queue (one
+  // offline + one online) where the `pending.any(isOffline)` header semantics
+  // must surface the offline wording so a buffered message is never hidden
+  // behind a "busy" label. Fails if the header text/icon ever stops
+  // reflecting the offline-vs-busy distinction.
+  group('queued banner header distinguishes offline vs busy (PRD §2.3)', () {
+    ChatEventsController controllerOf(WidgetTester tester) {
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatScreen)),
+      );
+      return container.read(
+        chatEventsControllerProvider('conv-1').notifier,
+      );
+    }
+
+    Text headerText(WidgetTester tester) => tester.widget<Text>(
+          find.byKey(const ValueKey('chat-pending-header')),
+        );
+
+    testWidgets(
+        'a busy (online) queue shows the busy header + schedule icon, no '
+        'offline marker', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/events/search', 200, const <Object>[]);
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      controllerOf(tester).addPendingMessage('busy one');
+      await tester.pump();
+
+      // The keyed header itself carries the busy wording.
+      expect(headerText(tester).data, '1 queued — agent is busy');
+      // Busy → schedule glyph, never the offline cloud-off glyph.
+      expect(find.byIcon(Icons.schedule), findsOneWidget);
+      expect(find.byIcon(Icons.cloud_off), findsNothing);
+    });
+
+    testWidgets(
+        'an offline queue shows the offline header + cloud_off icon, no busy '
+        'wording', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/events/search', 200, const <Object>[]);
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      controllerOf(tester).addPendingMessage('offline one', isOffline: true);
+      await tester.pump();
+
+      expect(
+        headerText(tester).data,
+        '1 queued offline — will send on reconnect',
+      );
+      // Offline → cloud-off glyph, never the busy schedule glyph.
+      expect(find.byIcon(Icons.cloud_off), findsOneWidget);
+      expect(find.byIcon(Icons.schedule), findsNothing);
+    });
+
+    testWidgets(
+        'a MIXED queue (offline + online) surfaces the offline header so a '
+        'buffered message is never hidden behind a busy label', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/events/search', 200, const <Object>[]);
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      // One ordinary busy-queued row, one offline-buffered row.
+      controllerOf(tester).addPendingMessage('busy row');
+      controllerOf(tester).addPendingMessage('offline row', isOffline: true);
+      await tester.pump();
+
+      // `pending.any(isOffline)` wins: the header reflects the offline state
+      // (with the plural count) rather than the busy wording.
+      expect(
+        headerText(tester).data,
+        '2 queued offline — will send on reconnect',
+      );
+      expect(find.byIcon(Icons.cloud_off), findsOneWidget);
+      expect(find.byIcon(Icons.schedule), findsNothing);
+      expect(find.textContaining('agent is busy'), findsNothing);
+    });
+  });
+
+  // PRD §2.3 acceptance: "Reorder / edit / delete of queued messages still
+  // work from the expanded view." Edit + delete from the expanded panel are
+  // exercised in the groups above; this locks in REORDER (the drag-handle
+  // wiring) plus a single end-to-end pass that reorders, edits, then deletes
+  // from the expanded panel — proving all three queue mutations remain
+  // reachable once the slim banner is expanded. It fails if the expanded
+  // panel's ReorderableListView is ever disconnected from
+  // ChatEventsController.reorderPending or if the panel stops re-rendering the
+  // queue after a mutation.
+  group('queue reorder/edit/delete from the expanded view (PRD §2.3)', () {
+    Future<void> queueMsg(WidgetTester tester, String text) async {
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        text,
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> expand(WidgetTester tester) async {
+      await tester.tap(
+          find.byKey(const ValueKey('chat-pending-banner-toggle')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+        'reordering from the expanded panel updates the on-screen order and '
+        're-syncs the server delivery order', (tester) async {
+      // A tall surface so all three chips lay out without overflow.
+      tester.view.physicalSize = const Size(1000, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _runningStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/pending-messages', 200, {'ok': true});
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      await queueMsg(tester, 'alpha');
+      await queueMsg(tester, 'beta');
+      await queueMsg(tester, 'gamma');
+      expect(find.text('3 queued — agent is busy'), findsOneWidget);
+
+      await expand(tester);
+      final panel = find.byKey(const ValueKey('chat-pending-expanded-panel'));
+      expect(panel, findsOneWidget);
+
+      // Initial visual order is alpha → beta → gamma (top → bottom).
+      expect(tester.getTopLeft(find.text('alpha')).dy,
+          lessThan(tester.getTopLeft(find.text('beta')).dy));
+      expect(tester.getTopLeft(find.text('beta')).dy,
+          lessThan(tester.getTopLeft(find.text('gamma')).dy));
+
+      // Drive the ReorderableListView's onReorder exactly as a drag would:
+      // move the first chip (alpha, index 0) to the end. In the
+      // ReorderableListView.onReorder convention newIndex is the pre-removal
+      // insertion slot, so moving to the end uses newIndex == length.
+      final rlv = tester.widget<ReorderableListView>(
+        find.descendant(of: panel, matching: find.byType(ReorderableListView)),
+      );
+      // The production panel wires the (deprecated) onReorder callback to
+      // ChatEventsController.reorderPending; invoking it is exactly what a
+      // completed drag does, minus the flaky pointer choreography.
+      // ignore: deprecated_member_use
+      rlv.onReorder!(0, 3);
+      await tester.pumpAndSettle();
+
+      // The panel stayed open and now renders beta → gamma → alpha.
+      expect(find.byKey(const ValueKey('chat-pending-expanded-panel')),
+          findsOneWidget);
+      expect(tester.getTopLeft(find.text('beta')).dy,
+          lessThan(tester.getTopLeft(find.text('gamma')).dy));
+      expect(tester.getTopLeft(find.text('gamma')).dy,
+          lessThan(tester.getTopLeft(find.text('alpha')).dy));
+
+      // The server delivery order is re-synced (DELETE + re-add survivors in
+      // the new order) so the agent receives them as reordered on screen.
+      final lastDeleteIdx = adapter.requests.lastIndexWhere(
+        (r) => r.method == 'DELETE',
+      );
+      expect(lastDeleteIdx, greaterThanOrEqualTo(0),
+          reason: 'a reorder must re-sync the server queue');
+      final reAddedTexts = adapter.bodies
+          .asMap()
+          .entries
+          .where((e) =>
+              e.key > lastDeleteIdx &&
+              adapter.requests[e.key].method == 'POST' &&
+              adapter.requests[e.key].uri.path.endsWith('/pending-messages'))
+          .map((e) => ((e.value.asJson as Map)['content'] as List).first)
+          .map((c) => (c as Map)['text'])
+          .toList();
+      expect(reAddedTexts, ['beta', 'gamma', 'alpha'],
+          reason: 'survivors must be re-added in the new on-screen order');
+    });
+
+    testWidgets(
+        'edit then delete from the expanded panel both take effect live',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _runningStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/pending-messages', 200, {'ok': true});
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      await queueMsg(tester, 'keep');
+      await queueMsg(tester, 'remove');
+      expect(find.text('2 queued — agent is busy'), findsOneWidget);
+
+      await expand(tester);
+
+      // Edit 'keep' → 'kept' from the expanded panel.
+      await tester.tap(find.text('keep'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('chat-pending-edit-field')),
+        'kept',
+      );
+      await tester.tap(find.byKey(const ValueKey('chat-pending-edit-save')));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('chat-pending-bar')),
+          matching: find.text('kept'),
+        ),
+        findsOneWidget,
+      );
+      // Edit does not change the count; both chips still present.
+      expect(find.text('2 queued — agent is busy'), findsOneWidget);
+
+      // Delete 'remove' from the expanded panel via its × handle.
+      final removeChip = find.ancestor(
+        of: find.text('remove'),
+        matching: find.byType(Row),
+      );
+      final closeFinder = find.descendant(
+        of: removeChip.first,
+        matching: find.byTooltip('Delete from queue'),
+      );
+      await tester.tap(closeFinder.first);
+      await tester.pumpAndSettle();
+
+      // Only the (edited) survivor remains; the count dropped.
+      expect(find.text('1 queued — agent is busy'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('chat-pending-bar')),
+          matching: find.text('remove'),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('chat-pending-bar')),
+          matching: find.text('kept'),
+        ),
+        findsOneWidget,
+      );
+    });
+  });
+
+  // PRD §2.3 final acceptance: "Empty queue → no banner. No layout jump when
+  // the keyboard toggles." The slim banner self-hides on an empty queue (both
+  // the mount guard `if (s.pending.isNotEmpty)` in the chat body Column AND
+  // PendingMessagesBar.build's `if (pending.isEmpty) return SizedBox.shrink()`)
+  // and, being mounted ABOVE the Composer that owns the viewInsets padding,
+  // the empty-queue layout above the composer must not shift when the keyboard
+  // opens/closes. These lock both halves of that criterion.
+  group('queued banner empty-state + keyboard layout (PRD §2.3)', () {
+    testWidgets('an empty queue renders no banner at all', (tester) async {
+      tester.view.physicalSize = const Size(1000, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      // Idle agent, no events → nothing ever gets queued.
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _idleStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      // With zero queued messages neither the banner host nor the collapsed
+      // toggle pill is in the tree — the queue UI is completely absent.
+      expect(find.byKey(const ValueKey('chat-pending-bar')), findsNothing);
+      expect(find.byKey(const ValueKey('chat-pending-banner-toggle')),
+          findsNothing);
+      // The composer is still present and usable — only the banner is gone.
+      expect(find.byKey(const ValueKey('composer-text-field')), findsOneWidget);
+    });
+
+    testWidgets(
+        'draining the queue to empty makes the banner disappear again',
+        (tester) async {
+      tester.view.physicalSize = const Size(1000, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _runningStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/pending-messages', 200, {'ok': true});
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      // Queue one message → the banner appears.
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        'only one',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('chat-pending-banner-toggle')),
+          findsOneWidget);
+
+      // Expand and delete the sole chip via its × handle → queue is now empty.
+      await tester.tap(
+          find.byKey(const ValueKey('chat-pending-banner-toggle')));
+      await tester.pumpAndSettle();
+      final chip = find.ancestor(
+        of: find.text('only one'),
+        matching: find.byType(Row),
+      );
+      await tester.tap(find.descendant(
+        of: chip.first,
+        matching: find.byTooltip('Delete from queue'),
+      ).first);
+      await tester.pumpAndSettle();
+
+      // Empty queue → no banner (host gone AND no collapsed toggle).
+      expect(find.byKey(const ValueKey('chat-pending-bar')), findsNothing);
+      expect(find.byKey(const ValueKey('chat-pending-banner-toggle')),
+          findsNothing);
+    });
+
+    testWidgets(
+        'with an empty queue, toggling the keyboard introduces no banner and '
+        'no layout jump above the composer', (tester) async {
+      tester.view.physicalSize = const Size(1000, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _idleStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      final composer = find.byKey(const ValueKey('composer-text-field'));
+      final topBefore = tester.getRect(composer).top;
+      expect(find.byKey(const ValueKey('chat-pending-bar')), findsNothing);
+
+      // Open the keyboard. The resizing Scaffold lifts the composer clear of
+      // the inset; no phantom banner may appear above it.
+      const keyboardInset = 600.0;
+      tester.view.viewInsets = const FakeViewPadding(bottom: keyboardInset);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('chat-pending-bar')), findsNothing,
+          reason: 'an empty queue must not grow a banner when the keyboard '
+              'opens');
+      final screenH =
+          tester.view.physicalSize.height / tester.view.devicePixelRatio;
+      expect(
+        tester.getRect(composer).bottom,
+        lessThanOrEqualTo(screenH - keyboardInset + 1.0),
+        reason: 'the composer must sit above the open keyboard',
+      );
+
+      // Close the keyboard. The composer returns to exactly where it started —
+      // i.e. the keyboard toggle caused no residual layout jump.
+      tester.view.viewInsets = FakeViewPadding.zero;
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('chat-pending-bar')), findsNothing);
+      expect(
+        tester.getRect(composer).top,
+        closeTo(topBefore, 0.5),
+        reason: 'closing the keyboard must restore the original layout with '
+            'no jump',
+      );
     });
   });
 }

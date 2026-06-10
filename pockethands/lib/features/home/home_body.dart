@@ -29,6 +29,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/server/server_config.dart';
 import '../../services/push_notification_service.dart' show sourceLabelFor;
 import '../conversations/chat_screen.dart';
+import '../conversations/new_chat/new_chat_picker_screen.dart';
 import '../ide_chats/external_ide_chat_screen.dart';
 import '../ide_chats/ide_chats_service.dart';
 import '../local_models/local_chat_providers.dart';
@@ -42,9 +43,11 @@ import '../projects/repository.dart';
 import '../../screens/ralph_dashboard_screen.dart';
 import '../../services/home_search_service.dart';
 import '../../widgets/ralph_status_tile.dart';
+import '../settings/connect_agent/connect_agent_screen.dart';
 import '../settings/linked_providers/linked_provider.dart';
 import '../settings/linked_providers/linked_providers_controller.dart';
 import 'home_recents_expanded.dart';
+import 'notify_home_affordance.dart';
 import 'home_search_bar.dart';
 import 'home_search_service_provider.dart';
 
@@ -891,14 +894,12 @@ class _HomeContent extends StatelessWidget {
       );
     }
 
-    // Both panes in a SINGLE scrollable column (GOCODE_HOME_UX §2.5): the
-    // "Recent chats" section is collapsible (5 by default, expandable to
-    // all), and the projects list follows below. Replaces the old rigid
-    // 50/50 `Expanded` split so a few chats no longer waste half the screen.
-    return _RecentAndProjects(
+    // Recent chats render as a single collapsible scroll (5 by default,
+    // expandable to all). GOCODE_CHAT_HOME_UX §2.7 removed the Projects
+    // section from the home body — projects now live in the Projects tab
+    // and the new-chat picker (§2.5).
+    return _RecentChats(
       recents: recents,
-      repos: orderedRepos,
-      reposLoading: reposLoading,
     );
   }
 
@@ -972,26 +973,38 @@ class _HomeContent extends StatelessWidget {
   }
 }
 
-/// The single-scroll "recent chats + projects" body (GOCODE_HOME_UX §2.5).
+/// Public reuse hook (GOCODE_CHAT_HOME_UX §2.5): sort [repos] by "last worked
+/// in" using the SAME logic the home projects section applies, so the new-chat
+/// picker page (`NewChatPickerScreen`) and Home always agree on project order
+/// (§2.5 acceptance: "Project sort matches the home page's recency ordering").
+/// Delegates to the single implementation `_HomeContent` uses on Home — do NOT
+/// reimplement the sort elsewhere.
+List<Repository> sortReposByRecency(
+  List<Repository> repos,
+  List<AppConversation> chats,
+) =>
+    _HomeContent._sortReposByRecency(repos, chats);
+
+/// The single-scroll "recent chats" body (GOCODE_CHAT_HOME_UX §2.7).
 ///
-/// Recent chats render at the top as a COLLAPSIBLE section: the
+/// Recent chats render as a COLLAPSIBLE section: the
 /// [kHomeRecentsCollapsedCount] most-recent chats by default, expandable to
 /// all of them via a header chevron or the "Show N more" button. The
 /// collapsed/expanded choice is persisted across app restarts via
 /// [homeRecentsExpandedControllerProvider] (prefs key
-/// `home.recents_expanded`). Projects follow below in the same scroll.
-class _RecentAndProjects extends ConsumerWidget {
-  const _RecentAndProjects({
+/// `home.recents_expanded`).
+///
+/// §2.7: the Projects section was REMOVED from the home body — projects now
+/// live in the Projects tab (bottom nav) and the new-chat picker (§2.5). Only
+/// recent chats remain here.
+class _RecentChats extends ConsumerWidget {
+  const _RecentChats({
     required this.recents,
-    required this.repos,
-    required this.reposLoading,
   });
 
   /// Recent items (normal chats + synced IDE transcripts), already merged and
   /// sorted newest-first by [_HomeContent] via [mergeHomeRecentItems].
   final List<HomeRecentItem> recents;
-  final List<Repository> repos;
-  final bool reposLoading;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1058,77 +1071,12 @@ class _RecentAndProjects extends ConsumerWidget {
       );
     }
 
-    children.add(const Divider(height: 1));
-
-    // Projects section (kept in the same scroll; the dedicated full-list
-    // treatment + 8-item cap is a later tracker task).
-    children.add(
-      _SectionHeader(
-        icon: Icons.folder_outlined,
-        label: 'Projects',
-        trailing: TextButton(
-          onPressed: () => context.pushNamed(ProjectListScreen.routeName),
-          child: const Text('Browse all'),
-        ),
-      ),
-    );
-    children.addAll(_projectChildren(context, repos, reposLoading));
-
     return ListView(
       key: const ValueKey('home-scroll'),
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.only(bottom: 16),
       children: children,
     );
-  }
-
-  /// Project rows (or the loading / empty placeholder) rendered as inline
-  /// children of the outer scroll — never a nested scrollable.
-  List<Widget> _projectChildren(
-    BuildContext context,
-    List<Repository> repos,
-    bool loading,
-  ) {
-    if (repos.isEmpty && loading) {
-      return const [
-        SizedBox(height: 60),
-        Center(child: CircularProgressIndicator()),
-      ];
-    }
-    if (repos.isEmpty) {
-      final scheme = Theme.of(context).colorScheme;
-      return [
-        const SizedBox(height: 48),
-        Center(
-          child: Text(
-            'No projects found.',
-            style: TextStyle(color: scheme.onSurfaceVariant),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Center(
-          child: FilledButton.tonalIcon(
-            onPressed: () => context.pushNamed(ProjectListScreen.routeName),
-            icon: const Icon(Icons.search),
-            label: const Text('Browse projects'),
-          ),
-        ),
-      ];
-    }
-    // GOCODE_HOME_UX §2.6: cap the home projects section at
-    // [kHomeProjectsCap]; if there are more, append a "Browse all N
-    // projects →" row that opens the full list.
-    final visible = repos.take(kHomeProjectsCap).toList();
-    final rows = <Widget>[];
-    for (var i = 0; i < visible.length; i++) {
-      if (i > 0) rows.add(const Divider(height: 1));
-      rows.add(_ProjectRow(repo: visible[i]));
-    }
-    if (repos.length > kHomeProjectsCap) {
-      rows.add(const Divider(height: 1));
-      rows.add(_BrowseAllProjectsRow(total: repos.length));
-    }
-    return rows;
   }
 }
 
@@ -1597,14 +1545,28 @@ class _SectionHeader extends StatelessWidget {
 }
 
 /// Shown when the user has neither chats nor projects — never a dead end.
-class _EmptyState extends StatelessWidget {
+/// GOCODE_CHAT_HOME_UX §2.7: the bare/new-user home empty state.
+///
+/// A new user with zero chats (and zero projects) lands here. It must feel
+/// inviting rather than broken, so it leads with a primary "Start new chat"
+/// CTA that opens the new-chat picker (§2.5). When the user has NOT yet set up
+/// phone notifications (`connectedAgentCountProvider` resolves to 0), it ALSO
+/// surfaces a "Set up Notify" CTA (O4: shown only while notify is
+/// unconfigured; hidden while the count is loading/errored/≥1). The original
+/// "Browse projects" CTA is kept as a secondary path to the Projects surface.
+class _EmptyState extends ConsumerWidget {
   const _EmptyState({required this.onBrowseProjects});
   final VoidCallback onBrowseProjects;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
+    // O4: only nudge Notify setup when we KNOW it's unconfigured (count == 0).
+    // While the count is loading/errored (null) or already paired (>0) we hide
+    // the CTA — same self-hiding contract as NotifyHomeSetupCard.
+    final agentCount = ref.watch(connectedAgentCountProvider).valueOrNull;
+    final showNotifyCta = agentCount == 0;
     // Wrapped in a scroll view so the parent RefreshIndicator still works.
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1625,17 +1587,36 @@ class _EmptyState extends StatelessWidget {
                         style: text.titleMedium, textAlign: TextAlign.center),
                     const SizedBox(height: 8),
                     Text(
-                      'Tap below to pick a Git repo and start a conversation.',
+                      'Start a conversation — pick a project or spin up a new '
+                      'one from scratch.',
                       style: text.bodyMedium
                           ?.copyWith(color: scheme.onSurfaceVariant),
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 24),
                     FilledButton.icon(
+                      key: const ValueKey('home-empty-start-new-chat'),
+                      onPressed: () => context
+                          .pushNamed(NewChatPickerScreen.routeName),
+                      icon: const Icon(Icons.add_comment_outlined),
+                      label: const Text('Start new chat'),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
                       onPressed: onBrowseProjects,
                       icon: const Icon(Icons.folder_open),
                       label: const Text('Browse projects'),
                     ),
+                    if (showNotifyCta) ...[
+                      const SizedBox(height: 12),
+                      TextButton.icon(
+                        key: const ValueKey('home-empty-setup-notify'),
+                        onPressed: () => context
+                            .pushNamed(ConnectAgentScreen.routeName),
+                        icon: const Icon(Icons.notifications_active_outlined),
+                        label: const Text('Set up Notify'),
+                      ),
+                    ],
                   ],
                 ),
               ),

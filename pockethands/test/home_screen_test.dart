@@ -24,9 +24,14 @@ import 'package:pockethands/core/auth/account_store.dart';
 import 'package:pockethands/core/auth/github_oauth_service.dart';
 import 'package:pockethands/features/home/home_body.dart';
 import 'package:pockethands/features/home/home_greeting_card.dart';
+import 'package:pockethands/features/conversations/new_chat/new_chat_picker_screen.dart';
+import 'package:pockethands/features/home/home_new_chat_button.dart';
 import 'package:pockethands/features/home/home_screen.dart';
+import 'package:pockethands/features/home/home_search_bar.dart';
+import 'package:pockethands/features/home/notify_home_affordance.dart';
 import 'package:pockethands/features/projects/app_conversation.dart';
 import 'package:pockethands/features/projects/app_conversations_service.dart';
+import 'package:pockethands/features/projects/git_repositories_service.dart';
 import 'package:pockethands/features/projects/project_list_screen.dart';
 import 'package:pockethands/widgets/ralph_status_tile.dart';
 
@@ -190,9 +195,18 @@ void main() {
       await tester.pumpAndSettle();
 
       // The CTA renders on the empty home and we are NOT yet on Projects.
-      final cta = find.widgetWithText(FilledButton, 'Browse projects');
+      // GOCODE_CHAT_HOME_UX §2.7 demoted "Browse projects" to a secondary
+      // OutlinedButton beneath the primary "Start new chat" CTA.
+      final cta = find.widgetWithText(OutlinedButton, 'Browse projects');
       expect(cta, findsOneWidget);
       expect(find.byType(ProjectListScreen), findsNothing);
+
+      // The empty state lives in a SingleChildScrollView; with the §2.4
+      // "New chat" button now occupying the fixed chrome above the body, the
+      // centered CTA can sit just below the 600px test viewport. Scroll it
+      // into view (as a real user would) before tapping.
+      await tester.ensureVisible(cta);
+      await tester.pumpAndSettle();
 
       // Tapping it pushes ProjectListScreen.routeName.
       await tester.tap(cta);
@@ -200,6 +214,87 @@ void main() {
 
       expect(find.byType(ProjectListScreen), findsOneWidget,
           reason: 'CTA must push ProjectListScreen via its routeName');
+    });
+
+    // GOCODE_CHAT_HOME_UX §2.7: the bare/new-user empty state leads with a
+    // primary "Start new chat" CTA that opens the new-chat picker (§2.5).
+    testWidgets(
+        'empty state "Start new chat" CTA routes to the new-chat picker',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final api = _StubApiClient(
+        const PingResult(ok: true, statusCode: 200),
+      );
+      await tester.pumpWidget(
+        _harness(store: store, apiClient: api, dio: _stubDio()),
+      );
+      await tester.pumpAndSettle();
+
+      final cta = find.byKey(const ValueKey('home-empty-start-new-chat'));
+      expect(cta, findsOneWidget);
+      expect(find.byType(NewChatPickerScreen), findsNothing);
+
+      await tester.ensureVisible(cta);
+      await tester.pumpAndSettle();
+      await tester.tap(cta);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NewChatPickerScreen), findsOneWidget,
+          reason: 'Start new chat CTA must push NewChatPickerScreen');
+    });
+
+    // GOCODE_CHAT_HOME_UX §2.7 (O4): when notify is NOT yet configured
+    // (connectedAgentCountProvider resolves to 0 — the empty `[]` stub),
+    // the empty state ALSO surfaces a "Set up Notify" CTA.
+    testWidgets(
+        'empty state shows a "Set up Notify" CTA when notify is unconfigured',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final api = _StubApiClient(
+        const PingResult(ok: true, statusCode: 200),
+      );
+      await tester.pumpWidget(
+        _harness(store: store, apiClient: api, dio: _stubDio()),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('home-empty-setup-notify')),
+        findsOneWidget,
+        reason: 'zero connected agents → "Set up Notify" CTA must appear',
+      );
+    });
+
+    // GOCODE_CHAT_HOME_UX §2.5: tapping the Home "New chat" button pushes
+    // the new-chat picker page (the route registered in app.dart). The back
+    // button then returns to Home.
+    testWidgets('tapping the "New chat" button pushes the new-chat picker',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final api = _StubApiClient(
+        const PingResult(ok: true, statusCode: 200),
+      );
+      await tester.pumpWidget(
+        _harness(store: store, apiClient: api, dio: _stubDio()),
+      );
+      await tester.pumpAndSettle();
+
+      // The button is present in the fixed home chrome and we are NOT yet on
+      // the picker page.
+      final newChatButton = find.byKey(HomeNewChatButton.buttonKey);
+      expect(newChatButton, findsOneWidget);
+      expect(find.byType(NewChatPickerScreen), findsNothing);
+
+      await tester.tap(newChatButton);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NewChatPickerScreen), findsOneWidget,
+          reason: 'New chat button must push NewChatPickerScreen via its '
+              'routeName');
+      expect(find.byKey(NewChatPickerScreen.screenKey), findsOneWidget);
     });
 
     // GOCODE_HOME_UX §2.4 (tracker T01): the home screen carries a
@@ -361,6 +456,203 @@ void main() {
       // leads with the GoCode wordmark image + a 'Welcome' heading.
       expect(find.text('Welcome'), findsOneWidget);
       expect(find.text('No chats yet'), findsNothing);
+    });
+
+    // GOCODE_CHAT_HOME_UX §2.7 (tracker:
+    //   "Existing user sees the normal home (recent chats + search + 'New'),
+    //    with NO Projects section.")
+    //
+    // The other §2.7 tests cover the bare/new-user EMPTY state (CTAs + no
+    // chats). This is the complementary EXISTING-user path: a user WITH recent
+    // chats must see the normal home chrome — recent chats + the search bar +
+    // the "New chat" button — and the home BODY must carry NO Projects section
+    // (no project rows, no "Browse all" row, no "Projects" body header). The
+    // Projects TAB in the bottom nav is unaffected (it keeps its destination
+    // label, which is why the "Projects" text assertion is scoped to HomeBody).
+    testWidgets(
+        'existing user (has chats) sees recent chats + search + New, with NO '
+        'Projects section in the body', (tester) async {
+      // Tall viewport so the whole home body lays out (the recent-chats
+      // ListView would otherwise virtualise rows off-screen below the fold).
+      tester.view.physicalSize = const Size(1200, 3000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final api = _StubApiClient(
+        const PingResult(ok: true, statusCode: 200),
+      );
+
+      // Three server chats → the existing-user (has-recents) home path.
+      final chats = <AppConversation>[
+        for (var i = 0; i < 3; i++)
+          AppConversation(
+            id: 'chat-$i',
+            title: 'recent chat $i',
+            lastUpdatedAt:
+                DateTime.utc(2026, 6, 2, 12).subtract(Duration(hours: i)),
+          ),
+      ];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            accountStoreProvider.overrideWithValue(store),
+            apiClientProvider.overrideWithValue(api),
+            githubOAuthServiceProvider
+                .overrideWithValue(_StubGitHubOAuthService()),
+            // Feed the home recents (and the Ralph strip's chat lookup) three
+            // chats; everything else (repos, synced, /ralph/status) resolves to
+            // a benign empty / 404 so no Projects render and the strip hides.
+            appConversationsSearchProvider
+                .overrideWith((ref, q) async => AppConversationsOk(chats)),
+            // No projects — resolve the repos fan-out directly to an empty OK
+            // (the real repository schedules a retry timer that would outlive
+            // the widget tree and trip the pending-timer invariant).
+            gitRepositoriesAllProvidersSearchProvider.overrideWith(
+                (ref, q) async => GitRepositoriesOk(const [])),
+            authenticatedDioProvider.overrideWithValue(
+              Dio()
+                ..httpClientAdapter = _RalphStatusAdapter(
+                  _RalphReply.json(
+                    404,
+                    const <String, Object>{'detail': 'no active loop'},
+                  ),
+                ),
+            ),
+            // Keep the Ralph strip's poll effectively idle so pumpAndSettle
+            // doesn't race a periodic timer.
+            ralphStatusTilePollIntervalProvider
+                .overrideWithValue(const Duration(days: 1)),
+          ],
+          child: const GoCodeApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Existing-user state: recent chats render (NOT the empty state).
+      expect(find.byKey(const ValueKey('home-chat-chat-0')), findsOneWidget);
+      expect(find.text('recent chat 0'), findsOneWidget);
+      expect(find.text('No chats yet'), findsNothing);
+
+      // The normal home chrome: search bar + "New chat" button are present.
+      expect(find.byKey(HomeSearchBar.fieldKey), findsOneWidget);
+      expect(find.byKey(HomeNewChatButton.buttonKey), findsOneWidget);
+
+      // NO Projects section in the home body: no project rows, no "Browse all"
+      // row.
+      expect(find.byKey(const ValueKey('home-projects-browse-all')),
+          findsNothing);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w.key is ValueKey &&
+              (w.key as ValueKey)
+                  .value
+                  .toString()
+                  .startsWith('home-project-'),
+        ),
+        findsNothing,
+        reason: 'no project rows should render in the has-chats home body',
+      );
+
+      // "Projects" survives ONLY as the bottom-nav destination label — never as
+      // a home-body section header.
+      expect(
+        find.descendant(
+          of: find.byType(HomeBody),
+          matching: find.text('Projects'),
+        ),
+        findsNothing,
+        reason: 'the Projects section header must be gone from the home body',
+      );
+    });
+
+    // GOCODE_CHAT_HOME_UX §2.7 (tracker:
+    //   "No regressions to greeting, Ralph strip, search, or notify cards.")
+    //
+    // The §2.7 home redesign only REMOVES the Projects section from the body —
+    // it must NOT regress the rest of the home chrome. This test pumps the full
+    // HomeScreen for an existing user (has a recent chat, a LIVE Ralph loop, and
+    // zero connected agents) and asserts ALL FOUR pieces of chrome still render:
+    //   • greeting card  (HomeGreetingCard — 'home-greeting-card')
+    //   • Ralph strip    (HomeRalphStrip → RalphStatusTile, visible while a loop
+    //                      is running)
+    //   • search bar     (HomeSearchBar)
+    //   • notify card    (NotifyHomeSetupCard — shown at 0 connected agents)
+    testWidgets(
+        'no regressions: greeting + Ralph strip + search + notify card all '
+        'still render on the existing-user home', (tester) async {
+      // Tall viewport so the whole stacked chrome lays out within the frame.
+      tester.view.physicalSize = const Size(1200, 3000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final api = _StubApiClient(
+        const PingResult(ok: true, statusCode: 200),
+      );
+
+      // One recent chat → existing-user (has-recents) home. The same chat is
+      // the Ralph strip's "most recent" project context, and the dio adapter
+      // returns a RUNNING /ralph/status for it so the strip's tile shows.
+      final chats = <AppConversation>[
+        AppConversation(
+          id: 'chat-0',
+          title: 'recent chat 0',
+          lastUpdatedAt: DateTime.utc(2026, 6, 2, 12),
+        ),
+      ];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            accountStoreProvider.overrideWithValue(store),
+            apiClientProvider.overrideWithValue(api),
+            githubOAuthServiceProvider
+                .overrideWithValue(_StubGitHubOAuthService()),
+            appConversationsSearchProvider
+                .overrideWith((ref, q) async => AppConversationsOk(chats)),
+            gitRepositoriesAllProvidersSearchProvider.overrideWith(
+                (ref, q) async => GitRepositoriesOk(const [])),
+            // RUNNING loop on the most-recent chat → the Ralph strip shows.
+            authenticatedDioProvider.overrideWithValue(
+              Dio()
+                ..httpClientAdapter =
+                    _RalphStatusAdapter(_RalphReply.json(200, _runningStatusJson)),
+            ),
+            ralphStatusTilePollIntervalProvider
+                .overrideWithValue(const Duration(days: 1)),
+            // Zero connected agents → the "Set up Notify" setup card shows.
+            connectedAgentCountProvider.overrideWith((ref) async => 0),
+            // In-memory dismiss store so the card never touches the
+            // SharedPreferences platform channel under test (not dismissed).
+            notifyHomeSetupDismissStoreProvider.overrideWithValue(
+              InMemoryNotifyHomeSetupDismissStore(count: 0),
+            ),
+          ],
+          child: const GoCodeApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Greeting card.
+      expect(find.byKey(const ValueKey('home-greeting-card')), findsOneWidget,
+          reason: 'greeting card must still render');
+
+      // 2. Ralph strip (its tile is visible because the loop is running).
+      expect(find.byKey(RalphStatusTile.tileKey), findsOneWidget,
+          reason: 'Ralph strip tile must still render for a running loop');
+
+      // 3. Search bar.
+      expect(find.byKey(HomeSearchBar.fieldKey), findsOneWidget,
+          reason: 'search bar must still render');
+
+      // 4. Notify setup card (0 connected agents, not dismissed).
+      expect(find.byKey(NotifyHomeSetupCard.cardKey), findsOneWidget,
+          reason: 'notify setup card must still render at 0 agents');
     });
   });
 
