@@ -148,6 +148,14 @@ class AgentConfigSyncController
           isLoadingStatus: false,
           lastError: message,
         );
+      // 405LocalClear is a response to DELETE, never to GET — but the
+      // sealed type requires exhaustive matching.
+      case LastSyncStatus405LocalClear():
+        state = state.copyWith(
+          isLoadingStatus: false,
+          hasNeverSynced: true,
+          clearLastResult: true,
+        );
     }
   }
 
@@ -224,6 +232,8 @@ class AgentConfigSyncController
     switch (r) {
       case LastSyncStatusOk():
       case LastSyncStatusNever():
+      // 405 = old server without DELETE endpoint — clear locally anyway.
+      case LastSyncStatus405LocalClear():
         state = state.copyWith(
           isLoadingStatus: false,
           unauthorized: false,
@@ -497,6 +507,7 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
             onDryRunChanged: (v) => setState(() => _dryRun = v),
             isSyncing: state.isSyncing,
             helperText: _helperText(),
+            isPathBlank: _repoPath.text.trim().isEmpty && !_resolvingDefault,
             onSyncPressed: () => _onSync(ctrl, context),
           ),
           if (state.localInfo != null && !state.unauthorized) ...[
@@ -607,6 +618,20 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
       case LastSyncStatusNever():
         messenger?.showSnackBar(
           const SnackBar(content: Text('Cleared previous sync status.')),
+        );
+      // 🚩 HUMAN-NEEDED: the live server (patches-v69) does not yet have the
+      // DELETE /last-sync-status endpoint — it returns HTTP 405. The client
+      // clears state locally so the user isn't stuck. A full server-side
+      // clear will take effect after Joseph redeploys WSL with patches-v70
+      // (T3.5 in the tracker). See docs/test-reports/2026-06-09-five-bug-fix-e2e-report.md.
+      case LastSyncStatus405LocalClear():
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Cleared (will fully clear after server update)',
+            ),
+            duration: Duration(seconds: 5),
+          ),
         );
       case LastSyncStatusUnauthorized():
         messenger?.showSnackBar(
@@ -866,6 +891,7 @@ class _SyncForm extends StatelessWidget {
     required this.isSyncing,
     required this.helperText,
     required this.onSyncPressed,
+    this.isPathBlank = false,
   });
 
   final TextEditingController repoPath;
@@ -875,9 +901,15 @@ class _SyncForm extends StatelessWidget {
   final String helperText;
   final VoidCallback onSyncPressed;
 
+  /// True when the repo-path field is empty AND auto-detection has
+  /// finished. Disables the "Sync now" button with a helper subtitle so
+  /// the empty state is unmistakably non-functional (not a silent no-op).
+  final bool isPathBlank;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final buttonDisabled = isSyncing || isPathBlank;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -915,7 +947,7 @@ class _SyncForm extends StatelessWidget {
         const SizedBox(height: 12),
         FilledButton.icon(
           key: const ValueKey('agent-config-sync-run'),
-          onPressed: isSyncing ? null : onSyncPressed,
+          onPressed: buttonDisabled ? null : onSyncPressed,
           icon: isSyncing
               ? const SizedBox(
                   width: 16,
@@ -925,6 +957,20 @@ class _SyncForm extends StatelessWidget {
               : const Icon(Icons.sync),
           label: Text(isSyncing ? 'Syncing…' : 'Sync now'),
         ),
+        if (isPathBlank) ...[
+          const SizedBox(height: 8),
+          // Empty-state explainer: key for E2E assertions (T3.3).
+          Text(
+            key: const ValueKey('agent-config-sync-empty-state'),
+            'Enter a repo path above to enable sync. '
+            'This imports rules/skills/MCP from the repo cloned into your '
+            'active chat — open a chat with a repo first, then come back.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            textAlign: TextAlign.center,
+          ),
+        ],
       ],
     );
   }

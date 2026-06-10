@@ -51,6 +51,14 @@ export interface SendPayload {
   project?: string;
   dedupe_key?: string;
   /**
+   * The stable `external_chat_id` of a synced IDE transcript. When present it is
+   * forwarded as `data.ide_chat_id` so the push deep-links to the read-only
+   * synced-transcript viewer on tap (the Flutter side decodes + routes it).
+   * Omitted for a normal (non-synced-session) ping so legacy pushes stay
+   * `ide_chat_id`-free and fall back to Home (decoder treats absence as null).
+   */
+  ide_chat_id?: string;
+  /**
    * Force the "Autopilot" tray-title badge on. Loop kinds
    * (`loop_completed`/`loop_halted`) are badged automatically server-side, so
    * this is only needed to badge a non-loop kind (e.g. an Autopilot-labelled
@@ -110,7 +118,7 @@ function normalizeServer(url: string): string {
 /** Build the JSON body, dropping any undefined/empty optional fields. */
 function buildBody(payload: SendPayload): Record<string, string | boolean> {
   const body: Record<string, string | boolean> = { kind: payload.kind };
-  for (const field of ["title", "body", "source", "project", "dedupe_key"] as const) {
+  for (const field of ["title", "body", "source", "project", "dedupe_key", "ide_chat_id"] as const) {
     const v = payload[field];
     if (typeof v === "string" && v !== "") body[field] = v;
   }

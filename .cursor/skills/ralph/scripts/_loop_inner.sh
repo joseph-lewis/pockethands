@@ -270,9 +270,25 @@ PRIME_MODEL=""
 PRIME_ENDPOINT=""
 PRIME_API_KEY=""
 PRIME_THRESHOLD=3
-PRIME_MAX_ROUNDS=12
+# 2026-06-10: lowered 12→8 to force the expensive Prime model to hand back to the
+# cheap worker sooner (more cost-effective). Override via oracle_prime.prime_max_rounds.
+PRIME_MAX_ROUNDS=8
 PRIME_INSECURE=0
+# Prime profile NAME (openhands-conversation path only — 2026-06-10). The OH
+# runner switches the running conversation to a saved profile by NAME (not a
+# model string), so the loop-level Prime RESCUE on the OH path needs the Prime
+# PROFILE name to export as OH_RESCUE_PROFILE. The python path uses PRIME_MODEL
+# (a model string) instead; the two are independent and both null-safe.
+PRIME_PROFILE_NAME=""
 if [[ "$PRIME_ENABLED" -eq 1 ]]; then
+  # Profile NAME (OH path): oracle_prime.profile_name → oracle.profile_name →
+  # runner.openhands.profile_name (the worker's). Null/blank means "no rescue
+  # profile resolvable" → the OH dispatch simply omits OH_RESCUE_PROFILE and the
+  # rescue iter degrades to a normal worker iter (no regression vs today).
+  PRIME_PROFILE_NAME="$(json_get "$CONFIG" oracle_prime.profile_name)"
+  [[ -z "$PRIME_PROFILE_NAME" || "$PRIME_PROFILE_NAME" == "null" ]] && PRIME_PROFILE_NAME="$(json_get "$CONFIG" oracle.profile_name)"
+  [[ -z "$PRIME_PROFILE_NAME" || "$PRIME_PROFILE_NAME" == "null" ]] && PRIME_PROFILE_NAME="$(json_get "$CONFIG" runner.openhands.oracle_profile_name)"
+
   # Model: oracle_prime.model → oracle.model → loop.oracle_model → runner.model.
   PRIME_MODEL="$(json_get "$CONFIG" oracle_prime.model)"
   [[ -z "$PRIME_MODEL" || "$PRIME_MODEL" == "null" ]] && PRIME_MODEL="$(json_get "$CONFIG" oracle.model)"
@@ -298,7 +314,7 @@ if [[ "$PRIME_ENABLED" -eq 1 ]]; then
 
   case "$PRIME_ENDPOINT" in https://localhost*|https://127.0.0.1*|https://0.0.0.0*) PRIME_INSECURE=1 ;; esac
 
-  say "Oracle Prime ENABLED: model='$PRIME_MODEL' endpoint='$PRIME_ENDPOINT' threshold=$PRIME_THRESHOLD max_rounds=$PRIME_MAX_ROUNDS"
+  say "Oracle Prime ENABLED: model='$PRIME_MODEL' endpoint='$PRIME_ENDPOINT' profile='${PRIME_PROFILE_NAME:-<none>}' threshold=$PRIME_THRESHOLD max_rounds=$PRIME_MAX_ROUNDS"
 fi
 
 # Hang detection tunables (overridable via config).
@@ -834,7 +850,26 @@ run_one_iter() {
       if (( oh_effective_total < oh_outer_max_plus_buffer )); then
         oh_effective_total="$oh_outer_max_plus_buffer"
       fi
-      "$RUNNER_OH" \
+      # LOOP-LEVEL ORACLE PRIME RESCUE on the OH path (2026-06-10 fix). The
+      # python runner gets the rescue via model_arg=$PRIME_MODEL above, but the
+      # OH runner switches conversation profiles by NAME, so it reads the Prime
+      # profile from the OH_RESCUE_PROFILE env var (see ralph_runner_openhands.sh
+      # oh_main §4.6/§4.7.2). Without this export the loop-level rescue was a
+      # silent no-op on production Autopilot — the cheap worker just kept failing
+      # the same task forever. We export it ONLY for a rescue iter, ONLY when a
+      # Prime profile actually resolved; otherwise the env var is unset and the
+      # OH path is byte-for-byte unchanged.
+      local oh_rescue_env=()
+      if [[ "$prime_iter_active" -eq 1 ]]; then
+        if [[ -n "$PRIME_PROFILE_NAME" && "$PRIME_PROFILE_NAME" != "null" ]]; then
+          say "  ⭐ LOOP-LEVEL ORACLE PRIME (OH): running iter $iter_num under Prime profile '$PRIME_PROFILE_NAME' (reason: $PRIME_ITER_REASON)"
+          oh_rescue_env=(OH_RESCUE_PROFILE="$PRIME_PROFILE_NAME")
+        else
+          warn "loop-level Prime rescue requested but no oracle_prime.profile_name resolved — OH iter will run as the normal worker (set oracle_prime.profile_name to enable OH rescue)"
+        fi
+      fi
+      env ${oh_rescue_env[@]+"${oh_rescue_env[@]}"} \
+        "$RUNNER_OH" \
         --prompt-file "$prompt_file" \
         --workspace "$PROJECT_ROOT" \
         --idle-timeout-sec "${OH_IDLE_TIMEOUT:-300}" \
@@ -1323,7 +1358,20 @@ while (( iter < MAX_ITER )); do
       _vc_rc=$?
       if (( _vc_rc == 10 )); then
         # REOPEN — verifier appended new tasks to the tracker. Loop again.
-        say "Post-loop verification REOPENED the task list — continuing loop."
+        # Drive the next (fix) iter onto the strong Oracle Prime model instead of
+        # the cheap worker: the worker already produced code the fresh-context
+        # oracle judged INCOMPLETE, so re-running the SAME cheap worker tends to
+        # reproduce the same gap. Prime (a >= worker model) reviews+fixes it
+        # directly — the "Prime fixes the finished work rather than relaunching
+        # the weak agent" behaviour (Homer parity, 2026-06-09). If Prime is
+        # DISABLED, PRIME_ITER_REASON stays unset and the weak worker retries
+        # (old behaviour) — so this is a no-op for loops without Prime.
+        if [[ "${PRIME_ENABLED:-0}" -eq 1 ]]; then
+          PRIME_ITER_REASON="verify_reopen: the post-loop requirements review (fresh-context oracle) compared the PRD against the real git diff and found unmet/partially-met requirements, re-opened as new tracker tasks. The cheap worker's output did NOT fully satisfy the spec. Review the re-opened tasks AND the existing code, diagnose what was missed, and genuinely complete the requirements (do not just re-stub)."
+          say "Post-loop verification REOPENED the task list — next (fix) iter runs on Oracle Prime; continuing loop."
+        else
+          say "Post-loop verification REOPENED the task list — continuing loop (Prime disabled; cheap worker retries)."
+        fi
         continue
       fi
     fi
@@ -2042,9 +2090,93 @@ EOF
       consecutive_failures=$((consecutive_failures + 1))
       json_set "$STATE" "consecutive_failures" "$consecutive_failures"
       warn "  ? iter $iter had no clean exit marker (got: $ITER_MARKER)."
-      if (( consecutive_failures >= MAX_CONSECUTIVE_FAILURES )); then
+
+      # ---- LOOP-LEVEL ORACLE PRIME GATE on repeated UNKNOWN markers (2026-06-10) ----
+      # ROOT-CAUSE FIX (ported from Homer): a worker that spirals WITHOUT a clean
+      # exit marker — every iter "stopped after max rounds without calling done()"
+      # => ${PFX_UC}_UNKNOWN — lands HERE in the catch-all. Unlike the
+      # ${PFX_UC}_ITER_FAIL arm and the same-task-HANG arm, this arm had NO
+      # Prime-rescue gate and NO oracle escalation; it just counted to
+      # MAX_CONSECUTIVE_FAILURES and paused, so a weak worker stuck on a hard task
+      # never got a strong Prime model to take over. Mirror the ITER_FAIL Prime gate:
+      # at LOOP_PRIME_FAIL_LIMIT consecutive UNKNOWNs on the SAME first-unchecked
+      # task, dispatch ONE Prime rescue iter (tried once per task), then a 3-fail
+      # oracle escalation, then the pause cap. No-op when Prime is disabled.
+      if [[ "${PRIME_ENABLED:-0}" -eq 1 \
+            && -n "$current_first_unchecked" \
+            && "$current_first_unchecked" != "$prime_rescue_attempted_for" \
+            && $consecutive_failures -ge $LOOP_PRIME_FAIL_LIMIT ]]; then
+        say "  ⭐ LOOP-LEVEL PRIME RESCUE: worker produced NO clean exit marker ${consecutive_failures}× on this task (spiral/never-called-done) — dispatching Prime."
+        say "     Task: $current_first_unchecked"
+        prime_rescue_attempted_for="$current_first_unchecked"
+        PRIME_ITER_REASON="The cheap worker model spun WITHOUT finishing (no clean exit marker — 'stopped after max rounds without calling done()') ${consecutive_failures} iterations in a row on this task: \"$(printf '%s' "$current_first_unchecked" | head -c 200)\". The worker is in a spiral it can't escape (its repeated approach is wrong). Diagnose the true blocker and fix it so the task genuinely passes, then call done()."
+        consecutive_failures=0
+        json_set "$STATE" "consecutive_failures" "0"
+        iter=$((iter - 1))
+        continue
+      fi
+
+      # Oracle escalation at 3 consecutive UNKNOWNs (autonomous-mode), same as the
+      # ITER_FAIL path: synthesize a question and let the oracle decide to reword,
+      # skip, or halt — instead of silently counting to the pause cap. Only fires
+      # AFTER Prime has had its single shot (or when Prime is disabled).
+      if (( consecutive_failures == 3 )); then
+        say "  ! 3 consecutive UNKNOWN markers — synthesizing question for the oracle (auto-escalation)"
+        ensure_questions_dirs
+        synth_q_file=".${PFX}/questions/pending/Q-$(date -u +%Y%m%dT%H%M%SZ)-iter${iter}-nomarker.md"
+        first_unchecked="$(grep -nE '^\s*-\s*\[\s*\]' "$TRACKER" | head -1 | sed 's/^[0-9]*://' || true)"
+        mkdir -p "$(dirname "$synth_q_file")"
+        cat > "$synth_q_file" <<EOF
+---
+iter: $iter
+task: ${first_unchecked:-"(unknown)"}
+asked_at: $(timestamp)
+severity: blocking
+synthesized_by: unknown_marker_escalation
+---
+# Question
+
+The loop has now ended $consecutive_failures iterations in a row with NO clean exit
+marker (the worker "stopped after max rounds without calling done()"). This is a
+spiral the worker cannot escape on its own — it keeps doing work but never finishes.
+
+## Context
+
+- Latest iter logs: \`.${PFX}/iterations/iter-$(printf '%03d' $iter)/agent.log\`
+- Recent guardrail lessons: bottom of \`.${PFX}/guardrails.md\`
+- Recent journal entries: bottom of \`.${PFX}/journal.md\`
+
+## Options I considered
+
+1. **Reword/split the task** — it may be too broad for one iter (the worker keeps
+   running out of rounds before it can finish).
+2. **Skip the task** — flip its checkbox to \`[x]\` with a journal note, add a
+   FOLLOW-UP, and proceed.
+3. **Halt the loop** — wake the human if the task is critical and unskippable.
+
+## My default guess (if forced)
+
+Option 1 (reword/split). A worker that never calls done() is almost always being
+asked to do too much per iter; splitting unblocks. Halt only if architectural.
+EOF
+        say "    auto-question written: $synth_q_file. Invoking oracle..."
+        if bash "$SCRIPT_DIR/${PFX}_answer_question.sh" --project-root "$PROJECT_ROOT" --question "$synth_q_file" >> "$LOG_DIR/runner.log" 2>&1; then
+          say "    oracle answered the no-marker question. Immediately retrying (no wasted iter)."
+          consecutive_failures=0
+          json_set "$STATE" "consecutive_failures" "0"
+          qcount="$(json_get "$STATE" questions_raised)"
+          [[ -z "$qcount" || "$qcount" == "null" ]] && qcount=0
+          qcount=$((qcount + 1))
+          json_set "$STATE" "questions_raised" "$qcount"
+          iter=$((iter - 1))
+          continue
+        else
+          warn "    oracle could not resolve the no-marker spiral. Continuing — may pause at $MAX_CONSECUTIVE_FAILURES."
+        fi
+      elif (( consecutive_failures >= MAX_CONSECUTIVE_FAILURES )); then
         warn "Max consecutive failures (unknown markers). Pausing."
         json_set "$STATE" "status" "paused_max_failures"
+        push_notify ralph_halted "iter $iter: $consecutive_failures iters with no exit marker (worker spiral) — loop paused" 2>/dev/null || true
         break
       fi
       ;;

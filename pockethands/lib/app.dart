@@ -52,12 +52,14 @@ import 'features/settings/global_mcps_screen.dart';
 import 'features/settings/import/repo_sync_import_screen.dart';
 import 'features/settings/knowledge_health/knowledge_health_screen.dart';
 import 'features/settings/linked_providers/linked_providers_screen.dart';
+import 'features/settings/llm_profiles/autopilot_models_screen.dart';
 import 'features/settings/llm_profiles/llm_profiles_screen.dart';
 import 'features/settings/llm_profiles/llm_provider.dart';
 import 'features/settings/llm_profiles/model_discovery_service.dart';
 import 'features/settings/llm_profiles/provider_credentials_screen.dart';
 import 'features/settings/llm_profiles/provider_picker_screen.dart';
 import 'features/settings/llm_profiles/provider_select_models_screen.dart';
+import 'features/settings/llm_profiles/role_cascade_screen.dart';
 import 'features/settings/mcp/mcp_block_dialog.dart';
 import 'features/settings/mcp/mcp_global_screen.dart';
 import 'features/settings/mcp/mcp_paste_import_screen.dart';
@@ -209,6 +211,28 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: LlmProfilesScreen.routePath,
         name: LlmProfilesScreen.routeName,
         builder: (context, state) => const LlmProfilesScreen(),
+      ),
+      GoRoute(
+        // Five-Bug Fix PRD §2.3 T1.4 — Autopilot models sub-screen
+        // (Worker, Oracle, Oracle Prime model setup). Pushed from the
+        // "Autopilot models" menu item on the LLM Profiles screen.
+        path: AutopilotModelsScreen.routePath,
+        name: AutopilotModelsScreen.routeName,
+        builder: (context, state) => const AutopilotModelsScreen(),
+      ),
+      GoRoute(
+        // PER_ROLE_CASCADE — dedicated per-role model-cascade page. The three
+        // Autopilot role tiles on the LLM Profiles screen push here by name
+        // with a `:role` slug (worker / oracle / oracle-prime). An unknown
+        // slug falls back to the Worker page rather than 404-ing a deep link.
+        path: RoleCascadeScreen.routePath,
+        name: RoleCascadeScreen.routeName,
+        builder: (context, state) {
+          final role =
+              CascadeRole.fromSlug(state.pathParameters['role']) ??
+                  CascadeRole.worker;
+          return RoleCascadeScreen(role: role);
+        },
       ),
       GoRoute(
         // Offline-Ask PRD §5 T-L2 — the in-app Model Manager

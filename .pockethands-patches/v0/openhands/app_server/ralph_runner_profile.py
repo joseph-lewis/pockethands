@@ -76,6 +76,18 @@ ORACLE_FIELD = "default_ralph_oracle_profile"
 #: all three tiers resolve to the user's active profile.
 PRIME_FIELD = "default_ralph_oracle_prime_profile"
 
+#: PER_ROLE_CASCADE (Phase 2) — the ordered per-role FALLBACK profile-name
+#: lists. The PRIMARY for each role stays in the scalar ``*_FIELD`` keys above;
+#: these arrays are the cascade *tail* the runner falls through to, in order,
+#: when the primary errors / rate-limits / can't tool-call. Stored in the SAME
+#: per-user ``agent_settings`` blob. ``[]`` / missing means "no extra
+#: fallbacks" — today's behaviour exactly. Read-only on the server side (the
+#: Flutter client owns the writes via ``updateField``); we only READ + project
+#: them here, so there is intentionally no ``write_user_*_fallback`` helper.
+RUNNER_FALLBACK_FIELD = "default_ralph_runner_fallback_profiles"
+ORACLE_FALLBACK_FIELD = "default_ralph_oracle_fallback_profiles"
+PRIME_FALLBACK_FIELD = "default_ralph_oracle_prime_fallback_profiles"
+
 #: Per-user state tree — mirror ``provider_token_store`` so both stores resolve
 #: the SAME ``~/.openhands/users/<user_id>`` dir. ``OPENHANDS_USERS_DIR`` lets
 #: the container deploy point at the persisted ``/.openhands/users`` volume;
@@ -155,6 +167,26 @@ def normalize_profile_value(value: Any) -> str | None:
     return None
 
 
+def normalize_profile_list(value: Any) -> list[str]:
+    """PER_ROLE_CASCADE — normalize a stored fallback-list value to a clean
+    ``list[str]``. Byte-for-byte the same rule the Flutter client applies on
+    read (``_parseProfileList``: a JSON array whose elements are non-empty
+    trimmed strings, blanks/non-strings dropped, duplicates removed first-wins,
+    order preserved). A missing / null / non-list value → ``[]`` ("no extra
+    fallbacks"), so the two ends never disagree on what a stored value means."""
+    if not isinstance(value, list):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for el in value:
+        if isinstance(el, str):
+            s = el.strip()
+            if s and s not in seen:
+                seen.add(s)
+                out.append(s)
+    return out
+
+
 # ── Pure dict helpers (GET/PUT semantics, store-agnostic) ────────────────────
 
 
@@ -169,6 +201,22 @@ def get_profile_from_settings(settings: Any, field: str = FIELD) -> str | None:
     if not isinstance(agent_settings, dict):
         return None
     return normalize_profile_value(agent_settings.get(field))
+
+
+def get_profile_list_from_settings(
+    settings: Any, field: str = RUNNER_FALLBACK_FIELD
+) -> list[str]:
+    """PER_ROLE_CASCADE — read a stored fallback-list field out of a settings
+    dict (``agent_settings.<field>``), normalized to ``list[str]``. Tolerant of
+    a missing/null key or a non-dict input → ``[]``. ``field`` defaults to the
+    worker fallback list; pass ``ORACLE_FALLBACK_FIELD`` / ``PRIME_FALLBACK_FIELD``
+    for the others."""
+    if not isinstance(settings, dict):
+        return []
+    agent_settings = settings.get("agent_settings")
+    if not isinstance(agent_settings, dict):
+        return []
+    return normalize_profile_list(agent_settings.get(field))
 
 
 def set_profile_in_settings(settings: dict, value: Any, field: str = FIELD) -> dict:
@@ -355,3 +403,69 @@ def write_user_oracle_prime_profile(
     return _write_user_profile_field(
         user_id, PRIME_FIELD, value, users_root=users_root
     )
+
+
+# ── PER_ROLE_CASCADE (Phase 2) — fallback-list READ accessors ────────────────
+# Read-only: the Flutter client owns writes (via ``updateField``). These mirror
+# the scalar reads (same path guard + per-user isolation + file decode), but
+# return a normalized ``list[str]`` (``[]`` when unset/blank/absent).
+
+
+def _read_user_profile_list_field(
+    user_id: str, field: str, *, users_root: str | Path | None = None
+) -> list[str]:
+    """Generic per-user GET for a fallback-LIST ``field`` — shares the SAME
+    path-traversal guard + file decode as the scalar reads."""
+    _validate_user_id(user_id)
+    return get_profile_list_from_settings(
+        _load_settings_file(_settings_path(user_id, users_root)), field
+    )
+
+
+def read_user_runner_fallback_profiles(
+    user_id: str, *, users_root: str | Path | None = None
+) -> list[str]:
+    """GET the WORKER fallback cascade (PER_ROLE_CASCADE) — the ordered profile
+    names the worker falls through to after its primary fails. ``[]`` when
+    unset. Per-user isolated by path."""
+    return _read_user_profile_list_field(
+        user_id, RUNNER_FALLBACK_FIELD, users_root=users_root
+    )
+
+
+def read_user_oracle_fallback_profiles(
+    user_id: str, *, users_root: str | Path | None = None
+) -> list[str]:
+    """GET the ORACLE fallback cascade (PER_ROLE_CASCADE). ``[]`` when unset."""
+    return _read_user_profile_list_field(
+        user_id, ORACLE_FALLBACK_FIELD, users_root=users_root
+    )
+
+
+def read_user_oracle_prime_fallback_profiles(
+    user_id: str, *, users_root: str | Path | None = None
+) -> list[str]:
+    """GET the ORACLE PRIME fallback cascade (PER_ROLE_CASCADE). ``[]`` when
+    unset."""
+    return _read_user_profile_list_field(
+        user_id, PRIME_FALLBACK_FIELD, users_root=users_root
+    )
+
+
+def project_ralph_fallback_profiles_get_response(settings: Any) -> dict:
+    """Surface ALL THREE fallback-list fields to the TOP LEVEL of the
+    ``GET /settings`` response (where the Flutter client reads them at
+    ``raw['default_ralph_<role>_fallback_profiles']``). Splice alongside
+    :func:`project_ralph_profiles_get_response`. Returns the normalized lists
+    (``[]`` for unset), so the wire is always a well-typed array."""
+    return {
+        RUNNER_FALLBACK_FIELD: get_profile_list_from_settings(
+            settings, RUNNER_FALLBACK_FIELD
+        ),
+        ORACLE_FALLBACK_FIELD: get_profile_list_from_settings(
+            settings, ORACLE_FALLBACK_FIELD
+        ),
+        PRIME_FALLBACK_FIELD: get_profile_list_from_settings(
+            settings, PRIME_FALLBACK_FIELD
+        ),
+    }

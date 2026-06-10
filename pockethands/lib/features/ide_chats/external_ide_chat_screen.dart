@@ -170,6 +170,10 @@ class _ExternalIdeChatScreenState extends ConsumerState<ExternalIdeChatScreen> {
                   ),
                 ),
               ),
+              if (detail.autopilot) ...[
+                const SizedBox(width: 8),
+                _AutopilotDetailBadge(),
+              ],
             ],
           ),
         ),
@@ -278,6 +282,167 @@ class _MessageBubble extends StatelessWidget {
   }
 }
 
+/// "Autopilot" badge shown on the read-only banner when the synced chat
+/// originated from an autonomous loop (Ralph/Homer). Matches the home-row
+/// `_AutopilotBadge` styling.
+class _AutopilotDetailBadge extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      key: const Key('ide-chat-autopilot-badge'),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      decoration: BoxDecoration(
+        color: scheme.tertiaryContainer,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Text(
+        'Autopilot',
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: scheme.onTertiaryContainer,
+              fontWeight: FontWeight.w600,
+            ),
+      ),
+    );
+  }
+}
+
+/// Match a tool-call line: `\u200b[tool: <name>]`
+final RegExp _kToolCallLine = RegExp(r'^\u200b\[tool: ([^\]]+)\]');
+
+/// Match a tool-result line: `\u200b[tool result]`
+final RegExp _kToolResultLine = RegExp(r'^\u200b\[tool result\]');
+
+/// A single segment of a message — either plain markdown text or a group
+/// of consecutive tool-call/tool-result chip lines.
+sealed class _MessageSegment {}
+
+class _TextSegment extends _MessageSegment {
+  _TextSegment(this.text);
+  final String text;
+}
+
+class _ToolChipsSegment extends _MessageSegment {
+  _ToolChipsSegment(this.chips);
+  /// Each entry: (isToolCall: true → tool name; isToolCall: false → null for
+  /// tool result)
+  final List<({bool isToolCall, String? toolName})> chips;
+}
+
+/// Split raw message content into segments. Lines matching the sentinel
+/// pattern are grouped into [_ToolChipsSegment]s; all other content becomes
+/// [_TextSegment]s (preserving empty lines, markdown, etc.).
+List<_MessageSegment> _parseMessageSegments(String text) {
+  final lines = text.split('\n');
+  final segments = <_MessageSegment>[];
+  final pendingText = <String>[];
+  final pendingChips = <({bool isToolCall, String? toolName})>[];
+
+  void flushText() {
+    if (pendingText.isNotEmpty) {
+      // Trim trailing blank lines from the text block.
+      while (pendingText.isNotEmpty && pendingText.last.trim().isEmpty) {
+        pendingText.removeLast();
+      }
+      if (pendingText.isNotEmpty) {
+        segments.add(_TextSegment(pendingText.join('\n')));
+      }
+      pendingText.clear();
+    }
+  }
+
+  void flushChips() {
+    if (pendingChips.isNotEmpty) {
+      segments.add(_ToolChipsSegment(List.of(pendingChips)));
+      pendingChips.clear();
+    }
+  }
+
+  for (final line in lines) {
+    final toolCallMatch = _kToolCallLine.firstMatch(line);
+    final isToolResult = _kToolResultLine.hasMatch(line);
+
+    if (toolCallMatch != null) {
+      flushText();
+      pendingChips.add((isToolCall: true, toolName: toolCallMatch.group(1)));
+    } else if (isToolResult) {
+      flushText();
+      pendingChips.add((isToolCall: false, toolName: null));
+    } else {
+      flushChips();
+      pendingText.add(line);
+    }
+  }
+  flushText();
+  flushChips();
+  return segments;
+}
+
+/// Compact chip widget for a single tool call or tool result.
+class _IdeToolChip extends StatelessWidget {
+  const _IdeToolChip({required this.toolName, required this.isResult});
+
+  final String? toolName;
+  final bool isResult;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final label = isResult ? 'result' : (toolName ?? 'tool');
+    return Tooltip(
+      message: isResult
+          ? 'This is the output returned by the tool call above — part of '
+              "the agent's internal workflow, not something you sent."
+          : "This is the agent's own tool call — it ran the '$label' "
+              'action as part of its work. Not sent by you.',
+      child: Container(
+        key: const ValueKey('ide-chat-tool-chip'),
+        margin: const EdgeInsets.symmetric(vertical: 1, horizontal: 0),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: isResult
+              ? scheme.surfaceContainerHigh
+              : scheme.secondaryContainer,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: isResult ? scheme.outlineVariant : scheme.secondary,
+            width: 0.5,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              isResult ? Icons.output_outlined : Icons.build_circle_outlined,
+              size: 13,
+              color: isResult
+                  ? scheme.onSurfaceVariant
+                  : scheme.onSecondaryContainer,
+            ),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                isResult ? 'tool result' : '🔧 $label',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontFamily: 'Menlo',
+                  fontFamilyFallback: const ['monospace'],
+                  color: isResult
+                      ? scheme.onSurfaceVariant
+                      : scheme.onSecondaryContainer,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Markdown renderer for a synced IDE chat message. Mirrors the live-chat
 /// renderer (`message_bubble.dart`'s `_MarkdownBody`) so a synced Claude /
 /// Cursor / OpenCode conversation reads identically to a native one:
@@ -285,6 +450,10 @@ class _MessageBubble extends StatelessWidget {
 /// lists, blockquotes and links all render. The text stays selectable so the
 /// user can long-press to copy a snippet. The synced content is preserved
 /// verbatim on the server — this widget only governs DISPLAY.
+///
+/// T2.2: Lines starting with the zero-width-space sentinel (`\u200b[tool: X]`
+/// / `\u200b[tool result]`) are rendered as compact labelled chips rather than
+/// raw text. Plain markdown content renders as before.
 class _IdeChatMarkdown extends StatelessWidget {
   const _IdeChatMarkdown({required this.text, required this.textColor});
 
@@ -309,7 +478,7 @@ class _IdeChatMarkdown extends StatelessWidget {
       color: codeFg,
     );
 
-    final style = MarkdownStyleSheet.fromTheme(theme).copyWith(
+    final mdStyle = MarkdownStyleSheet.fromTheme(theme).copyWith(
       p: bodyStyle,
       h1: bodyStyle.copyWith(
           fontSize: (base.fontSize ?? 14) + 6, fontWeight: FontWeight.bold),
@@ -337,12 +506,52 @@ class _IdeChatMarkdown extends StatelessWidget {
       pPadding: EdgeInsets.zero,
     );
 
+    // T2.2: split the message into text + tool-chip segments.
+    final segments = _parseMessageSegments(text.isEmpty ? ' ' : text);
+
+    // Fast path: no tool sentinels — render the whole thing as markdown (the
+    // old code path, byte-for-byte identical for messages with no tool lines).
+    if (segments.length == 1 && segments.first is _TextSegment) {
+      return _buildMarkdown(
+          (segments.first as _TextSegment).text, mdStyle, context);
+    }
+
+    // Segmented path: mix markdown blocks + chip rows.
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final seg in segments)
+          switch (seg) {
+            _TextSegment(:final text) =>
+              _buildMarkdown(text, mdStyle, context),
+            _ToolChipsSegment(:final chips) => Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: [
+                    for (final chip in chips)
+                      _IdeToolChip(
+                        toolName: chip.toolName,
+                        isResult: !chip.isToolCall,
+                      ),
+                  ],
+                ),
+              ),
+          },
+      ],
+    );
+  }
+
+  Widget _buildMarkdown(
+      String data, MarkdownStyleSheet mdStyle, BuildContext context) {
     return MarkdownBody(
-      data: text.isEmpty ? ' ' : text,
+      data: data,
       selectable: true,
       shrinkWrap: true,
       fitContent: true,
-      styleSheet: style,
+      styleSheet: mdStyle,
       // SECURITY: synced transcripts are UNTRUSTED content from the user's IDE.
       // A markdown image (`![x](https://tracker/pixel.png)`) would otherwise be
       // auto-fetched on view, leaking the viewer's IP/device as a tracking

@@ -446,6 +446,365 @@ tool. Tracked as a follow-up (T-CUR3), not required for the core fix.
   hand-edits, ever (mirrors AGENTS.md: source of truth is the package/repo, the
   machine is a deploy target).
 
+## 8.6 "How does ANY script know to notify GoCode?" — coverage & discoverability (NEW — 2026-06-08)
+
+### The user's real question
+
+> *"Do scripts running AI like my Homer or Claude know to notify GoCode? How
+> could they know? Is this just a limitation, or did we find a way?"*
+
+This is a **coverage + discoverability** question, distinct from the gating work
+(§4–§8.5, which only decides what happens once `notify` is called). Answering it
+honestly:
+
+### The mechanism (it's a one-time pairing handshake, not magic)
+
+1. **Pair once per machine:** `npx @trygocode/notify login --code <CODE>` (code
+   from the app's "Connect a coding agent" screen). The CLI exchanges the code
+   for a scoped API key `gck_…` and writes it to `~/.gocode/credentials`.
+2. **Any process on that machine** can then call `gocode-notify send --kind … `.
+   The CLI reads the creds, POSTs to the GoCode server, which fans the push to
+   **that user's** devices. The script needs ZERO knowledge of the phone/account
+   — the paired creds + server do all the routing.
+
+So a script "knows to notify GoCode" iff **two** things are true:
+
+- **(P) Paired** — `~/.gocode/credentials` exists on the machine, AND
+- **(C) Called** — something actually invokes `gocode-notify` at the right
+  moment (an installed hook, or an explicit line in the script).
+
+### Who is wired today (the coverage matrix)
+
+| Runner | Paired? | Calls notify? | Result today |
+|---|---|---|---|
+| **Homer / Ralph** | uses same `~/.gocode/creds` | YES — `_loop_inner.sh push_notify → gocode-notify` | ✅ completion + (post-fix) real halts push |
+| **Claude Code** | per machine | YES — `Stop`+`Notification` hooks the package installs | ✅ finished + needs-input |
+| **Cursor** | per machine | PARTIAL — only `stop→finished` (§8.5 fixes needs-input) | ⚠️ fixed by T-CUR1/2 |
+| **A user's own bespoke script** | only if they paired | only if they added a `gocode-notify` line | ❓ depends on them |
+
+### Is it "just a limitation"? — Honest answer
+
+**The limitation is real but narrow, and it is a *wiring* limitation, not a
+*reach* limitation.** GoCode cannot observe an arbitrary AI process it was never
+told about — nothing can. There is no OS-level "an AI just finished" signal to
+hook. So a totally bespoke script that (a) never paired or (b) never calls the
+CLI simply cannot notify — and that is unavoidable for ANY notification system.
+
+**But for the runners we control (Homer, Ralph, Claude, Cursor) it is fully
+solvable**, and this PRD's §8.5 + the tasks below close the remaining gaps so
+that "did Autopilot notify on finish?" is **reliably YES** for every runner we
+ship hooks/snippets for. For third-party scripts, the answer is "yes, with one
+copy-paste line" — and we make that line trivially discoverable (T-COV3).
+
+### New requirements
+
+- **R9 — Autopilot ALWAYS notifies on finish (every runner we ship).** A Homer,
+  Ralph, Claude, or Cursor run that reaches a terminal state (completed / halted /
+  errored) MUST produce exactly one phone push (subject to the gating in §4–§6).
+  No silent finishes for the runners we control. Verified end-to-end per runner.
+- **R10 — Self-diagnosable.** A user (or agent) must be able to run ONE command
+  that answers "will this machine actually notify me?" — checking pairing,
+  reachability, AND which runner hooks are installed — and prints the exact fix
+  for any gap. No guessing whether it's wired.
+- **R11 — Third-party scripts: one-line, discoverable.** A bespoke script becomes
+  notify-capable with a single documented line; the path to that line is surfaced
+  in `status` output and the README so users don't have to know it exists.
+
+### Why "Autopilot finished" can currently be missed (and the fixes)
+
+| Failure mode | Cause | Fix (task) |
+|---|---|---|
+| Loop finishes but no push | `runner.openhands.*` unset AND `gocode-notify` not on PATH → `push_notify_local` silently `return 0` (`_loop_inner.sh:86`) | T-COV1: detect+log the no-op; `status` reports "loop completion pushes: NOT wired" |
+| Loop killed (not clean exit) | Only `completed`/`halted`/`question` paths call `push_notify`; a `kill -9` or crash emits nothing | T-COV2: a `trap`-based terminal-notify on unexpected exit (best-effort) so a crashed loop still buzzes once |
+| Machine never paired | No `~/.gocode/credentials` | T-COV4: `status` / `doctor` flags it with the exact `login` command |
+| Cursor needs-input never fires | §8.5 (only `stop→finished` wired) | T-CUR1/T-CUR2 |
+| Third-party script silent | Author never added a notify call | T-COV3: documented one-liner + discoverability |
+
+### Tasks (package-only)
+
+- **T-COV1 — Make the silent no-op LOUD.** In the loop snippet/contract +
+  `gocode-notify`, when a completion/halt notify is attempted but the CLI is
+  absent or unpaired, write a clear one-line diagnostic to the loop log AND make
+  it visible in `status` ("⚠️ loop completion pushes will NOT reach your phone —
+  run `gocode-notify login`"). No silent failure.
+- **T-COV2 — Crash-safe terminal notify.** Document (in `snippets/ralph-homer.sh`)
+  and provide a `trap`-based pattern so an UNEXPECTED loop exit (crash / kill)
+  still fires a single best-effort `loop_halted` push, so "Autopilot finished"
+  (or died) is never silent for the runners we ship. Server gate still applies.
+- **T-COV3 — Third-party one-liner + discoverability.** A single documented line
+  any script can paste (`gocode-notify send --kind finished --source <name> ||
+  true`), surfaced in the README and echoed by `gocode-notify status` ("To notify
+  from your own script, add: …"). Make the capability self-advertising.
+- **T-COV4 — `gocode-notify doctor` (self-diagnostic, R10).** A new CLI subcommand
+  (or extend `status`) that prints a checklist: (1) paired? (2) server reachable?
+  (3) which runner hooks are installed (Cursor stop/needs-input, Claude
+  Stop/Notification)? (4) is `gocode-notify` on PATH for non-login shells (so
+  loop `push_notify_local` resolves it)? Each ✗ prints the exact fix command.
+  Exit 0 always (diagnostic, never blocks). node --test per check.
+
+### Invariant
+
+- **INV-6 (unavoidable-gap honesty).** The PRD does NOT claim to notify processes
+  that never paired or never call the CLI — that is physically impossible for any
+  notifier. It DOES guarantee every runner WE ship (Homer/Ralph/Claude/Cursor) is
+  wired, loud about misconfiguration (T-COV1/COV4), and crash-safe (T-COV2), and
+  that third-party wiring is one discoverable line (T-COV3).
+
+## 8.7 EVERY loop-exit path must notify (NEW — 2026-06-10, live finding)
+
+### What we found running this very PRD on Homer
+
+While Homer was building this PRD it **halted** with
+`Status: paused_max_failures` (the GLM-4.6 worker produced repeated
+`HOMER_UNKNOWN` exit markers — it wasn't emitting the loop's clean
+`HOMER_ITER_OK` sentinel). Critically: **NO phone push fired** for this halt.
+
+Root cause (`_loop_inner.sh`): the loop has **multiple terminal-exit paths**, and
+only SOME call `push_notify`:
+
+| Exit path | Line | Calls `push_notify`? |
+|---|---|---|
+| Oracle-escalation failure cap | ~1673 | ✅ `ralph_halted` |
+| Question raised | ~1678 | ✅ `ralph_question` (→ silenced per §4) |
+| Testing-deferral advance | ~1751 | ✅ `ralph_advanced` |
+| All tasks done | ~1986 | ✅ `ralph_completed` |
+| Network/quota stall | ~462 | ✅ `ralph_waiting` |
+| **Unknown-marker failure cap** | **~2070** | **❌ NONE — silent halt** |
+
+So a loop that "finishes early" via the unknown-marker cap (a very common
+small-model failure) pauses **silently**. This is exactly the user's concern:
+*"this should also let Homer/Ralph call notify for halts… if it finished early."*
+
+### Requirement
+
+- **R12 — No silent terminal exit.** EVERY path that sets a terminal `status`
+  (`paused_max_failures`, `awaiting_human`, `completed`, `killed`, any `break`
+  out of the loop) MUST emit exactly one `push_notify` of the correct kind before
+  breaking. A loop can never reach a terminal state without notifying (subject to
+  the §4–§6 gate). This is the loop-driver analogue of the crash-safe trap
+  (T-COV2): T-COV2 covers *unexpected* exits (kill/crash); R12 covers *expected*
+  terminal branches that simply forgot to notify.
+
+### Task
+
+- **T-COV5 — Audit + wire EVERY terminal-exit path.** Walk `_loop_inner.sh`
+  (Ralph + Homer synced copies) and ensure every terminal `break`/exit calls
+  `push_notify` with the right kind:
+  - unknown-marker failure cap (~2070) → add `push_notify ralph_halted "iter $iter:
+    repeated unrecognised exit markers — loop paused"`.
+  - any other `break` that sets a terminal `status` and currently lacks a notify.
+  Implement as a single helper (`terminal_halt <kind> <detail>`) that sets status
+  + notifies + breaks, so no future path can forget. Snippet-originated (the
+  helper pattern is documented in `snippets/ralph-homer.sh`). *Verify:* force each
+  terminal path in a dry-run harness and assert a `push_notify` was attempted.
+
+## 8.8 Multi-provider fallover bug + GUI flag accuracy (NEW — 2026-06-10, live finding)
+
+### What happened (the real story behind the "rate limited" halt)
+
+While building this PRD, Homer halted with `paused_max_failures`. The GUI portal
+showed GLM-4.6 as **"rate-limited / quota exhausted, retries in 23h 50m"**. That
+was *partly* true but **misleading** — the actual halt cause was a **broken
+fallover**, not the quota. Forensics from `iter-017/agent.log`:
+
+1. `⏭ skipping glm-4.6 (cooling for 1431m)` — GLM-4.6 DID hit a real quota cap
+   and got a legitimate 24h cooldown. ✅ (the GUI's quota flag was correct here)
+2. The loop **correctly tried to fall over** to the next model (`9r-cx-gpt-5.5`).
+3. **BUG:** the request went out with model =
+   `'{'model': 'cx/gpt-5.5', 'endpoint': '…', 'api_key_env': '…'}'` →
+   `HTTP 400 — Unknown Model (code 1211)`. Every fallback died the same way.
+4. With every model call failing, the worker produced no clean exit sentinel →
+   `HOMER_UNKNOWN` ×5 → `paused_max_failures`.
+
+### Root cause
+
+The config's `runner.fallback_models` is an **array of OBJECTS**
+(`{model, endpoint, api_key_env, label, group}` — the multi-provider chain). The
+shell driver (`_loop_inner.sh`) flattened it to CSV via `json_get_csv`, which
+`str()`-stringifies each object into a **Python dict-repr**:
+
+```
+{'model': 'cx/gpt-5.5', 'endpoint': '…', …},{'model': 'kr/claude-sonnet-4.5', …}
+```
+
+That string was passed to `--fallback-models`; `homer_runner.py` split it on
+commas and sent each fragment (`{'model': 'cx/gpt-5.5'`) verbatim as the model
+name → HTTP 400. **The object-style multi-provider fallback never worked through
+the shell driver** (it worked only for plain-string fallback lists).
+
+### The fix (applied 2026-06-10 — Mac-local skill scripts, the actual bug site)
+
+- **`_common.sh`** (Ralph + Homer): new `json_get_json` getter — emits the field
+  as compact JSON (structure-preserving), `""` for missing/null/empty-list.
+- **`_loop_inner.sh`** (Ralph + Homer): resolve `runner.fallback_models` via
+  `json_get_json` and pass the **raw JSON array** to `--fallback-models`
+  (was the mangled CSV).
+- **`homer_runner.py`**: new `_parse_fallback_models()` — JSON-array-first
+  (objects preserved), CSV fallback for back-compat, malformed → `[]` (non-fatal).
+- **Verified live:** after the fix, iter-018 skips the cooled GLM and calls the
+  9router fallback with **zero HTTP 400s** (was the halt cause). 19 fallback
+  entries now round-trip as objects; CSV back-compat + empty-input both pass.
+
+### Why this matters to THIS PRD (not a tangent)
+
+This is the same class of bug as §8.7 (R12): a loop reaching a terminal state.
+The fallover bug *caused* the silent halt, and §8.7's R12/T-COV5 would have at
+least **notified** the user it halted. Together: §8.8 fixes the *cause* (fallover
+works), §8.7 ensures the *symptom* (any halt) always pushes a phone notification.
+
+### New requirements
+
+- **R13 — Fallover must actually work for object-style chains.** A primary model
+  in cooldown/quota MUST transparently fall over to the next live model in
+  `fallback_models` (string OR object entries) with NO malformed request. (FIXED.)
+- **R14 — GUI portal halt reason must be SPECIFIC and ACCURATE.** The portal must
+  not show a generic/misleading "rate limited / quota exhausted" when the true
+  terminal cause was different (e.g. "fallover failed: HTTP 400 Unknown Model",
+  "repeated unrecognised exit markers", "worker produced no tool calls"). The
+  surfaced reason must be the ACTUAL `last_block_reason` / terminal cause, per
+  model AND per loop.
+
+### Tasks
+
+- **T-FB1 — Fallover object-chain fix.** *(DONE 2026-06-10, Mac-local skill
+  scripts.)* `json_get_json` + driver + `_parse_fallback_models`. Follow-up: add a
+  regression test (`tests/scripts/test_fallback_models_json.sh`) asserting an
+  object array round-trips and a CSV still works.
+- **T-FB2 — Accurate GUI halt reason (R14).** Server/portal: when a loop halts,
+  surface the SPECIFIC terminal cause (the loop's `state.json.last_block_reason` /
+  the runner's last `__HOMER_CALL__` outcome), not a generic provider-status
+  badge. The "rate limited" badge is a *model-health* signal; the *halt reason* is
+  a separate field — show BOTH, don't conflate. Package/server scope.
+- **T-FB3 — Distinguish model-health from loop-halt in the portal.** A model can
+  be quota-cooled (health) while the loop is fine (it failed over). The portal
+  currently implies "model rate-limited ⇒ that's why it stopped" — decouple them.
+
+## 8.9 Homer dashboard accuracy bugs (NEW — 2026-06-10, two live findings + FIXES)
+
+While verifying the §8.8 fallover fix on two concurrent Homer worktrees, the
+local Homer dashboard (`~/.cursor/skills/homer/dashboard/server.py` + static
+JS/CSS — strictly READ-ONLY, never mutates `.homer/`) surfaced TWO independent
+accuracy bugs. Both are GUI-only (no loop-logic change) and BOTH are FIXED in
+this session. They are siblings of R14/T-FB2 (portal must tell the truth).
+
+### Bug A — models timing out showed 🟢 "available" (FIXED)
+
+**Symptom.** A worktree whose every model was wedging (120s read/connect
+timeouts on the `ai2` paid endpoint) showed all three cascade models as green
+"available". The user correctly asked "if it's hitting blockers why do they all
+say available?".
+
+**Root cause.** The Models panel coloured each dot SOLELY from `cooldowns.json`
+(green = no entry, red = cooled). But failure classes write cooldowns
+*selectively*: a **429/quota** writes a cooldown (so those projects looked
+right), whereas a **wedge** (read/connect timeout, no HTTP response) DELIBERATELY
+writes NO cooldown — wedges keep their retry budget to un-wedge on their own
+(`homer_runner._classify_failure`/`_set_cooldown`). So a wedging model left
+`cooldowns.json` empty → the panel had nothing to redden → green "available", a
+lie. The GUI was only ever truthful for the quota path.
+
+**Fix (DONE).** Added `_recent_call_outcomes()` to the dashboard: reads the
+newest iteration's `agent.log`, parses the runner's `__HOMER_CALL__ {json}`
+breadcrumbs (`served_model`/`endpoint`/`outcome`), keyed by `<endpoint>|<model>`,
+last-write-wins, with a 900s staleness guard (a dead/finished run must not keep
+reddening dots). `project_models.annotate()` now sets `recent_failure` on a
+target that is NOT cooled but whose most-recent attempt was `fellover`. Cooled
+still wins (stronger signal). Frontend renders a NEW amber **"degraded / recently
+failed (wedge/timeout)"** dot + chip + hover tooltip. Best-effort: any IO/parse
+error falls back to the cooldown-only view. Verified live: worktree 234147's
+active `cp/claude-sonnet-4-6` now reports DEGRADED.
+
+### Bug B — a healthy run showed 🔴 "stopped" (FIXED)
+
+**Symptom.** Worktree 230931 (this PRD's run) showed 🔴 "stopped" on the
+dashboard while it was actually at 7/17, on iter 23, writing log lines every few
+seconds with a live `_loop_inner.sh` driver.
+
+**Root cause.** The dashboard reconciles status via
+`_pid_alive(state.json.last_pid)` → if a "running" loop's `last_pid` is dead it
+relabels it "stopped". But `last_pid` is written ONCE by `homer_run.sh` at launch
+and is NEVER updated when the driver process changes (restart, detached re-spawn
+via `homer_archive_and_advance`, or any kill/relaunch churn). After such churn
+the recorded `last_pid` pointed at a dead PID while the REAL driver had a new PID
+→ false "stopped".
+
+**Fix (DONE).** Added `_driver_alive_for_root(abs_root)` mirroring
+`homer_run.sh`'s OWN duplicate-guard: enumerate `_loop_inner.sh` processes and
+match the one whose CWD == this project root (via `lsof -a -p <pid> -d cwd`). The
+status reconciliation now treats a loop as alive if EITHER the recorded
+`last_pid` is alive OR a driver is iterating in this root; only then does a dead
+state warrant "stopped". `pid_alive` in the API now reflects this real liveness.
+Read-only, best-effort. Verified live: 230931 + 234147 both report `running`.
+
+### Follow-ups (package/server parity — NOT yet done)
+
+- **T-FB4 — `last_pid` self-heal (loop-side).** The deeper fix is for the loop to
+  KEEP `state.json.last_pid` current (write the live driver PID each iter, or on
+  re-spawn). The dashboard fallback (Bug B) papers over a stale field; the
+  authoritative fix is to stop the field going stale. Loop-script scope; commit
+  immediately per AGENTS.md rule 5.
+- **T-FB5 — Mirror both dashboard fixes into the server-side portal.** These two
+  fixes landed in the LOCAL Homer dashboard. The PocketHands server portal
+  (Flutter/web) that renders the same model-cascade + run-status must apply the
+  SAME truthfulness: surface wedge/`fellover` as a degraded (not available) state
+  and detect a live driver rather than trusting a single recorded PID. Package /
+  server overlay scope (ties into R14/T-FB2/T-FB3).
+
+This closes the loop opened by the user's two GUI questions: the dashboard now
+tells the truth in BOTH directions — it no longer hides a wedging model behind a
+green dot (Bug A), and it no longer reports a live run as stopped (Bug B).
+
+## 8.10 Wedge re-tax + degenerate fallback chain (NEW — 2026-06-10, FIXED)
+
+The 234147 worktree (98-task Flutter PRD) sat at 0% for ~1.5h. The ai2-bridge
+analysis nailed it: the iter's ~107k-token conversation DETERMINISTICALLY wedges
+the sonnet/haiku PTY worker at exactly 120s every time (a known, content-specific
+bridge wedge — `HUNG_LARGE_PROMPT_BUG.md`), and 234147's fallback chain was
+DEGENERATE: `cp/claude-sonnet-4-6 → cp/claude-opus-4-8 → cp/claude-haiku-4-5`, all
+on the SAME `ai2` endpoint. The wedge is content-specific, not model-specific, so
+the same payload wedged every Claude worker on that one endpoint — no escape.
+
+### Two distinct problems, both fixed
+
+**Problem 1 — opus WAS stepping in, but behind a 120s/round tax.** Per-iter log
+analysis: `cp/claude-opus-4-8` returned `ok` 12× (4-45s) and `fellover` only 1×;
+`cp/claude-sonnet-4-6` was `fellover` 14× (always 120s). So opus *did* the work
+every round — but the runner re-led each round with the wedging sonnet, paying
+~120s before failing over. A wedge set NO cooldown, so the model was never
+skipped. **Fix (DONE, runner):** on wedge-failover, cool the wedged model for
+`HOMER_WEDGE_COOLDOWN_MIN` (default 20m) so the SKIP-on-read filter jumps straight
+to the working model next round. Benefits ALL projects.
+
+**Problem 2 — degenerate single-endpoint chain.** 234147 had only 2 fallbacks,
+all on the wedging `ai2` endpoint. **Fix (DONE, config):** gave it the SAME
+diversified 19-model chain the healthy 230931 worktree uses — primary `glm-4.6`
+(free, z.ai) → 17 free/cheap 9router models (cx/kr/cc/cl/oc) → paid `cp/sonnet`
+(fb18) → paid `cp/opus` LAST (fb19, the wedge-proof rescuer). Verified live:
+iter-009 now lands on `cc/claude-sonnet-4-6` @ 9router in ~3s/round and does real
+work — no 120s wedge tax.
+
+### Config gotcha that bit us (document for next time)
+
+The loop's PRIMARY `--model` is resolved from **`loop.default_model`** (via the
+`MODEL` env exported by `homer_run.sh`), NOT `runner.model`. Updating only
+`runner.model` left the loop launching with the OLD primary → it called an
+`ai2` model (`cp/claude-sonnet-4-6`) against the z.ai endpoint → `HTTP 400 code
+1211` (z.ai "unknown model"). **Both** `loop.default_model` AND `runner.model`
+must be set to the new primary, and the loop must be RESTARTED (the `MODEL` env
+is fixed at launch — a config edit alone won't re-export it).
+
+### Why NOT raise the 120s hosted timeout to 300s (decided)
+
+The user asked whether extending `HOMER_HOSTED_TIMEOUT_SEC` to 300s would help.
+**No** — sonnet/haiku wedge DETERMINISTICALLY and NEVER return, so a longer
+timeout makes each wedge waste 300s instead of 120s (2.5× WORSE). opus's real
+work finishes in 4-45s, well under 120s, so the cap was never truncating genuine
+opus thinking. The right fixes are the two above (skip the wedger; diversify the
+chain), not a longer wait. NOTE: worker calls are `stream:False`, so we cannot
+currently distinguish "model streaming tokens" from "socket wedged" — a true
+"is it still doing work?" liveness gate would require streaming (`stream:True`),
+a larger future change (candidate T-FB6).
+
 ## 9. Key files
 
 | Layer | File | Change |
@@ -458,6 +817,9 @@ tool. Tracked as a follow-up (T-CUR3), not required for the core fix.
 | CLI | `tools/gocode-notify/src/cli.ts` | enum error string + tests (T-C1). |
 | CLI | `tools/gocode-notify/src/on_stop.ts` | parse Cursor `stop` stdin; map status→kind (T-CUR1, §8.5). |
 | CLI | `tools/gocode-notify/src/cursor.ts` | `stop` hook forwards event stdin to `on-stop` (T-CUR2, §8.5). |
+| CLI | `tools/gocode-notify/src/status.ts` | surface pairing + runner-hook coverage + one-liner hint (T-COV1/COV3/COV4, §8.6). |
+| CLI | `tools/gocode-notify/src/cli.ts` | `doctor` subcommand / extended `status` self-diagnostic (T-COV4, §8.6). |
+| Snippet | `tools/gocode-notify/snippets/ralph-homer.sh` | crash-safe `trap` terminal-notify + loud no-op note (T-COV1/COV2, §8.6). |
 | CLI | `tools/gocode-notify/package.json` + `dist/` | version bump + rebuild (T-C2). |
 | CLI | `tools/gocode-notify/README.md` | kind table (T-C2). |
 | Snippet | `tools/gocode-notify/snippets/ralph-homer.sh` | full kind contract (T-L1). |
@@ -522,7 +884,16 @@ tool. Tracked as a follow-up (T-CUR3), not required for the core fix.
 ## 13. Status
 
 **Planned — 2026-06-08.** Not yet implemented. *(Updated 2026-06-08 to add §8.5
-— the Cursor "agent needs input" notification gap (R8 / T-CUR1–4), package-only.)* The currently-running web-deploy
+— the Cursor "agent needs input" gap (R8 / T-CUR1–4); and §8.6 — coverage &
+discoverability: Autopilot-always-notifies-on-finish (R9), self-diagnostic
+`doctor` (R10), third-party one-liner (R11), crash-safe terminal notify
+(T-COV1–4). All package-only.)*
+
+> **NOTE — currently RUNNING on Homer** (branch `homer/20260609-230931`, GLM-4.6,
+> started 2026-06-09 23:09 UTC+10). The Homer tracker covers the §4–§8.5 gating +
+> Cursor tasks (12 boxes). The §8.6 coverage tasks (T-COV1–4) were added AFTER the
+> loop started — if you want Homer to also build them, append them to
+> `.homer/tracker.md` in the worktree (the loop reads it fresh each iter). The currently-running web-deploy
 Ralph loop is unrelated and already COMPLETED, so this is a fresh PRD (queue it as
 its own loop or implement interactively). The single highest-value quick win, if
 the user wants partial relief before the full build: **T-L2(a)+(b)** alone

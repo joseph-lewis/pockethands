@@ -1468,7 +1468,8 @@ void main() {
       await tester.pumpWidget(harness(settings: settings, probe: probe));
       await tester.pumpAndSettle();
 
-      await tester.tap(
+      // PER_ROLE_CASCADE: in-place picker moved to long-press (tap navigates).
+      await tester.longPress(
         find.byKey(const ValueKey('default-ralph-runner-profile')),
       );
       await tester.pumpAndSettle();
@@ -1518,7 +1519,8 @@ void main() {
       await tester.pumpWidget(harness(settings: settings, probe: probe));
       await tester.pumpAndSettle();
 
-      await tester.tap(
+      // PER_ROLE_CASCADE: in-place picker moved to long-press (tap navigates).
+      await tester.longPress(
         find.byKey(const ValueKey('default-ralph-runner-profile')),
       );
       await tester.pumpAndSettle();
@@ -1551,7 +1553,8 @@ void main() {
       await tester.pumpWidget(harness(settings: settings, probe: probe));
       await tester.pumpAndSettle();
 
-      await tester.tap(
+      // PER_ROLE_CASCADE: in-place picker moved to long-press (tap navigates).
+      await tester.longPress(
         find.byKey(const ValueKey('default-ralph-runner-profile')),
       );
       await tester.pumpAndSettle();
@@ -1582,7 +1585,8 @@ void main() {
       await tester.pumpWidget(harness(settings: settings, probe: probe));
       await tester.pumpAndSettle();
 
-      await tester.tap(
+      // PER_ROLE_CASCADE: in-place picker moved to long-press (tap navigates).
+      await tester.longPress(
         find.byKey(const ValueKey('default-ralph-oracle-prime-profile')),
       );
       await tester.pumpAndSettle();
@@ -1621,7 +1625,8 @@ void main() {
       await tester.pumpWidget(harness(settings: settings, probe: probe));
       await tester.pumpAndSettle();
 
-      await tester.tap(
+      // PER_ROLE_CASCADE: in-place picker moved to long-press (tap navigates).
+      await tester.longPress(
         find.byKey(const ValueKey('default-ralph-oracle-profile')),
       );
       await tester.pumpAndSettle();
@@ -1657,7 +1662,8 @@ void main() {
       await tester.pumpWidget(harness(settings: settings, probe: probe));
       await tester.pumpAndSettle();
 
-      await tester.tap(
+      // PER_ROLE_CASCADE: in-place picker moved to long-press (tap navigates).
+      await tester.longPress(
         find.byKey(const ValueKey('default-ralph-runner-profile')),
       );
       await tester.pumpAndSettle();
@@ -1719,6 +1725,7 @@ class _FakeCapabilityProbeService extends CapabilityProbeService {
   Future<CapabilityProbeOutcome> probe({
     required String profileName,
     required String baseUrl,
+    AutopilotRole? role,
     CancelToken? cancelToken,
   }) async {
     probed.add(profileName);

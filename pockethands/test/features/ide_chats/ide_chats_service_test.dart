@@ -32,6 +32,23 @@ void main() {
       expect(s.title, isNull);
       expect(s.status, 'finished');
     });
+
+    test('autopilot defaults to false when absent', () {
+      final s = IdeChatSummary.fromJson({
+        'external_chat_id': 'x',
+        'source': 'cursor',
+      });
+      expect(s.autopilot, isFalse);
+    });
+
+    test('autopilot round-trips through IdeChatSummary when true', () {
+      final s = IdeChatSummary.fromJson({
+        'external_chat_id': 'x',
+        'source': 'cursor',
+        'autopilot': true,
+      });
+      expect(s.autopilot, isTrue);
+    });
   });
 
   group('IdeChatDetail.fromJson', () {
@@ -58,6 +75,23 @@ void main() {
         'messages': 'not a list',
       });
       expect(d.messages, isEmpty);
+    });
+
+    test('autopilot round-trips through IdeChatDetail', () {
+      final d = IdeChatDetail.fromJson({
+        'external_chat_id': 'id1',
+        'source': 'cursor',
+        'autopilot': true,
+        'messages': const [],
+      });
+      expect(d.autopilot, isTrue);
+
+      final dFalse = IdeChatDetail.fromJson({
+        'external_chat_id': 'id1',
+        'source': 'cursor',
+        'messages': const [],
+      });
+      expect(dFalse.autopilot, isFalse);
     });
   });
 }

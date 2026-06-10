@@ -4,7 +4,7 @@
 // Wiggums Loop Model' tile with the exact label string (case + wording
 // matters)."
 //
-//   - T-D1: the tile renders on LlmProfilesScreen with the exact label
+//   - T-D1: the tile renders on AutopilotModelsScreen with the exact label
 //     "Default Ralph Wiggums Loop Model" and the "Not set" subtitle when
 //     the server has no default yet.
 //   - T-D2: tapping it opens a bottom-sheet listing every profile + a
@@ -28,7 +28,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pockethands/features/conversations/profiles_service.dart';
-import 'package:pockethands/features/settings/llm_profiles/llm_profiles_screen.dart';
+import 'package:pockethands/features/settings/llm_profiles/autopilot_models_screen.dart';
 import 'package:pockethands/features/settings/system_prompt/settings_service.dart';
 
 class _FakeSettingsService extends SettingsService {
@@ -103,7 +103,7 @@ Widget _harness({
       settingsServiceProvider.overrideWithValue(settings),
       profilesServiceProvider.overrideWithValue(profiles),
     ],
-    child: const MaterialApp(home: LlmProfilesScreen()),
+    child: const MaterialApp(home: AutopilotModelsScreen()),
   );
 }
 
@@ -151,7 +151,9 @@ void main() {
       // Subtitle reflects the current server value.
       expect(find.text('Currently: opus'), findsOneWidget);
 
-      await tester.tap(
+      // PER_ROLE_CASCADE: the in-place picker moved to long-press (tap now
+      // navigates to the dedicated cascade page, which needs a router).
+      await tester.longPress(
         find.byKey(const ValueKey('default-ralph-runner-profile')),
       );
       await tester.pumpAndSettle();
@@ -191,7 +193,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(
+      // PER_ROLE_CASCADE: the in-place picker moved to long-press (tap now
+      // navigates to the dedicated cascade page, which needs a router).
+      await tester.longPress(
         find.byKey(const ValueKey('default-ralph-runner-profile')),
       );
       await tester.pumpAndSettle();
@@ -200,10 +204,21 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // The write went out with the picked profile name.
-      expect(settings.updates, hasLength(1));
-      expect(settings.updates.single.field, 'default_ralph_runner_profile');
-      expect(settings.updates.single.value, 'haiku');
+      // The write went out with the picked profile name. (A background
+      // `default_ralph_runner_profile_force=false` write may also land on a
+      // clean save — PER_ROLE_CASCADE: assert the profile write specifically
+      // rather than the exact call count.)
+      final profileWrite = settings.updates
+          .where((u) => u.field == 'default_ralph_runner_profile')
+          .toList();
+      expect(profileWrite, hasLength(1));
+      expect(profileWrite.single.value, 'haiku');
+      // homer T1.4 snappy-save coverage retained: the force flag is cleared
+      // on a clean profile pick.
+      final runnerForceWrite = settings.updates
+          .where((u) => u.field == 'default_ralph_runner_profile_force')
+          .toList();
+      expect(runnerForceWrite.single.value, false);
 
       // Subtitle updated optimistically.
       expect(find.text('Currently: haiku'), findsOneWidget);
@@ -220,7 +235,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(
+      // PER_ROLE_CASCADE: the in-place picker moved to long-press (tap now
+      // navigates to the dedicated cascade page, which needs a router).
+      await tester.longPress(
         find.byKey(const ValueKey('default-ralph-runner-profile')),
       );
       await tester.pumpAndSettle();
@@ -299,7 +316,8 @@ void main() {
       // Subtitle reflects the current oracle value.
       expect(find.text('Currently: opus'), findsOneWidget);
 
-      await tester.tap(
+      // PER_ROLE_CASCADE: picker moved to long-press.
+      await tester.longPress(
         find.byKey(const ValueKey('default-ralph-oracle-profile')),
       );
       await tester.pumpAndSettle();
@@ -340,7 +358,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(
+      // PER_ROLE_CASCADE: picker moved to long-press.
+      await tester.longPress(
         find.byKey(const ValueKey('default-ralph-oracle-profile')),
       );
       await tester.pumpAndSettle();
@@ -369,7 +388,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(
+      // PER_ROLE_CASCADE: picker moved to long-press.
+      await tester.longPress(
         find.byKey(const ValueKey('default-ralph-oracle-profile')),
       );
       await tester.pumpAndSettle();
@@ -454,7 +474,8 @@ void main() {
       // Subtitle reflects the current prime value.
       expect(find.text('Currently: opus'), findsOneWidget);
 
-      await tester.tap(
+      // PER_ROLE_CASCADE: picker moved to long-press.
+      await tester.longPress(
         find.byKey(const ValueKey('default-ralph-oracle-prime-profile')),
       );
       await tester.pumpAndSettle();
@@ -498,7 +519,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(
+      // PER_ROLE_CASCADE: picker moved to long-press.
+      await tester.longPress(
         find.byKey(const ValueKey('default-ralph-oracle-prime-profile')),
       );
       await tester.pumpAndSettle();
@@ -507,13 +529,19 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // The write targeted the PRIME field with the picked name.
-      expect(settings.updates, hasLength(1));
-      expect(
-        settings.updates.single.field,
-        'default_ralph_oracle_prime_profile',
-      );
-      expect(settings.updates.single.value, 'opus');
+      // The write targeted the PRIME field with the picked name. (A background
+      // `default_ralph_oracle_prime_profile_force=false` write may also land on
+      // a clean save — assert the profile write specifically.)
+      final primeWrite = settings.updates
+          .where((u) => u.field == 'default_ralph_oracle_prime_profile')
+          .toList();
+      expect(primeWrite, hasLength(1));
+      expect(primeWrite.single.value, 'opus');
+      // homer T1.4 snappy-save coverage retained: prime force flag cleared.
+      final primeForceWrite = settings.updates
+          .where((u) => u.field == 'default_ralph_oracle_prime_profile_force')
+          .toList();
+      expect(primeForceWrite.single.value, false);
 
       // Subtitle updated optimistically.
       expect(find.text('Currently: opus'), findsOneWidget);
@@ -530,7 +558,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(
+      // PER_ROLE_CASCADE: picker moved to long-press.
+      await tester.longPress(
         find.byKey(const ValueKey('default-ralph-oracle-prime-profile')),
       );
       await tester.pumpAndSettle();
@@ -568,7 +597,9 @@ void main() {
       await tester.pumpAndSettle();
 
       // Worker → haiku.
-      await tester.tap(
+      // PER_ROLE_CASCADE: the in-place picker moved to long-press (tap now
+      // navigates to the dedicated cascade page, which needs a router).
+      await tester.longPress(
         find.byKey(const ValueKey('default-ralph-runner-profile')),
       );
       await tester.pumpAndSettle();
@@ -576,7 +607,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Oracle → opus.
-      await tester.tap(
+      // PER_ROLE_CASCADE: picker moved to long-press.
+      await tester.longPress(
         find.byKey(const ValueKey('default-ralph-oracle-profile')),
       );
       await tester.pumpAndSettle();
@@ -584,7 +616,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Prime → opus.
-      await tester.tap(
+      // PER_ROLE_CASCADE: picker moved to long-press.
+      await tester.longPress(
         find.byKey(const ValueKey('default-ralph-oracle-prime-profile')),
       );
       await tester.pumpAndSettle();
@@ -593,13 +626,34 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(settings.updates, hasLength(3));
-      expect(settings.updates[0],
+      // PER_ROLE_CASCADE: each picker writes ONLY its own *profile* field.
+      // Filter out the background `*_force` writes (worker + prime emit a
+      // `..._force=false` on a clean save) and assert the three profile
+      // writes in order — that's what "the pickers are independent" means.
+      const profileFields = {
+        'default_ralph_runner_profile',
+        'default_ralph_oracle_profile',
+        'default_ralph_oracle_prime_profile',
+      };
+      final profileWrites = settings.updates
+          .where((u) => profileFields.contains(u.field))
+          .toList();
+      expect(profileWrites, hasLength(3));
+      expect(profileWrites[0],
           (field: 'default_ralph_runner_profile', value: 'haiku'));
-      expect(settings.updates[1],
+      expect(profileWrites[1],
           (field: 'default_ralph_oracle_profile', value: 'opus'));
-      expect(settings.updates[2],
+      expect(profileWrites[2],
           (field: 'default_ralph_oracle_prime_profile', value: 'opus'));
+      // homer T1.4 snappy-save coverage retained: worker + prime each clear
+      // their force flag (oracle has no force field). Assert by filter rather
+      // than absolute index so a reordered background write can't break it.
+      final forceWrites = settings.updates
+          .where((u) => u.field.endsWith('_force'))
+          .map((u) => u.field)
+          .toList();
+      expect(forceWrites, contains('default_ralph_runner_profile_force'));
+      expect(forceWrites, contains('default_ralph_oracle_prime_profile_force'));
     });
   });
 }

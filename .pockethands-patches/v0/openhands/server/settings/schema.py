@@ -36,7 +36,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class SentinelSyncStatus(BaseModel):
@@ -87,6 +87,21 @@ class UserSettings(BaseModel):
     # (``PRIME_FIELD``); this declaration just makes the field an explicit part of
     # the response schema rather than relying on ``extra="allow"``.
     default_ralph_oracle_prime_profile: Optional[str] = None
+
+    # NEW (PER_ROLE_CASCADE Phase 2) — the ordered per-role FALLBACK profile
+    # lists. The PRIMARY for each role stays in the three scalar fields above;
+    # these arrays are the cascade *tail* the runner falls through to, in order,
+    # when the primary errors / rate-limits / can't tool-call. Empty list (the
+    # default) means "no extra fallbacks" — today's behaviour exactly. The live
+    # read path is the dict-native ``app_server.ralph_runner_profile``
+    # list-accessors (``read_user_*_fallback_profiles``); writes are owned by the
+    # Flutter client (``updateField``). Declared here so the array is an explicit
+    # part of the response schema rather than relying on ``extra="allow"``.
+    default_ralph_runner_fallback_profiles: list[str] = Field(default_factory=list)
+    default_ralph_oracle_fallback_profiles: list[str] = Field(default_factory=list)
+    default_ralph_oracle_prime_fallback_profiles: list[str] = Field(
+        default_factory=list
+    )
 
     # NEW (this PRD) — the user's chosen Sentinel-review LlmProfile name.
     default_sentinel_review_profile: Optional[str] = None

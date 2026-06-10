@@ -52,6 +52,11 @@ enum CapabilityProbeReason {
   /// "fix your API key" message (§3.5).
   unauthorized,
 
+  /// `model_returned_empty_completion` — PER_ROLE_CASCADE: the ADVISOR
+  /// (oracle) probe got a reachable model that returned no usable prose. A
+  /// deterministic fail for the oracle role only.
+  modelReturnedEmptyCompletion,
+
   /// Any reason string the server sends that this client doesn't recognise
   /// (forwards-compat). Treated as inconclusive — never block.
   unknown;
@@ -72,6 +77,8 @@ enum CapabilityProbeReason {
           return CapabilityProbeReason.providerError;
         case 'unauthorized':
           return CapabilityProbeReason.unauthorized;
+        case 'model_returned_empty_completion':
+          return CapabilityProbeReason.modelReturnedEmptyCompletion;
       }
     }
     return CapabilityProbeReason.unknown;
@@ -86,6 +93,7 @@ enum CapabilityProbeReason {
       case CapabilityProbeReason.modelRefusedPrompt:
       case CapabilityProbeReason.contextTooSmall:
       case CapabilityProbeReason.unauthorized:
+      case CapabilityProbeReason.modelReturnedEmptyCompletion:
         return true;
       case CapabilityProbeReason.ok:
       case CapabilityProbeReason.providerError:
@@ -93,6 +101,33 @@ enum CapabilityProbeReason {
         return false;
     }
   }
+}
+
+/// PER_ROLE_CASCADE — which Autopilot role a probe is qualifying for. Drives
+/// the optional `?role=` query param: [oracle] runs the lighter ADVISOR probe
+/// (non-empty prose passes, no tool call required); [worker] and [oraclePrime]
+/// run the strict AGENTIC (tool-call) probe.
+enum AutopilotRole {
+  worker,
+  oracle,
+  oraclePrime;
+
+  /// The wire value sent as `?role=`. Matches the server's `_normalize_role`
+  /// vocabulary in `routes/llm_capability.py`.
+  String get wire {
+    switch (this) {
+      case AutopilotRole.worker:
+        return 'worker';
+      case AutopilotRole.oracle:
+        return 'oracle';
+      case AutopilotRole.oraclePrime:
+        return 'oracle_prime';
+    }
+  }
+
+  /// True when this role needs the strict agentic (tool-call) probe. The
+  /// oracle is an advisor and only needs to reason.
+  bool get isAgentic => this != AutopilotRole.oracle;
 }
 
 /// A server verdict block (the key-safe §3.3 response, minus the api_key the
@@ -179,6 +214,7 @@ class CapabilityProbeService {
   Future<CapabilityProbeOutcome> probe({
     required String profileName,
     required String baseUrl,
+    AutopilotRole? role,
     CancelToken? cancelToken,
   }) async {
     final normalized = ApiClient.normalizeBaseUrl(baseUrl);
@@ -189,8 +225,11 @@ class CapabilityProbeService {
     if (name.isEmpty) {
       return const CapabilityProbeUnreachable('No profile selected.');
     }
+    // PER_ROLE_CASCADE — append `?role=` so the server runs the role-correct
+    // probe. Omitted (null) keeps the legacy strict agentic probe.
+    final roleQuery = role == null ? '' : '?role=${role.wire}';
     final url = '$normalized/api/v1/llm-profiles/'
-        '${Uri.encodeComponent(name)}/capability-probe';
+        '${Uri.encodeComponent(name)}/capability-probe$roleQuery';
     try {
       final response = await _dio.post<dynamic>(
         url,

@@ -40,6 +40,17 @@ export interface CapturedTranscript {
   title?: string;
   /** Ordered messages (oldest first), verbatim markdown. */
   messages: TranscriptMessage[];
+  /**
+   * True when the session originated from an autonomous loop (Ralph / Homer /
+   * any agent that drives the IDE without a human at the keyboard). Capture
+   * adapters SHOULD set this when detection is reliable (e.g. a `.ralph/`
+   * directory exists in the workspace, or the session ID matches a loop PID
+   * pattern). Leave undefined / false for interactive sessions.
+   *
+   * NOTE: reliable autopilot detection at capture time is a best-effort
+   * heuristic — flag as a follow-up if the adapter cannot determine it.
+   */
+  autopilot?: boolean;
 }
 
 /**

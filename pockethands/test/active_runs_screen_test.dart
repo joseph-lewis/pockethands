@@ -29,6 +29,7 @@ import 'package:pockethands/core/auth/github_oauth_service.dart';
 import 'package:pockethands/features/active_runs/active_runs_screen.dart';
 import 'package:pockethands/features/conversations/chat_screen.dart';
 import 'package:pockethands/features/conversations/events_service.dart';
+import 'package:pockethands/features/projects/app_conversation.dart';
 import 'package:pockethands/features/projects/app_conversations_service.dart';
 import 'package:pockethands/screens/ralph_dashboard_screen.dart';
 
@@ -758,6 +759,196 @@ void main() {
       expect(find.textContaining('Autopilot: '), findsOneWidget);
       // ...and the IDE origin badge rode along into its header.
       expect(find.text('Launched from Cursor'), findsOneWidget);
+    });
+  });
+
+  // ── T4.1-T4.4 Bug 4 tests ──────────────────────────────────────────────
+
+  group('AppConversation.fromJson — execution_status / sandbox_status decode (T4.3)', () {
+    test('maps execution_status=running to AppConversationStatus.running', () {
+      final c = AppConversation.fromJson({
+        'id': 'c1',
+        'title': 'Test',
+        'execution_status': 'running',
+      });
+      expect(c, isNotNull);
+      expect(c!.status, AppConversationStatus.running);
+    });
+
+    test('maps sandbox_status=awaiting_user_input when execution_status absent', () {
+      final c = AppConversation.fromJson({
+        'id': 'c2',
+        'title': 'Test',
+        'sandbox_status': 'awaiting_user_input',
+      });
+      expect(c!.status, AppConversationStatus.awaitingInput);
+    });
+
+    test('execution_status takes priority over sandbox_status', () {
+      final c = AppConversation.fromJson({
+        'id': 'c3',
+        'title': 'Test',
+        'execution_status': 'running',
+        'sandbox_status': 'stopped',
+      });
+      expect(c!.status, AppConversationStatus.running);
+    });
+
+    test('falls back to legacy status field when both execution/sandbox absent', () {
+      final c = AppConversation.fromJson({
+        'id': 'c4',
+        'title': 'Test',
+        'status': 'paused',
+      });
+      expect(c!.status, AppConversationStatus.paused);
+    });
+
+    test('returns unknown when all status fields absent', () {
+      final c = AppConversation.fromJson({'id': 'c5', 'title': 'Test'});
+      expect(c!.status, AppConversationStatus.unknown);
+    });
+  });
+
+  group('AppConversation.fromJson — friendly title (T4.2)', () {
+    test('replaces generic "Conversation <hex>" with repo name when available', () {
+      final c = AppConversation.fromJson({
+        'id': 'c6',
+        'title': 'Conversation abc12',
+        'selected_repository': 'octocat/Hello-World',
+      });
+      expect(c!.title, 'octocat/Hello-World');
+    });
+
+    test('replaces generic title with "Untitled run" when no repo', () {
+      final c = AppConversation.fromJson({
+        'id': 'c7',
+        'title': 'Conversation 1a2b3c',
+      });
+      expect(c!.title, 'Untitled run');
+    });
+
+    test('preserves a real non-generic title unchanged', () {
+      final c = AppConversation.fromJson({
+        'id': 'c8',
+        'title': 'My real task name',
+      });
+      expect(c!.title, 'My real task name');
+    });
+  });
+
+  group('AppConversation.runType — run-type badge derive (T4.4)', () {
+    test('agent_kind=ralph → autopilot', () {
+      final c = AppConversation.fromJson({
+        'id': 'r1', 'title': 'Loop', 'agent_kind': 'ralph',
+      });
+      expect(c!.runType, AppConversationRunType.autopilot);
+    });
+
+    test('acp_server=cursor → cursor', () {
+      final c = AppConversation.fromJson({
+        'id': 'r2', 'title': 'IDE', 'acp_server': 'cursor',
+      });
+      expect(c!.runType, AppConversationRunType.cursor);
+    });
+
+    test('acp_server=claude → claude', () {
+      final c = AppConversation.fromJson({
+        'id': 'r3', 'title': 'IDE', 'acp_server': 'claude',
+      });
+      expect(c!.runType, AppConversationRunType.claude);
+    });
+
+    test('agent_kind=openhands → gocode', () {
+      final c = AppConversation.fromJson({
+        'id': 'r4', 'title': 'Chat', 'agent_kind': 'openhands',
+      });
+      expect(c!.runType, AppConversationRunType.gocode);
+    });
+  });
+
+  group('ActiveRunsScreen client-side filter (T4.1)', () {
+    testWidgets('hides idle/stopped conversations, shows only running/awaiting',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter(
+        statusCode: 200,
+        body: <Map<String, Object?>>[
+          // Should show — running
+          {
+            'id': 'show-1',
+            'title': 'Active task',
+            'execution_status': 'running',
+          },
+          // Should show — awaiting
+          {
+            'id': 'show-2',
+            'title': 'Waiting task',
+            'execution_status': 'awaiting_user_input',
+          },
+          // Should NOT show — idle/stopped
+          {
+            'id': 'hide-1',
+            'title': 'Old test chat',
+            'execution_status': 'stopped',
+          },
+          {
+            'id': 'hide-2',
+            'title': 'Markdown Showcase',
+            'status': 'idle',
+          },
+        ],
+      );
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Active task'), findsOneWidget);
+      expect(find.text('Waiting task'), findsOneWidget);
+      expect(find.text('Old test chat'), findsNothing);
+      expect(find.text('Markdown Showcase'), findsNothing);
+    });
+
+    testWidgets('shows empty state when all conversations are idle',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter(
+        statusCode: 200,
+        body: <Map<String, Object?>>[
+          {'id': 'idle-1', 'title': 'Done chat', 'execution_status': 'stopped'},
+          {'id': 'idle-2', 'title': 'Test Chat', 'status': 'idle'},
+        ],
+      );
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      expect(find.text('No active runs'), findsOneWidget);
+    });
+  });
+
+  group('ActiveRunsScreen type badge + status pill (T4.4 / T4.3)', () {
+    testWidgets('running row renders status pill key and type badge key',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter(
+        statusCode: 200,
+        body: <Map<String, Object?>>[
+          {
+            'id': 'badge-1',
+            'title': 'Running task',
+            'execution_status': 'running',
+            'agent_kind': 'openhands',
+          },
+        ],
+      );
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('active-run-status-pill-badge-1')),
+          findsOneWidget);
+      expect(find.byKey(const ValueKey('active-run-type-badge-badge-1')),
+          findsOneWidget);
     });
   });
 }

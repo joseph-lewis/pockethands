@@ -104,7 +104,7 @@ done
 [[ "$(jget "$CFG" oracle_prime.enabled)" == 'true' ]] && ok "oracle_prime.enabled defaults true" || bad "oracle_prime.enabled not true"
 [[ "$(jget "$CFG" oracle_prime.spiral_threshold)" == '3' ]] && ok "spiral_threshold default 3" || bad "spiral_threshold not 3"
 [[ "$(jget "$CFG" oracle_prime.loop_fail_limit)" == '3' ]] && ok "loop_fail_limit default 3" || bad "loop_fail_limit not 3"
-[[ "$(jget "$CFG" oracle_prime.prime_max_rounds)" == '12' ]] && ok "prime_max_rounds default 12" || bad "prime_max_rounds not 12"
+[[ "$(jget "$CFG" oracle_prime.prime_max_rounds)" == '8' ]] && ok "prime_max_rounds default 8" || bad "prime_max_rounds not 8"
 
 echo "== Template (global config source) carries the full block =="
 # Substitute placeholders so the template parses as JSON, then assert the block.

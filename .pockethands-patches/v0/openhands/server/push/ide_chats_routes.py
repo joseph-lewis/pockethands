@@ -131,6 +131,7 @@ class UploadRequest(BaseModel):
     title: Optional[str] = Field(default=None, max_length=512)
     status: SyncStatusLit = "finished"
     messages: list[TranscriptMessageModel] = Field(default_factory=list)
+    autopilot: bool = Field(default=False, description="True when session originated from an autonomous loop (Ralph/Homer).")
 
 
 class UploadResponse(BaseModel):
@@ -162,6 +163,7 @@ class IdeChatSummary(BaseModel):
     status: str
     message_count: int
     updated_at: Optional[datetime] = None
+    autopilot: bool = False
 
 
 class IdeChatDetail(BaseModel):
@@ -177,6 +179,7 @@ class IdeChatDetail(BaseModel):
     messages: list[TranscriptMessageModel]
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
+    autopilot: bool = False
 
 
 def _utcnow() -> datetime:
@@ -294,8 +297,9 @@ async def list_ide_chats(
             status=r_status,
             message_count=r_count,
             updated_at=_as_aware(r_updated),
+            autopilot=r_autopilot,
         )
-        for (r_id, r_source, r_project, r_title, r_status, r_count, r_updated) in rows
+        for (r_id, r_source, r_project, r_title, r_status, r_count, r_updated, r_autopilot) in rows
     ]
 
 
@@ -396,6 +400,7 @@ def _upsert_transcript(
         row.title = body.title
         row.status = body.status
         row.messages_json = messages_json
+        row.autopilot = body.autopilot
         row.updated_at = now
 
     try:
@@ -416,6 +421,7 @@ def _upsert_transcript(
                             title=body.title,
                             status=body.status,
                             messages_json=messages_json,
+                            autopilot=body.autopilot,
                             created_at=now,
                             updated_at=now,
                         )
@@ -450,7 +456,7 @@ def _loads_messages(raw: Optional[str]) -> list[dict[str, Any]]:
 
 def _list_transcripts(
     session_factory: sessionmaker[Session], user_id: str
-) -> list[tuple[str, str, Optional[str], Optional[str], str, int, Optional[datetime]]]:
+) -> list[tuple[str, str, Optional[str], Optional[str], str, int, Optional[datetime], bool]]:
     with session_factory() as session:
         rows = session.scalars(
             select(ExternalTranscript).where(
@@ -468,6 +474,7 @@ def _list_transcripts(
                 r.status,
                 len(_loads_messages(r.messages_json)),
                 _as_aware(r.updated_at),
+                r.autopilot,
             )
         )
     # Newest first.
@@ -498,6 +505,7 @@ def _read_transcript(
             messages=messages,
             created_at=_as_aware(row.created_at),
             updated_at=_as_aware(row.updated_at),
+            autopilot=row.autopilot,
         )
 
 

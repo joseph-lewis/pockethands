@@ -56,6 +56,18 @@ cd "$PROJECT_ROOT" 2>/dev/null || { echo "[verify] cannot cd $PROJECT_ROOT"; exi
 
 _vc_say() { printf '[verify] %s\n' "$*"; }
 
+# _vc_blank VAR -> true (rc 0) if the value is empty or whitespace-only.
+# IMPORTANT: do NOT use bash global substitution ("${var// }") for this on large
+# values — on multi-KB multibyte strings (a 54KB PRD, a big diff, a scraped agent
+# log) "${var// }" is pathologically slow (O(n^2)-ish, spins in wcslen) and can
+# hang the verify gate for many minutes, wedging queue auto-advance. (Observed
+# 2026-06-10: a 54KB PRD hung _verify_complete.sh ~20min at 100% CPU.) Use a fast
+# regex test that scans for the FIRST non-space char and short-circuits.
+_vc_blank() {
+  # No glob/substitution; bash regex stops at the first non-space match.
+  [[ "$1" =~ [^[:space:]] ]] && return 1 || return 0
+}
+
 # json_get may come from _common.sh; provide a tiny fallback if not.
 if ! declare -f json_get >/dev/null 2>&1; then
   json_get() {
@@ -104,7 +116,7 @@ elif [[ -f "$TRACKER" ]]; then
   # No standalone PRD recorded — the tracker itself is the spec.
   PRD_TEXT="$(cat "$TRACKER" 2>/dev/null)"
 fi
-if [[ -z "${PRD_TEXT// }" ]]; then
+if _vc_blank "$PRD_TEXT"; then
   _vc_say "no PRD/tracker text found — nothing to verify against; accepting."
   exit 0
 fi
@@ -128,8 +140,8 @@ if git rev-parse --git-dir >/dev/null 2>&1; then
     CHANGED_FILES="$(git diff --name-only HEAD~10..HEAD 2>/dev/null | head -200)"
   fi
 fi
-[[ -z "${CHANGED_FILES// }" ]] && CHANGED_FILES="(no changed-files list available)"
-[[ -z "${DIFF_STAT// }" ]] && DIFF_STAT="(no diff stat available)"
+_vc_blank "$CHANGED_FILES" && CHANGED_FILES="(no changed-files list available)"
+_vc_blank "$DIFF_STAT" && DIFF_STAT="(no diff stat available)"
 
 # ---- build the verification question for the oracle -------------------------
 QDIR=".$PFX/questions/pending"
@@ -193,11 +205,11 @@ AFILE="$ADIR/$(basename "$QFILE")"
 ANSWER_TEXT=""
 [[ -f "$AFILE" ]] && ANSWER_TEXT="$(cat "$AFILE" 2>/dev/null)"
 # Some installs append the answer INTO the question file instead; check both.
-[[ -z "${ANSWER_TEXT// }" && -f "$QFILE" ]] && ANSWER_TEXT="$(cat "$QFILE" 2>/dev/null)"
+{ _vc_blank "$ANSWER_TEXT" && [[ -f "$QFILE" ]]; } && ANSWER_TEXT="$(cat "$QFILE" 2>/dev/null)"
 # Last resort: scrape the oracle run log.
-[[ -z "${ANSWER_TEXT// }" ]] && ANSWER_TEXT="$(cat "$ANSWER_LOG" 2>/dev/null)"
+_vc_blank "$ANSWER_TEXT" && ANSWER_TEXT="$(cat "$ANSWER_LOG" 2>/dev/null)"
 
-if (( ORACLE_RC != 0 )) && [[ -z "${ANSWER_TEXT// }" ]]; then
+if (( ORACLE_RC != 0 )) && _vc_blank "$ANSWER_TEXT"; then
   _vc_say "oracle verification call failed (rc=$ORACLE_RC) and no answer — accepting completion (fail-open)."
   exit 0
 fi
@@ -230,7 +242,7 @@ NEW_TASKS="$(printf '%s\n' "$ANSWER_TEXT" \
 # Strip any accidental already-checked items; keep only unchecked.
 NEW_TASKS="$(printf '%s\n' "$NEW_TASKS" | grep -E '^[[:space:]]*-[[:space:]]*\[[[:space:]]\]' || true)"
 
-if [[ -z "${NEW_TASKS// }" ]]; then
+if _vc_blank "$NEW_TASKS"; then
   # REOPEN but no actionable tasks parsed — don't loop forever on nothing.
   _vc_say "oracle said REOPEN but emitted no '- [ ]' tasks — accepting completion to avoid an empty loop. See $AFILE"
   json_set "$STATE" "verify_last_verdict" "\"reopen-empty\"" 2>/dev/null || true

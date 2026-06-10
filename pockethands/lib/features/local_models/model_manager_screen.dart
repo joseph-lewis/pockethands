@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'device_capability.dart';
+import 'hf_token_service.dart';
 import 'model_catalog.dart';
 import 'model_download.dart';
 import 'model_manager_service.dart';
@@ -82,6 +83,7 @@ class _ModelListState extends State<_ModelList> {
       padding: const EdgeInsets.only(bottom: 24),
       children: [
         const _Disclaimer(),
+        const _HfTokenTile(),
         _DiskUsage(service: widget.service),
         for (final m in models)
           _ModelCard(
@@ -401,6 +403,105 @@ class _ToolsBadge extends StatelessWidget {
     );
   }
 }
+
+// ── HuggingFace token tile (T1.3) ───────────────────────────────────────────
+
+/// Collapsible tile that lets the user store an optional HuggingFace access
+/// token for downloading gated models. Tapping "Set token" opens a dialog;
+/// the token is stored in secure storage and NEVER logged or committed.
+class _HfTokenTile extends ConsumerWidget {
+  const _HfTokenTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokenAsync = ref.watch(hfTokenProvider);
+    final hasToken = tokenAsync.asData?.value?.isNotEmpty ?? false;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+      child: Card(
+        child: ListTile(
+          key: const Key('hf-token-tile'),
+          leading: const Icon(Icons.vpn_key_outlined, size: 20),
+          title: const Text('HuggingFace token (optional)'),
+          subtitle: Text(
+            hasToken
+                ? 'Token set — gated models can be downloaded.'
+                : 'Not set. Only needed for gated (restricted) models.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          trailing: TextButton(
+            key: const Key('hf-token-set-button'),
+            onPressed: () => _showTokenDialog(context, ref, hasToken),
+            child: Text(hasToken ? 'Change' : 'Set token'),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showTokenDialog(
+      BuildContext context, WidgetRef ref, bool hasToken) async {
+    final ctrl = TextEditingController();
+    final svc = ref.read(hfTokenServiceProvider);
+    final action = await showDialog<_TokenAction>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('HuggingFace access token'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Paste your HuggingFace token to download gated models.\n'
+              'Get one at huggingface.co → Settings → Access Tokens.\n'
+              'The token is stored securely on this device only.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              key: const Key('hf-token-input'),
+              decoration: const InputDecoration(
+                labelText: 'Token (hf_…)',
+                border: OutlineInputBorder(),
+              ),
+              obscureText: true,
+            ),
+          ],
+        ),
+        actions: [
+          if (hasToken)
+            TextButton(
+              key: const Key('hf-token-clear'),
+              onPressed: () => Navigator.pop(ctx, _TokenAction.clear),
+              child: const Text('Clear token'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, _TokenAction.cancel),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('hf-token-save'),
+            onPressed: () => Navigator.pop(ctx, _TokenAction.save),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (action == _TokenAction.save && ctrl.text.isNotEmpty) {
+      await svc.write(ctrl.text.trim());
+      ref.invalidate(hfTokenProvider);
+      // Re-create the service so new downloads pick up the token.
+      ref.invalidate(modelManagerServiceProvider);
+    } else if (action == _TokenAction.clear) {
+      await svc.clear();
+      ref.invalidate(hfTokenProvider);
+      ref.invalidate(modelManagerServiceProvider);
+    }
+  }
+}
+
+enum _TokenAction { save, clear, cancel }
 
 class _ErrorBody extends StatelessWidget {
   const _ErrorBody({required this.message});
