@@ -301,6 +301,18 @@ No more source file reads needed. The implementation is done. Move on.
 
 **Rule going forward:** After any UI change that disables a button, run the scoped test file IMMEDIATELY (before committing). If tests tap a button that's now disabled, update those tests to assert the new static state instead. Never guess which tests break — let the runner tell you.
 
+### [2026-06-10 16:35] WSL DEPLOY LESSON — openhands-app.env OVERRIDES the systemd unit Environment= line
+
+**Root cause:** The systemd unit has BOTH `Environment=POCKETHANDS_IMAGE=...` (in the main .service file) AND `EnvironmentFile=-/home/claude/openhands-app.env` (which also sets `POCKETHANDS_IMAGE=`). systemd processes EnvironmentFile AFTER Environment=, so the env FILE wins. Prior deploys only updated the .service file (v39 → vXX), but the env FILE still had the old version → the restart launched the old image.
+
+**Fix:** ALWAYS update BOTH when deploying a new image:
+1. `sed -i 's|:e3d9abf-patches-vOLD|:e3d9abf-patches-vNEW|g' ~/.config/systemd/user/openhands-app.service`
+2. `sed -i 's|^POCKETHANDS_IMAGE=.*|POCKETHANDS_IMAGE=pockethands-openhands:e3d9abf-patches-vNEW|' ~/openhands-app.env`
+3. `systemctl --user daemon-reload && systemctl --user restart openhands-app`
+4. Verify: `docker inspect openhands-app --format '{{.Config.Image}}'` must show vNEW.
+
+**Never** rely on just the .service file update — the EnvironmentFile will override it.
+
 ### [2026-06-10 16:11] T3.2 LESSON — Some tracker tasks are ACCEPTANCE-ONLY (no new code); a prior task already satisfied them
 
 **Trigger:** Worker stalled 4 rounds on T3.2 ("Clear the user's stale status (best-effort)") reading/grepping files hunting for code to write — but T3.2 needs NO new code.
