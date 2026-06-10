@@ -79,6 +79,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../app.dart';
+import '../core/server/server_config.dart';
+import '../features/ide_chats/ide_chats_service.dart';
 
 /// Permission outcome for the OS-level "Allow push notifications?"
 /// prompt. Mirrors the iOS / Android / WebPush three-state model
@@ -850,6 +852,20 @@ class _PushNotificationListenerState
   void _onPush(PushNotification push) {
     if (!mounted) return;
     final router = ref.read(goRouterProvider);
+
+    // T2.1: invalidate synced chats provider on any push so fresh synced
+    // transcripts appear immediately at the top of Recent chats instead of
+    // waiting for the 2-min background poll. This fires for all push kinds
+    // (IDE syncs, agent finished, etc.) — it's a no-op if no synced chats
+    // are loaded, but the cost is negligible.
+    try {
+      final baseUrl = ref.read(serverConfigProvider).baseUrl;
+      ref.invalidate(homeSyncedIdeChatsProvider(baseUrl));
+    } catch (_) {
+      // If the provider isn't available in this context (e.g., during
+      // app startup before homeBody mounts), silently skip — the next
+      // background refresh will pick it up anyway.
+    }
 
     // `ralph_halted` routes to the Ralph dashboard for the loop (the
     // user needs the queue/stop/PRD affordances, not the chat). The
