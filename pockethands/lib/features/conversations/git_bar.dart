@@ -59,6 +59,7 @@ class GitBar extends StatelessWidget {
     this.canReviewMerge = false,
     this.showPull = true,
     this.showPush = true,
+    this.localFirst = false,
     this.busy = false,
     this.onPull,
     this.onPush,
@@ -89,6 +90,14 @@ class GitBar extends StatelessWidget {
   /// project); a normal repo keeps it visible. Defaults to `true` so existing
   /// call-sites are unaffected.
   final bool showPush;
+
+  /// Whether this is a **local-first** project that has no remote yet (PRD
+  /// §2.6). When `true`, the **Push** action is ENABLED even though [hasRepo]
+  /// (a real remote) is `false`, because tapping it starts the
+  /// name → create-remote → push flow rather than pushing to an existing
+  /// remote. **Pull** still requires a real remote (it stays muted). Defaults
+  /// to `false` so a normal repo is unaffected.
+  final bool localFirst;
 
   /// Whether a git op is already in flight — disables the actions (but keeps
   /// them visible) so the user can't fire two at once.
@@ -141,11 +150,15 @@ class GitBar extends StatelessWidget {
   /// The idle state: Pull + Push (+ optional Review & Merge), muted when there
   /// is no repo or while a git op is in flight.
   Widget _buildExpanded(BuildContext context) {
-    // Enable the primary actions only when a repo is attached and nothing is in
-    // flight; the muted/no-repo state still renders the buttons (greyed) so the
-    // affordance is discoverable, with a tooltip explaining why it's disabled.
-    final enabled = hasRepo && !busy;
-    final String? mutedTooltip = !hasRepo
+    // Enable the primary actions only when nothing is in flight and the action
+    // is actionable. Pull always needs a real remote ([hasRepo]); Push is also
+    // actionable for a local-first project ([localFirst]) where the tap starts
+    // the name → create-remote → push flow (PRD §2.6). The muted/no-repo state
+    // still renders the buttons (greyed) so the affordance is discoverable,
+    // with a tooltip explaining why it's disabled.
+    final pullEnabled = hasRepo && !busy;
+    final pushEnabled = (hasRepo || localFirst) && !busy;
+    final String? mutedTooltip = (!hasRepo && !localFirst)
         ? 'No git repository for this conversation yet.'
         : (busy ? 'A git operation is already running…' : null);
 
@@ -161,7 +174,7 @@ class GitBar extends StatelessWidget {
               icon: Icons.south,
               label: 'Pull',
               tooltip: mutedTooltip,
-              onPressed: enabled ? onPull : null,
+              onPressed: pullEnabled ? onPull : null,
             ),
           if (showPush) ...<Widget>[
             if (showPull) const SizedBox(width: 4),
@@ -171,7 +184,7 @@ class GitBar extends StatelessWidget {
               icon: Icons.north,
               label: 'Push',
               tooltip: mutedTooltip,
-              onPressed: enabled ? onPush : null,
+              onPressed: pushEnabled ? onPush : null,
             ),
           ],
           if (canReviewMerge) ...<Widget>[
@@ -183,7 +196,7 @@ class GitBar extends StatelessWidget {
               label: 'Review & Merge',
               tooltip: mutedTooltip,
               filled: true,
-              onPressed: enabled ? onReviewMerge : null,
+              onPressed: (hasRepo && !busy) ? onReviewMerge : null,
             ),
           ],
         ],

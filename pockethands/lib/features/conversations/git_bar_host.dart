@@ -42,6 +42,7 @@ import '../settings/project_settings/project_settings_model.dart';
 import '../settings/project_settings/project_settings_service.dart';
 import 'autopilot_loop_active.dart';
 import 'git_bar.dart';
+import 'push_repo_name_dialog.dart';
 import 'repo_identity.dart';
 import 'review_merge_sheet.dart';
 
@@ -170,6 +171,14 @@ class _GitBarHostState extends ConsumerState<GitBarHost> {
   }
 
   Future<void> _push() async {
+    // Local-first project with no remote yet → tapping Push names the project
+    // first (PRD §2.6 step 3). The provider selection + remote create + push
+    // land in the following tracker tasks; here we own only the name prompt.
+    final repo = ref.read(conversationRepoIdentityProvider(_id)).valueOrNull;
+    if (repo == null) {
+      await _promptRepoNameForPush();
+      return;
+    }
     setState(() => _busy = true);
     try {
       final res = await _api().push(baseUrl: _baseUrl(), conversationId: _id);
@@ -179,6 +188,28 @@ class _GitBarHostState extends ConsumerState<GitBarHost> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// Prompt for a repository name when pushing a no-remote local-first project
+  /// (PRD §2.6 step 3). Pre-fills a sanitized slug derived from the chat title
+  /// (resolved open question O1) which the user can edit; validation lives in
+  /// the dialog. The chosen name feeds the provider-selection + create-remote +
+  /// push steps wired by the following tracker tasks.
+  Future<void> _promptRepoNameForPush() async {
+    String title = '';
+    try {
+      title = await ref.read(conversationTitleProvider(_id).future);
+    } catch (_) {
+      // Title lookup failed → start from an empty slug (still fully editable).
+    }
+    if (!mounted) return;
+    final initial = sanitizeRepoName(title);
+    final name = await showPushRepoNameDialog(context, initialName: initial);
+    if (name == null) return; // cancelled / dismissed
+    // TODO(tracker §2.6): provider selection (bottom-drawer when both linked) +
+    // create-remote & push using [name]. Until then, confirm the choice so the
+    // tap is never a silent no-op.
+    _notify('Project will be named "$name" — creating the remote next.');
   }
 
   // ── Review & Merge (§11.4 / §11.5) ──────────────────────────────────
@@ -433,6 +464,9 @@ class _GitBarHostState extends ConsumerState<GitBarHost> {
       canReviewMerge: _loopFinished,
       showPull: showPull,
       showPush: showPush,
+      // Local-first project (no remote identity) → keep Push tappable so it can
+      // start the name → create-remote → push flow (PRD §2.6 step 3).
+      localFirst: !hasRemoteRepo,
       busy: _busy,
       onPull: () => unawaited(_pull()),
       onPush: () => unawaited(_push()),

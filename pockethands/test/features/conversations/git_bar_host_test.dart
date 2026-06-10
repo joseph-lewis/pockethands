@@ -23,6 +23,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pockethands/features/conversations/autopilot_loop_active.dart';
 import 'package:pockethands/features/conversations/git_bar.dart';
 import 'package:pockethands/features/conversations/git_bar_host.dart';
+import 'package:pockethands/features/conversations/push_repo_name_dialog.dart';
 import 'package:pockethands/features/conversations/repo_identity.dart';
 import 'package:pockethands/features/settings/project_settings/project_settings_model.dart';
 import 'package:pockethands/services/git_ops_api.dart';
@@ -134,6 +135,8 @@ ProviderScope _scope({
       chatGitPublishSettingsProvider.overrideWith((ref, id) async => settings),
       autopilotLoopActiveProvider.overrideWith((ref, id) => loopActive),
       chatLocalGitStatusProvider.overrideWith((ref, id) async => localStatus),
+      conversationTitleProvider
+          .overrideWith((ref, id) async => 'My Test Project'),
     ],
     child: _host(),
   );
@@ -217,6 +220,32 @@ void main() {
       // A remote now exists → Pull (and Push) are both visible.
       expect(find.byKey(kGitBarPullKey), findsOneWidget);
       expect(find.byKey(kGitBarPushKey), findsOneWidget);
+    });
+
+    testWidgets(
+        'local-first Push tap prompts for a name (pre-filled from chat title)',
+        (tester) async {
+      final controller = StreamController<bool>.broadcast();
+      addTearDown(controller.close);
+
+      await tester.pumpWidget(_scope(
+        api: _FakeGitOpsApi(),
+        loopActive: controller.stream,
+        settings: const GitPublishSettings(),
+        repo: null, // local-first: no remote identity
+        localStatus: const GitLocalStatus(isRepo: true, hasFiles: true),
+      ));
+      await tester.pump(); // resolve repo-identity + local-status futures
+      await tester.pumpAndSettle(); // let the bar's AnimatedSize expand fully
+
+      // Push is visible (files exist) but there's no remote yet.
+      expect(find.byKey(kGitBarPushKey), findsOneWidget);
+      await tester.tap(find.byKey(kGitBarPushKey));
+      await tester.pumpAndSettle();
+
+      // The sleek name dialog appears, pre-filled with a slug of the chat title.
+      expect(find.byKey(kPushRepoNameDialogKey), findsOneWidget);
+      expect(find.text('my-test-project'), findsOneWidget);
     });
 
     testWidgets(
