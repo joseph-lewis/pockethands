@@ -27,8 +27,10 @@ import 'package:pockethands/features/home/home_greeting_card.dart';
 import 'package:pockethands/features/conversations/new_chat/new_chat_picker_screen.dart';
 import 'package:pockethands/features/home/home_new_chat_button.dart';
 import 'package:pockethands/features/home/home_screen.dart';
+import 'package:pockethands/features/home/home_search_bar.dart';
 import 'package:pockethands/features/projects/app_conversation.dart';
 import 'package:pockethands/features/projects/app_conversations_service.dart';
+import 'package:pockethands/features/projects/git_repositories_service.dart';
 import 'package:pockethands/features/projects/project_list_screen.dart';
 import 'package:pockethands/widgets/ralph_status_tile.dart';
 
@@ -453,6 +455,117 @@ void main() {
       // leads with the GoCode wordmark image + a 'Welcome' heading.
       expect(find.text('Welcome'), findsOneWidget);
       expect(find.text('No chats yet'), findsNothing);
+    });
+
+    // GOCODE_CHAT_HOME_UX §2.7 (tracker:
+    //   "Existing user sees the normal home (recent chats + search + 'New'),
+    //    with NO Projects section.")
+    //
+    // The other §2.7 tests cover the bare/new-user EMPTY state (CTAs + no
+    // chats). This is the complementary EXISTING-user path: a user WITH recent
+    // chats must see the normal home chrome — recent chats + the search bar +
+    // the "New chat" button — and the home BODY must carry NO Projects section
+    // (no project rows, no "Browse all" row, no "Projects" body header). The
+    // Projects TAB in the bottom nav is unaffected (it keeps its destination
+    // label, which is why the "Projects" text assertion is scoped to HomeBody).
+    testWidgets(
+        'existing user (has chats) sees recent chats + search + New, with NO '
+        'Projects section in the body', (tester) async {
+      // Tall viewport so the whole home body lays out (the recent-chats
+      // ListView would otherwise virtualise rows off-screen below the fold).
+      tester.view.physicalSize = const Size(1200, 3000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final api = _StubApiClient(
+        const PingResult(ok: true, statusCode: 200),
+      );
+
+      // Three server chats → the existing-user (has-recents) home path.
+      final chats = <AppConversation>[
+        for (var i = 0; i < 3; i++)
+          AppConversation(
+            id: 'chat-$i',
+            title: 'recent chat $i',
+            lastUpdatedAt:
+                DateTime.utc(2026, 6, 2, 12).subtract(Duration(hours: i)),
+          ),
+      ];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            accountStoreProvider.overrideWithValue(store),
+            apiClientProvider.overrideWithValue(api),
+            githubOAuthServiceProvider
+                .overrideWithValue(_StubGitHubOAuthService()),
+            // Feed the home recents (and the Ralph strip's chat lookup) three
+            // chats; everything else (repos, synced, /ralph/status) resolves to
+            // a benign empty / 404 so no Projects render and the strip hides.
+            appConversationsSearchProvider
+                .overrideWith((ref, q) async => AppConversationsOk(chats)),
+            // No projects — resolve the repos fan-out directly to an empty OK
+            // (the real repository schedules a retry timer that would outlive
+            // the widget tree and trip the pending-timer invariant).
+            gitRepositoriesAllProvidersSearchProvider.overrideWith(
+                (ref, q) async => GitRepositoriesOk(const [])),
+            authenticatedDioProvider.overrideWithValue(
+              Dio()
+                ..httpClientAdapter = _RalphStatusAdapter(
+                  _RalphReply.json(
+                    404,
+                    const <String, Object>{'detail': 'no active loop'},
+                  ),
+                ),
+            ),
+            // Keep the Ralph strip's poll effectively idle so pumpAndSettle
+            // doesn't race a periodic timer.
+            ralphStatusTilePollIntervalProvider
+                .overrideWithValue(const Duration(days: 1)),
+          ],
+          child: const GoCodeApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Existing-user state: recent chats render (NOT the empty state).
+      expect(find.byKey(const ValueKey('home-chat-chat-0')), findsOneWidget);
+      expect(find.text('recent chat 0'), findsOneWidget);
+      expect(find.text('No chats yet'), findsNothing);
+
+      // The normal home chrome: search bar + "New chat" button are present.
+      expect(find.byKey(HomeSearchBar.fieldKey), findsOneWidget);
+      expect(find.byKey(HomeNewChatButton.buttonKey), findsOneWidget);
+
+      // NO Projects section in the home body: no project rows, no "Browse all"
+      // row.
+      expect(find.byKey(const ValueKey('home-projects-browse-all')),
+          findsNothing);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w.key is ValueKey &&
+              (w.key as ValueKey)
+                  .value
+                  .toString()
+                  .startsWith('home-project-'),
+        ),
+        findsNothing,
+        reason: 'no project rows should render in the has-chats home body',
+      );
+
+      // "Projects" survives ONLY as the bottom-nav destination label — never as
+      // a home-body section header.
+      expect(
+        find.descendant(
+          of: find.byType(HomeBody),
+          matching: find.text('Projects'),
+        ),
+        findsNothing,
+        reason: 'the Projects section header must be gone from the home body',
+      );
     });
   });
 
