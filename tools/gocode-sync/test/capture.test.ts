@@ -53,8 +53,8 @@ test("captureClaude returns null when the session file is missing", async () => 
   assert.equal(res, null);
 });
 
-test("captureCursor reads from the hook payload, needs a stable id + messages", () => {
-  const ok = captureCursor({
+test("captureCursor reads from the hook payload (legacy inline shape)", async () => {
+  const ok = await captureCursor({
     conversation_id: "conv-9",
     workspace_path: "/work/repo",
     title: "My chat",
@@ -69,10 +69,91 @@ test("captureCursor reads from the hook payload, needs a stable id + messages", 
   assert.equal(ok!.messages.length, 2);
   assert.equal(ok!.title, "My chat");
 
-  // No id → cannot key a stable chat → null (fail-safe).
-  assert.equal(captureCursor({ messages: [{ role: "user", content: "x" }] }), null);
+  // No id AND no transcript_path → cannot key a stable chat → null (fail-safe).
+  assert.equal(await captureCursor({ messages: [{ role: "user", content: "x" }] }), null);
   // No messages → null.
-  assert.equal(captureCursor({ conversation_id: "c" }), null);
+  assert.equal(await captureCursor({ conversation_id: "c" }), null);
+});
+
+test("captureCursor reads a Cursor 3.x transcript_path JSONL file", async () => {
+  // Cursor 3.x stop-hook payload carries a transcript_path (no inline messages).
+  // Each JSONL line: { role, message: { content: [ {type:"text",text} ] } }.
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "cursor-tx-"));
+  const file = path.join(dir, "abc-123-def.jsonl");
+  const lines = [
+    JSON.stringify({ role: "user", message: { content: [{ type: "text", text: "hello from cursor 3.x" }] } }),
+    JSON.stringify({ role: "assistant", message: { content: [
+      { type: "text", text: "hi there" },
+      { type: "tool_use", name: "Shell" },
+    ] } }),
+    "", // blank line tolerated
+    "not json — skipped",
+  ].join("\n");
+  await fs.writeFile(file, lines, "utf8");
+
+  const res = await captureCursor({
+    transcript_path: file,
+    workspace_path: "/work/repo",
+  });
+  assert.ok(res, "should capture from transcript_path");
+  assert.equal(res!.source, "cursor");
+  // Session id derived from the filename when no explicit conversation_id.
+  assert.equal(res!.ide_session_id, "abc-123-def");
+  assert.equal(res!.messages.length, 2);
+  assert.equal(res!.messages[0].role, "user");
+  assert.equal(res!.messages[0].content, "hello from cursor 3.x");
+  assert.equal(res!.messages[1].role, "assistant");
+  assert.ok(res!.messages[1].content.includes("hi there"));
+  assert.ok(res!.messages[1].content.includes("[tool: Shell]"));
+
+  // Missing transcript file → null (fail-safe, never throws).
+  assert.equal(
+    await captureCursor({ transcript_path: path.join(dir, "nope.jsonl") }),
+    null,
+  );
+});
+
+test("captureCursor SUPPRESSES Ralph/Homer loop-iteration transcripts", async () => {
+  // A loop iteration's transcript carries the loop-body sentinel markers the
+  // runner injects (RALPH_ITER_OK / RALPH_ALL_DONE / HOMER_QUESTION …). These must
+  // NOT become synced chats.
+  const loop = await captureCursor({
+    conversation_id: "loop-iter-1",
+    messages: [
+      { role: "user", content: "...emit RALPH_ITER_OK when the iteration succeeds, RALPH_ALL_DONE when the tracker is complete..." },
+      { role: "assistant", content: "Done. RALPH_ITER_OK" },
+    ],
+  });
+  assert.equal(loop, null, "loop-origin transcript must be suppressed");
+
+  // Homer marker variant is also suppressed.
+  const homer = await captureCursor({
+    conversation_id: "loop-iter-2",
+    messages: [
+      { role: "user", content: "If you need clarification emit HOMER_QUESTION on its own line." },
+    ],
+  });
+  assert.equal(homer, null, "homer loop-origin transcript must be suppressed");
+
+  // A normal human chat that merely mentions the word "ralph" is NOT suppressed.
+  const human = await captureCursor({
+    conversation_id: "human-1",
+    messages: [
+      { role: "user", content: "can you help me name a variable ralph_count?" },
+      { role: "assistant", content: "Sure." },
+    ],
+  });
+  assert.ok(human, "normal chat must NOT be suppressed (no false positive)");
+  assert.equal(human!.messages.length, 2);
+
+  // Escape hatch: env override disables suppression.
+  process.env.GOCODE_SYNC_NO_LOOP_SUPPRESS = "1";
+  const notSuppressed = await captureCursor({
+    conversation_id: "loop-iter-3",
+    messages: [{ role: "user", content: "emit RALPH_ALL_DONE" }],
+  });
+  delete process.env.GOCODE_SYNC_NO_LOOP_SUPPRESS;
+  assert.ok(notSuppressed, "override must disable suppression");
 });
 
 test("captureOpenCode parses the SDK { info, parts } shape (current session only)", () => {

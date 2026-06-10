@@ -8,11 +8,20 @@
 // NOT open Cursor's SQLite or walk its storage — that would be both brittle and
 // the exact "read everything" behaviour the PRD forbids.
 //
-// If the hook payload does not carry conversation content (older Cursor, or a
-// payload shape we don't recognise), we return null → nothing is synced for
-// that turn (fail-safe, never throw, never guess).
+// CURSOR 3.x CHANGE (fixed 2026-06-10): newer Cursor releases STOPPED putting the
+// conversation inline in the stop-hook payload. Instead they hand a
+// `transcript_path` pointing at a per-conversation JSONL file (same shape Claude
+// Code uses: one record per line, `{ role, message: { content: [...] } }`). The
+// old adapter only looked for an inline `messages` array, so on Cursor 3.x it
+// always returned null → "nothing to sync" (the "where are my chats?"
+// regression; sync.log shows the cutover at 2026-06-07 ~02:22Z). We now read the
+// JSONL when there's no inline conversation, mirroring capture/claude.ts.
+//
+// If neither an inline conversation NOR a readable transcript file is present we
+// return null → nothing is synced for that turn (fail-safe, never throw).
 //
 // Zero runtime deps — Node built-ins only.
+import { promises as fs } from "node:fs";
 import path from "node:path";
 import {
   normaliseRole,
@@ -25,13 +34,16 @@ export interface CursorHookPayload {
   /** Stable per-conversation id Cursor assigns. */
   conversation_id?: string;
   conversationId?: string;
+  /** Cursor 3.x: path to a JSONL transcript file for THIS conversation. */
+  transcript_path?: string;
+  transcriptPath?: string;
   /** Workspace root. */
   workspace_path?: string;
   workspaceRoots?: string[];
   cwd?: string;
   /** Optional conversation title. */
   title?: string;
-  /** Messages, under one of several keys Cursor has used. */
+  /** Messages, under one of several keys Cursor has used (pre-3.x inline). */
   messages?: unknown;
   conversation?: unknown;
   transcript?: unknown;
@@ -44,29 +56,84 @@ function firstString(...vals: Array<unknown>): string | undefined {
   return undefined;
 }
 
-/** Coerce one raw message-ish object into a {@link TranscriptMessage}. */
+// ── Loop-origin suppression (2026-06-10) ───────────────────────────────────────
+// Ralph / Homer / Autopilot loop iterations drive an agent with a distinctive
+// loop-body prompt that instructs the agent to emit sentinel markers
+// (RALPH_ALL_DONE, RALPH_ITER_OK, HOMER_QUESTION, …). A human-driven chat never
+// contains these. The user's explicit ask: loop iterations must NOT become synced
+// chats — only their lifecycle NOTIFICATIONS (Complete/Halt/Question/Blocker)
+// should surface (handled separately by gocode-notify's Autopilot badge). So if a
+// captured transcript is clearly a loop iteration, we drop it from sync.
+//
+// Accurate-by-construction: these markers are injected by the loop runner itself,
+// so matching them cannot suppress a normal chat (no false positives). Override
+// with GOCODE_SYNC_NO_LOOP_SUPPRESS=1 if ever needed.
+const LOOP_SENTINELS: RegExp =
+  /\b(?:RALPH|HOMER)_(?:ALL_DONE|ITER_OK|ITER_FAIL|QUESTION|WRONG_BRANCH|BLOCKED|WAITING)\b/;
+
+function isLoopOriginTranscript(messages: TranscriptMessage[]): boolean {
+  if (process.env.GOCODE_SYNC_NO_LOOP_SUPPRESS === "1") return false;
+  // The loop body is injected as a user turn every iteration, so scanning user
+  // messages is sufficient and cheap. Check the first few to bound cost.
+  let scanned = 0;
+  for (const m of messages) {
+    if (m.role !== "user") continue;
+    if (LOOP_SENTINELS.test(m.content)) return true;
+    if (++scanned >= 6) break;
+  }
+  return false;
+}
+
+/** Pull verbatim text out of a `content` field (string or block array). Handles
+ * both Cursor's and Claude's block shapes: {type:"text",text}, tool_use,
+ * tool_result, or a bare string. */
+function extractContent(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    const parts: string[] = [];
+    for (const block of content) {
+      if (typeof block === "string") {
+        parts.push(block);
+      } else if (block && typeof block === "object") {
+        const b = block as Record<string, unknown>;
+        if (typeof b.text === "string") parts.push(b.text);
+        else if (b.type === "tool_use" && typeof b.name === "string")
+          parts.push(`\u200b[tool: ${b.name}]`);
+        else if (b.type === "tool_result") parts.push("\u200b[tool result]");
+      }
+    }
+    return parts.join("\n").trim();
+  }
+  return "";
+}
+
+/** Coerce one raw message-ish object into a {@link TranscriptMessage}. Handles
+ * BOTH the legacy inline shape (pre-3.x: `content`/`text` directly) and the
+ * Cursor 3.x JSONL record shape (`{ role, message: { content: [...] } }`). */
 function coerceMessage(raw: unknown): TranscriptMessage | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
-  // content may be `content`, `text`, or an array of `{text}` blocks.
+  const nested = (r.message && typeof r.message === "object"
+    ? (r.message as Record<string, unknown>)
+    : undefined);
+  // role: top-level `role`/`type` (Cursor JSONL uses top-level `role`; Claude
+  // JSONL uses top-level `type` + nested `message.role`).
+  const roleSrc = r.role ?? r.type ?? nested?.role;
+  // content: inline (`content`/`text`) OR nested under `message.content`.
   let content = "";
   if (typeof r.content === "string") content = r.content;
   else if (typeof r.text === "string") content = r.text;
-  else if (Array.isArray(r.content)) {
-    content = r.content
-      .map((b) => (typeof b === "string" ? b : (b as Record<string, unknown>)?.text))
-      .filter((s): s is string => typeof s === "string")
-      .join("\n")
-      .trim();
-  }
+  else if (Array.isArray(r.content)) content = extractContent(r.content);
+  else if (nested) content = extractContent(nested.content);
   if (!content) return null;
-  const msg: TranscriptMessage = { role: normaliseRole(r.role ?? r.type), content };
+  const msg: TranscriptMessage = { role: normaliseRole(roleSrc), content };
   if (typeof r.timestamp === "string") msg.ts = r.timestamp;
   return msg;
 }
 
-/** Pull a messages array out of the payload under any of the keys Cursor uses. */
-function extractMessages(payload: CursorHookPayload): TranscriptMessage[] {
+/** Pull a messages array out of the payload under any of the keys Cursor uses
+ * for the LEGACY inline shape (pre-3.x). Returns [] when none present. */
+function extractInlineMessages(payload: CursorHookPayload): TranscriptMessage[] {
   const candidates: unknown[] = [];
   for (const key of ["messages", "conversation", "transcript"] as const) {
     const v = payload[key];
@@ -83,20 +150,68 @@ function extractMessages(payload: CursorHookPayload): TranscriptMessage[] {
   return out;
 }
 
+/** Read + parse a Cursor 3.x transcript JSONL file into messages. Returns [] on
+ * any read/parse problem (fail-safe, never throws). One record per line. */
+async function readTranscriptFile(transcriptPath: string): Promise<TranscriptMessage[]> {
+  let raw: string;
+  try {
+    raw = await fs.readFile(transcriptPath, "utf8");
+  } catch {
+    return []; // missing/unreadable → nothing to sync, stay silent + safe
+  }
+  const out: TranscriptMessage[] = [];
+  for (const line of raw.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let rec: unknown;
+    try {
+      rec = JSON.parse(trimmed);
+    } catch {
+      continue; // skip unparseable lines, never throw
+    }
+    const m = coerceMessage(rec);
+    if (m) out.push(m);
+  }
+  return out;
+}
+
+/** Derive a stable session id from a transcript path when the payload omits an
+ * explicit conversation id. Cursor names the file `<conversation-id>.jsonl`. */
+function sessionIdFromTranscriptPath(transcriptPath: string | undefined): string | undefined {
+  if (!transcriptPath) return undefined;
+  const base = path.basename(transcriptPath);
+  const noExt = base.replace(/\.jsonl$/i, "");
+  return noExt || undefined;
+}
+
 /**
  * Capture the CURRENT Cursor conversation from the stop-hook payload. Returns
  * null when the payload carries no recognisable conversation (fail-safe).
  * `fallbackCwd` is used for the workspace path when the payload omits it.
+ *
+ * Async because Cursor 3.x delivers the conversation as a `transcript_path`
+ * pointing at a JSONL file we must read (the legacy inline path needs no I/O).
+ * The dispatcher already `await`s this.
  */
-export function captureCursor(
+export async function captureCursor(
   payload: CursorHookPayload,
   fallbackCwd: string = process.cwd(),
-): CapturedTranscript | null {
-  const sessionId = firstString(payload.conversation_id, payload.conversationId);
+): Promise<CapturedTranscript | null> {
+  const transcriptPath = firstString(payload.transcript_path, payload.transcriptPath);
+  const sessionId =
+    firstString(payload.conversation_id, payload.conversationId) ??
+    sessionIdFromTranscriptPath(transcriptPath);
   if (!sessionId) return null; // no stable id → cannot key a stable chat, skip
 
-  const messages = extractMessages(payload);
+  // Prefer an inline conversation (pre-3.x); else read the JSONL transcript (3.x).
+  let messages = extractInlineMessages(payload);
+  if (messages.length === 0 && transcriptPath) {
+    messages = await readTranscriptFile(transcriptPath);
+  }
   if (messages.length === 0) return null;
+
+  // Drop Ralph/Homer/Autopilot loop iterations — they must not become chats.
+  if (isLoopOriginTranscript(messages)) return null;
 
   const workspace = firstString(
     payload.workspace_path,
