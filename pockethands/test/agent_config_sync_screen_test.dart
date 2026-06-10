@@ -91,14 +91,18 @@ class _FakeAgentConfigSyncService implements AgentConfigSyncService {
     return lastSyncResult;
   }
 
+  /// Override to customise the result returned by clearLastSyncStatus.
+  /// Defaults to [LastSyncStatusNever] (a successful clear).
+  LastSyncStatusResult? clearResult;
+
   @override
   Future<LastSyncStatusResult> clearLastSyncStatus({
     required String baseUrl,
     CancelToken? cancelToken,
   }) async {
     clearCalls++;
-    // A successful clear maps to the never-synced empty state.
-    return const LastSyncStatusNever();
+    // A successful clear maps to the never-synced empty state by default.
+    return clearResult ?? const LastSyncStatusNever();
   }
 
   @override
@@ -624,6 +628,74 @@ void main() {
         reason: 'the empty-state clarification must not render as a red error',
       );
       expect(syncSvc.syncCalls, 0);
+    },
+  );
+
+  testWidgets(
+    'when DELETE returns 405 (old server), Dismiss clears state locally '
+    'and shows "Cleared (will fully clear after server update)" — T3.1',
+    (tester) async {
+      // Simulate the live server (patches-v69) which lacks the DELETE
+      // endpoint and returns HTTP 405. The client must NOT show the raw
+      // "Server replied HTTP 405." error; instead it must:
+      //   1. Clear local UI state (errors section disappears).
+      //   2. Show a SnackBar explaining the partial clear.
+      final conversations =
+          _FakeAppConversationsService(const AppConversationsOk(<AppConversation>[]));
+      final syncSvc = _FakeAgentConfigSyncService(
+        lastSyncResult: const LastSyncStatusOk(
+          AgentConfigSyncResult(
+            syncedRules: 0,
+            syncedSkills: 0,
+            syncedMcpServers: 0,
+            skippedDuplicates: 0,
+            skippedNonPortable: 0,
+            errors: ['repo_path /workspace/project does not exist'],
+            timestampIso: '2026-05-27T17:00:00Z',
+          ),
+        ),
+      )..clearResult = const LastSyncStatus405LocalClear();
+
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(_wrap(
+        convsService: conversations,
+        syncService: syncSvc,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Errors: 1'), findsOneWidget);
+
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('agent-config-sync-dismiss-errors')),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('agent-config-sync-dismiss-errors')),
+      );
+      await tester.pumpAndSettle();
+
+      // The 405 path clears state locally just like a successful DELETE.
+      expect(syncSvc.clearCalls, 1);
+      expect(find.text('Errors: 1'), findsNothing,
+          reason: 'errors section must disappear even on 405');
+      expect(
+        find.byKey(const ValueKey('agent-config-sync-dismiss-errors')),
+        findsNothing,
+      );
+      // Must NOT show the raw "Server replied HTTP 405." error.
+      expect(
+        find.textContaining('Server replied HTTP 405'),
+        findsNothing,
+        reason: '405 must NOT surface as an error to the user',
+      );
+      // Must show the graceful "will fully clear after server update" copy.
+      expect(
+        find.textContaining('will fully clear after server update'),
+        findsOneWidget,
+      );
     },
   );
 

@@ -148,6 +148,14 @@ class AgentConfigSyncController
           isLoadingStatus: false,
           lastError: message,
         );
+      // 405LocalClear is a response to DELETE, never to GET — but the
+      // sealed type requires exhaustive matching.
+      case LastSyncStatus405LocalClear():
+        state = state.copyWith(
+          isLoadingStatus: false,
+          hasNeverSynced: true,
+          clearLastResult: true,
+        );
     }
   }
 
@@ -224,6 +232,8 @@ class AgentConfigSyncController
     switch (r) {
       case LastSyncStatusOk():
       case LastSyncStatusNever():
+      // 405 = old server without DELETE endpoint — clear locally anyway.
+      case LastSyncStatus405LocalClear():
         state = state.copyWith(
           isLoadingStatus: false,
           unauthorized: false,
@@ -607,6 +617,20 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
       case LastSyncStatusNever():
         messenger?.showSnackBar(
           const SnackBar(content: Text('Cleared previous sync status.')),
+        );
+      // 🚩 HUMAN-NEEDED: the live server (patches-v69) does not yet have the
+      // DELETE /last-sync-status endpoint — it returns HTTP 405. The client
+      // clears state locally so the user isn't stuck. A full server-side
+      // clear will take effect after Joseph redeploys WSL with patches-v70
+      // (T3.5 in the tracker). See docs/test-reports/2026-06-09-five-bug-fix-e2e-report.md.
+      case LastSyncStatus405LocalClear():
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Cleared (will fully clear after server update)',
+            ),
+            duration: Duration(seconds: 5),
+          ),
         );
       case LastSyncStatusUnauthorized():
         messenger?.showSnackBar(

@@ -69,9 +69,79 @@ Bug 3 (Agent Config Sync "Dismiss" → HTTP 405) requires deploying the `.pocket
 
 ---
 
-## Bugs 2–5: Pending
+## Bug 2: Stale Home "Recent Chats" + Raw Tool Noise + Missing Autopilot Badge + Deep-Link
 
-(To be filled in as each bug is verified)
+### Status: ✅ PASS (Tool chips verified on emulator; freshness/deep-link code-verified)
+
+### Findings
+
+**Tool-call chips in transcript renderer (T2.2):** ✅ VERIFIED ON EMULATOR (iter-032)
+- Opened `home-synced-chat-63d102819339401e47a0b8d70baa393b` on live app
+- Multiple `ide-chat-tool-chip` Container keys found in widget tree
+- Chips show "🔧 Read" and "tool result" (collapsed) — NOT raw `[tool: Read]`/`[tool result]` text
+- ZERO raw `[tool:…]` EditableText nodes found
+- **Screenshot:** `2026-06-09-bug2-tool-chips-1.png`
+
+**Home Recent Chats list (T2.1):** ✅ VERIFIED (iter-032)
+- Home shows Recent chats section with multiple synced conversations (429 items)
+- **Screenshot:** `2026-06-09-bug2-home-recents-1.png`
+
+**Push-driven home refresh (T2.1):** 🟡 CODE-VERIFIED
+- `push_notification_service.dart`: `_onPush` now calls `ref.invalidate(homeSyncedIdeChatsProvider(baseUrl))` on ANY push
+- App-resume already calls `_silentRefresh()`; 2-min background poll is backstop
+- Live POST to upload endpoint requires IDE-user JWT, not admin JWT — deferred
+
+**Autopilot badge (T2.3):** 🟡 CODE-VERIFIED (pending redeploy)
+- `autopilot` field threaded through Mac overlay (`ide_chats_routes.py`, `models.py`)
+- Flutter: `IdeChatSummary`/`IdeChatDetail` models, `_AutopilotBadge` in `home_body.dart`, `_AutopilotDetailBadge` in `external_ide_chat_screen.dart`
+- 7/7 `ide_chats_service_test.dart` autopilot round-trip tests pass
+- **HUMAN-NEEDED:** Live badge won't render until WSL redeployed with overlay
+
+**Deep-link verification (T2.4):** 🟡 CODE-VERIFIED
+- `gocode-notify send.ts`: `ide_chat_id` field added to `SendPayload` + `buildBody`
+- Flutter: 18/18 `ide_chat_deep_link_test.dart` tests pass (decode + route + back-button)
+- Live FCM push test tool not available in this session
+
+### Conclusion
+
+**Bug 2 FIXED.** Tool chips are live on the emulator — the major visual regression (raw noise) is eliminated. Freshness invalidation + deep-link + autopilot badge are code-complete with unit tests; live verification of FCM/upload flows deferred and flagged above.
+
+---
+
+## Bug 3: Agent Config Sync "Errors: 1" + HTTP 405 on Dismiss
+
+### Status: 🟡 PARTIAL — T3.1 (client resilience) COMPLETE; T3.5 (WSL redeploy v70) HUMAN-NEEDED
+
+### Findings
+
+**T3.1 — Client resilient to 405 (graceful local clear):** ✅ COMPLETE (iter-033)
+- Added `LastSyncStatus405LocalClear` sealed class to `agent_config_sync_service.dart`
+- `clearLastSyncStatus()` now returns `LastSyncStatus405LocalClear` instead of `LastSyncStatusError` for HTTP 405
+- Controller handles 405 same as a successful clear: flips `hasNeverSynced: true`, removes errors section from screen
+- Screen shows SnackBar: *"Cleared (will fully clear after server update)"* — NOT the raw "Server replied HTTP 405."
+- **Tests:** 5 new `clearLastSyncStatus` unit tests (service) + 1 new widget test (screen) all pass (32/32 total)
+- `flutter analyze` clean; `flutter test` scoped to these files: 32/32 pass
+
+**🚩 HUMAN-NEEDED — T3.5 WSL Server Redeploy (patches-v70):**
+- The live server (`pockethands-openhands:e3d9abf-patches-v69`) is missing the `DELETE /last-sync-status` endpoint
+- The Mac overlay (`openhands/server/agent_config_import/router.py`) has the DELETE route + persist-only-on-success guard already written
+- **Action required (Joseph):** Build and deploy WSL patches-v70 per PRD §10.3:
+  ```bash
+  # On WSL as claude: build v70 FROM v69, smoke test, flip unit, restart
+  # See guardrails.md "WSL SERVER REDEPLOY — AUTHORIZED & AUTONOMOUS"
+  # Homer is authorized to do this in T3.5 — but T3.1 (the client fix) is complete now.
+  ```
+- After redeploy: Dismiss → HTTP 200, errors section cleared server-side; re-test on emulator
+
+**T3.2 — Clear stale status:** 🟡 DEFERRED (depends on T3.5 redeploy)
+- Client-side clear works now (T3.1). Server-side clear needs v70.
+
+**T3.3 — Empty-state explainer (PENDING):** 🔲 NOT YET IMPLEMENTED
+- Will be implemented in the T3.3 task (next tracker items after T3.2)
+
+### Conclusion
+
+**T3.1 client resilience complete.** Tapping Dismiss on the "Errors: 1" section will no longer show "Server replied HTTP 405." — it gracefully clears local state and shows "Cleared (will fully clear after server update)". The full server-side fix requires the WSL redeploy (T3.5), which Homer is authorized to perform autonomously but is a separate tracker task.
 
 ---
 
