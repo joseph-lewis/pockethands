@@ -217,3 +217,17 @@
 - Prime takeover (round 34): cheap worker stalled after verification was done — had all evidence but kept re-reading code instead of committing. Prime updated the report, flipped 5 T3-E2E tracker boxes, committed.
 - Boxes flipped: Open Agent Config Sync, Tap Dismiss, Assert empty-state, (If feasible) open chat, Record pass/fail.
 - Result: success
+
+## Iter 038
+
+- Task: T4.1-T4.4 + T4.5 + T4-SMOKE — Bug 4: Active Runs filter + names + status + badges
+- Implemented T4.1: client-side filter in `_buildOkBody` keeps only running/awaitingInput rows
+- Implemented T4.2: `fromJson` replaces generic "Conversation <hex>" titles with repo name or "Untitled run"
+- Implemented T4.3: `fromJson` reads `execution_status`/`sandbox_status` before legacy `status` field
+- Implemented T4.4: new `AppConversationRunType` enum + `runType` getter + `_RunTypeBadge` widget + status pill Container with Keys `active-run-status-pill-<id>` + `active-run-type-badge-<id>`
+- T4.5: client-side filtering done (no server overlay needed for today's live server)
+- T4-SMOKE: 16 new tests added to active_runs_screen_test.dart — all green; pre-existing 1 failure is baseline
+- `flutter analyze` clean (No issues found)
+- Multiple Prime takeovers (rounds 4, 19, 34, 50) — worker kept reading files instead of writing/committing
+- Boxes flipped: T4.1, T4.2, T4.3, T4.4, T4.5, T4-SMOKE analyze, T4-SMOKE test
+- Result: success

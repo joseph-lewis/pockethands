@@ -16,6 +16,23 @@ import 'package:flutter/foundation.dart';
 /// new enum value the server adds later.
 enum AppConversationStatus { idle, running, awaitingInput, paused, error, done, unknown }
 
+/// Run type inferred from agent_kind / acp_server / origin fields.
+/// Used to render a typed badge on Active Runs rows (PRD §5.2 T4.4).
+enum AppConversationRunType {
+  /// A Ralph/Homer autonomous loop.
+  autopilot,
+  /// A Cursor IDE-launched conversation.
+  cursor,
+  /// A Claude.app / Claude Code IDE-launched conversation.
+  claude,
+  /// An OpenCode IDE-launched conversation.
+  opencode,
+  /// A normal in-app GoCode chat (agent_kind == 'openhands').
+  gocode,
+  /// Unknown / unclassified.
+  unknown,
+}
+
 @immutable
 class AppConversation {
   const AppConversation({
@@ -27,6 +44,9 @@ class AppConversation {
     this.sandboxId,
     this.lastUpdatedAt,
     this.pendingMessageCount = 0,
+    this.agentKind,
+    this.acpServer,
+    this.origin,
     this.raw,
   });
 
@@ -66,6 +86,45 @@ class AppConversation {
   /// server omits the field.
   final int pendingMessageCount;
 
+  /// Agent kind from the server response (e.g. `"openhands"`, `"acp"`,
+  /// `"ralph"`). Used to derive [runType].
+  final String? agentKind;
+
+  /// ACP server identifier from the server response (e.g. `"cursor"`,
+  /// `"claude"`, `"opencode"`). Present for IDE-proxied conversations.
+  final String? acpServer;
+
+  /// Launch origin from the server response (e.g. `"ide-launch"`).
+  /// Overlaps with ideLoops discovered via `/ralph/active`.
+  final String? origin;
+
+  /// Derived run type based on [agentKind], [acpServer], and [origin].
+  /// Used to render the type badge on Active Runs rows (PRD §5.2 T4.4).
+  AppConversationRunType get runType {
+    // Autopilot: ralph/homer loop marker
+    final kind = agentKind?.toLowerCase() ?? '';
+    final acp = acpServer?.toLowerCase() ?? '';
+    final orig = origin?.toLowerCase() ?? '';
+    if (kind == 'ralph' || kind == 'homer' || orig.contains('autopilot')) {
+      return AppConversationRunType.autopilot;
+    }
+    // IDE-proxied: use acpServer label
+    if (acp.contains('cursor')) return AppConversationRunType.cursor;
+    if (acp.contains('claude')) return AppConversationRunType.claude;
+    if (acp.contains('opencode') || acp.contains('open_code')) {
+      return AppConversationRunType.opencode;
+    }
+    // IDE-launched origin
+    if (orig.contains('cursor')) return AppConversationRunType.cursor;
+    if (orig.contains('claude')) return AppConversationRunType.claude;
+    if (orig.contains('opencode') || orig.contains('open_code')) {
+      return AppConversationRunType.opencode;
+    }
+    // Normal in-app chat
+    if (kind == 'openhands' || kind.isEmpty) return AppConversationRunType.gocode;
+    return AppConversationRunType.unknown;
+  }
+
   /// The verbatim JSON map this row was decoded from (`null` when the
   /// instance was built directly via the constructor). [toJson] echoes
   /// this map unchanged so unknown/forward-compat server fields survive
@@ -82,10 +141,36 @@ class AppConversation {
     final id = raw['id'] ?? raw['conversation_id'] ?? raw['conversationId'];
     if (id is! String || id.isEmpty) return null;
     final rawTitle = raw['title'];
-    final title = (rawTitle is String && rawTitle.trim().isNotEmpty)
-        ? rawTitle
-        : 'Untitled chat';
-    final status = _statusFromJson(raw['status']);
+    // Replace generic server-generated "Conversation <hex5>" titles with a
+    // friendlier label (PRD §5.2 T4.2). Pattern: "Conversation " + 1-8 hex chars.
+    final genericTitleRe = RegExp(r'^Conversation [0-9a-f]{1,8}$', caseSensitive: false);
+    String title;
+    if (rawTitle is String && rawTitle.trim().isNotEmpty) {
+      if (genericTitleRe.hasMatch(rawTitle.trim())) {
+        // Use selected_repository as the fallback label if available;
+        // otherwise use a readable "Untitled run" label.
+        final repo = raw['selected_repository'] ?? raw['selectedRepository'];
+        title = (repo is String && repo.trim().isNotEmpty)
+            ? repo.trim()
+            : 'Untitled run';
+      } else {
+        title = rawTitle.trim();
+      }
+    } else {
+      title = 'Untitled chat';
+    }
+    // PRD §5.1 T4.3: the search response exposes `execution_status` /
+    // `sandbox_status` but NOT `status`. Read execution_status first, then
+    // sandbox_status, then the legacy `status` field as a final fallback.
+    final status = _statusFromJson(raw['execution_status']) != AppConversationStatus.unknown
+        ? _statusFromJson(raw['execution_status'])
+        : _statusFromJson(raw['sandbox_status']) != AppConversationStatus.unknown
+            ? _statusFromJson(raw['sandbox_status'])
+            : _statusFromJson(raw['status']);
+    // PRD §5.2 T4.4: read agent_kind / acp_server / origin for run-type badges.
+    final agentKind = _stringOrNull(raw['agent_kind']) ?? _stringOrNull(raw['agentKind']);
+    final acpServer = _stringOrNull(raw['acp_server']) ?? _stringOrNull(raw['acpServer']);
+    final origin = _stringOrNull(raw['origin']);
     final model = _stringOrNull(raw['model']) ??
         _stringOrNull(raw['llm_model']) ??
         _stringOrNull(raw['profile_name']);
@@ -116,6 +201,9 @@ class AppConversation {
       sandboxId: sandboxId,
       lastUpdatedAt: lastUpdatedAt,
       pendingMessageCount: pendingMessageCount,
+      agentKind: agentKind,
+      acpServer: acpServer,
+      origin: origin,
       raw: Map<String, dynamic>.from(raw),
     );
   }
@@ -250,7 +338,10 @@ class AppConversation {
       other.selectedRepository == selectedRepository &&
       other.sandboxId == sandboxId &&
       other.lastUpdatedAt == lastUpdatedAt &&
-      other.pendingMessageCount == pendingMessageCount;
+      other.pendingMessageCount == pendingMessageCount &&
+      other.agentKind == agentKind &&
+      other.acpServer == acpServer &&
+      other.origin == origin;
 
   @override
   int get hashCode => Object.hash(
@@ -262,6 +353,9 @@ class AppConversation {
         sandboxId,
         lastUpdatedAt,
         pendingMessageCount,
+        agentKind,
+        acpServer,
+        origin,
       );
 
   @override
