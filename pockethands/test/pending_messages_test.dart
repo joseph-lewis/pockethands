@@ -1433,4 +1433,152 @@ void main() {
       );
     });
   });
+
+  // PRD §2.3 final acceptance: "Empty queue → no banner. No layout jump when
+  // the keyboard toggles." The slim banner self-hides on an empty queue (both
+  // the mount guard `if (s.pending.isNotEmpty)` in the chat body Column AND
+  // PendingMessagesBar.build's `if (pending.isEmpty) return SizedBox.shrink()`)
+  // and, being mounted ABOVE the Composer that owns the viewInsets padding,
+  // the empty-queue layout above the composer must not shift when the keyboard
+  // opens/closes. These lock both halves of that criterion.
+  group('queued banner empty-state + keyboard layout (PRD §2.3)', () {
+    testWidgets('an empty queue renders no banner at all', (tester) async {
+      tester.view.physicalSize = const Size(1000, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      // Idle agent, no events → nothing ever gets queued.
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _idleStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      // With zero queued messages neither the banner host nor the collapsed
+      // toggle pill is in the tree — the queue UI is completely absent.
+      expect(find.byKey(const ValueKey('chat-pending-bar')), findsNothing);
+      expect(find.byKey(const ValueKey('chat-pending-banner-toggle')),
+          findsNothing);
+      // The composer is still present and usable — only the banner is gone.
+      expect(find.byKey(const ValueKey('composer-text-field')), findsOneWidget);
+    });
+
+    testWidgets(
+        'draining the queue to empty makes the banner disappear again',
+        (tester) async {
+      tester.view.physicalSize = const Size(1000, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _runningStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/pending-messages', 200, {'ok': true});
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      // Queue one message → the banner appears.
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        'only one',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('chat-pending-banner-toggle')),
+          findsOneWidget);
+
+      // Expand and delete the sole chip via its × handle → queue is now empty.
+      await tester.tap(
+          find.byKey(const ValueKey('chat-pending-banner-toggle')));
+      await tester.pumpAndSettle();
+      final chip = find.ancestor(
+        of: find.text('only one'),
+        matching: find.byType(Row),
+      );
+      await tester.tap(find.descendant(
+        of: chip.first,
+        matching: find.byTooltip('Delete from queue'),
+      ).first);
+      await tester.pumpAndSettle();
+
+      // Empty queue → no banner (host gone AND no collapsed toggle).
+      expect(find.byKey(const ValueKey('chat-pending-bar')), findsNothing);
+      expect(find.byKey(const ValueKey('chat-pending-banner-toggle')),
+          findsNothing);
+    });
+
+    testWidgets(
+        'with an empty queue, toggling the keyboard introduces no banner and '
+        'no layout jump above the composer', (tester) async {
+      tester.view.physicalSize = const Size(1000, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _idleStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      final composer = find.byKey(const ValueKey('composer-text-field'));
+      final topBefore = tester.getRect(composer).top;
+      expect(find.byKey(const ValueKey('chat-pending-bar')), findsNothing);
+
+      // Open the keyboard. The resizing Scaffold lifts the composer clear of
+      // the inset; no phantom banner may appear above it.
+      const keyboardInset = 600.0;
+      tester.view.viewInsets = const FakeViewPadding(bottom: keyboardInset);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('chat-pending-bar')), findsNothing,
+          reason: 'an empty queue must not grow a banner when the keyboard '
+              'opens');
+      final screenH =
+          tester.view.physicalSize.height / tester.view.devicePixelRatio;
+      expect(
+        tester.getRect(composer).bottom,
+        lessThanOrEqualTo(screenH - keyboardInset + 1.0),
+        reason: 'the composer must sit above the open keyboard',
+      );
+
+      // Close the keyboard. The composer returns to exactly where it started —
+      // i.e. the keyboard toggle caused no residual layout jump.
+      tester.view.viewInsets = FakeViewPadding.zero;
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('chat-pending-bar')), findsNothing);
+      expect(
+        tester.getRect(composer).top,
+        closeTo(topBefore, 0.5),
+        reason: 'closing the keyboard must restore the original layout with '
+            'no jump',
+      );
+    });
+  });
 }
