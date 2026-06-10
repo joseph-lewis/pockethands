@@ -50,6 +50,10 @@ BRANCH_SUFFIX=""
 MODEL_OVERRIDE=""
 ORACLE_MODEL_OVERRIDE=""
 PRIME_MODEL_OVERRIDE=""
+# PER_ROLE_CASCADE Phase 2 — comma-separated ordered WORKER fallback profile
+# names (the cascade tail the worker falls through to after its primary fails).
+# Stamped into runner.openhands.fallback_profiles. Empty ⇒ no extra fallbacks.
+WORKER_FALLBACK_PROFILES=""
 MAX_ITER=""
 RUNNER_KIND=""
 # Worktree isolation: when on, the loop runs in its own git worktree dir on its
@@ -82,6 +86,7 @@ while [[ $# -gt 0 ]]; do
     --model-override) MODEL_OVERRIDE="$2"; shift 2 ;;
     --oracle-model-override) ORACLE_MODEL_OVERRIDE="$2"; shift 2 ;;
     --oracle-prime-model-override) PRIME_MODEL_OVERRIDE="$2"; shift 2 ;;
+    --worker-fallback-profiles) WORKER_FALLBACK_PROFILES="$2"; shift 2 ;;
     --max-iter) MAX_ITER="$2"; shift 2 ;;
     --runner-kind) RUNNER_KIND="$2"; shift 2 ;;
     --worktree) WORKTREE=1; shift ;;
@@ -536,10 +541,10 @@ fi
 # so the oracle arm can target a stronger model than the bulk worker iters. The template
 # already carries the runner.openhands sub-block defaults (base_url / jwt_env / timeouts /
 # oracle_conversation_id); we only need to flip the kind and stamp the profile names here.
-if [[ -n "$MAX_ITER" || -n "$MODEL_OVERRIDE" || -n "$ORACLE_MODEL_OVERRIDE" || -n "$PRIME_MODEL_OVERRIDE" || -n "$RUNNER_KIND" ]]; then
-  python3 - .ralph/config.json "$MAX_ITER" "$MODEL_OVERRIDE" "$RUNNER_KIND" "$ORACLE_MODEL_OVERRIDE" "$PRIME_MODEL_OVERRIDE" <<'PYEOF'
+if [[ -n "$MAX_ITER" || -n "$MODEL_OVERRIDE" || -n "$ORACLE_MODEL_OVERRIDE" || -n "$PRIME_MODEL_OVERRIDE" || -n "$RUNNER_KIND" || -n "$WORKER_FALLBACK_PROFILES" ]]; then
+  python3 - .ralph/config.json "$MAX_ITER" "$MODEL_OVERRIDE" "$RUNNER_KIND" "$ORACLE_MODEL_OVERRIDE" "$PRIME_MODEL_OVERRIDE" "$WORKER_FALLBACK_PROFILES" <<'PYEOF'
 import json, sys
-cfg_path, max_iter_s, model_override, runner_kind, oracle_override, prime_override = sys.argv[1:]
+cfg_path, max_iter_s, model_override, runner_kind, oracle_override, prime_override, worker_fallbacks_csv = sys.argv[1:]
 with open(cfg_path) as f:
     cfg = json.load(f)
 
@@ -573,6 +578,24 @@ if runner_kind:
             oh['oracle_profile_name'] = worker_profile
         # A fresh loop has no oracle conversation yet; preserve any template default.
         oh.setdefault('oracle_conversation_id', None)
+
+# PER_ROLE_CASCADE Phase 2 — stamp the WORKER fallback cascade into
+# runner.openhands.fallback_profiles (an ordered, de-duplicated JSON array of
+# profile NAMEs). The OH runner falls through these in order when the primary
+# worker profile errors / can't tool-call. Empty CSV ⇒ leave whatever the
+# template had (default []). Stamp whenever the (resolved) runner is
+# openhands-conversation, even if --runner-kind wasn't re-passed this init.
+_eff_kind = (cfg.get('runner', {}) or {}).get('kind', runner_kind or '')
+if (worker_fallbacks_csv or '').strip() and _eff_kind == 'openhands-conversation':
+    _seen = set()
+    _fallbacks = []
+    for _name in worker_fallbacks_csv.split(','):
+        _n = _name.strip()
+        if _n and _n not in _seen:
+            _seen.add(_n)
+            _fallbacks.append(_n)
+    oh2 = cfg.setdefault('runner', {}).setdefault('openhands', {})
+    oh2['fallback_profiles'] = _fallbacks
 
 # Oracle Prime profile (PRD §4.5 resolution: prime -> oracle -> worker -> active).
 # Stamped into the TOP-LEVEL oracle_prime.profile_name (runner-agnostic — the

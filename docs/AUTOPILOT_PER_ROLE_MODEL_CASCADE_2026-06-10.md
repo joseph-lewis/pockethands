@@ -136,3 +136,126 @@ consumed.
   yet cascade-aware — it still edits single profiles per role. A future pass
   could extend it the same way.
 
+---
+
+# Phase 2 — Runner consumption (the cascade actually fires)
+
+**Status:** ✅ implemented + bin-deployed to WSL. (Overlay `.py` redeploy =
+Docker image rebuild, see "Deploy" below.)
+
+Phase 1 persisted + surfaced the per-role fallback arrays but the runner only
+read the primary scalar. Phase 2 wires the **Worker** cascade end-to-end so a
+failing worker model never dead-ends — it falls through the user's ordered
+fallback list (cheap/free → … → the reliable bottom entry) until one makes
+progress. Oracle + Prime fallback lists are persisted + projected on
+`GET /settings` (so the UI round-trips them) but their *runtime* consumption is
+a deliberate fast-follow — only the Worker list is plumbed into the loop here.
+
+## How the cascade decides to advance
+
+The Oracle-Prime takeover already handles **repeated-identical-action
+spirals**. The cascade handles a *different* failure class: **"this model is the
+wrong tool / is failing."** A turn triggers a cascade hop only when it ends in a
+genuine model-capability failure:
+
+- **non-tool-caller wedge** — `RALPH_BLOCKED: model emitted a reply but no tool
+  call` (the agentic-capability marker `oh_idle_marker` already emits).
+- **context-window overflow** — `RALPH_BLOCKED: context too long for model …`.
+- **provider/API error this turn** — any `RALPH_API_OFFLINE: …`.
+
+A clean `RALPH_ITER_OK` / `RALPH_ALL_DONE` / `RALPH_QUESTION`, or a
+human-gating `RALPH_BLOCKED` (jwt expired, total timeout, wrong branch) is
+**NOT** a capability failure — the cascade must never mask a success or a
+human-gate. This is the pure classifier `oh_marker_is_capability_fail`.
+
+## The mechanism (reuses Prime's `switch_profile`)
+
+On a capability-fail turn with fallbacks remaining, the runner:
+
+1. `switch_profile`s the **same conversation** to the next fallback NAME
+   (server resolves base_url/api_key — identical to a Prime takeover; only the
+   model changes, files/shell/MCP/history all persist).
+2. Re-sends the **same prompt** turn.
+3. Re-polls. Stops at the first turn that does *not* end in a capability fail.
+4. Walks the **whole list once**; if exhausted, the last turn's marker stands
+   (today's behaviour for the primary). The driver's `grep … | tail -1` reads
+   the final marker, so intermediate failed-turn markers never poison the
+   outcome.
+
+Suppressed during a **loop-level Prime RESCUE** (`OH_RESCUE_PROFILE` set) —
+there the worker *is* Prime, so cheapening it would be wrong.
+
+## The plumbing path (settings → config.json → runner)
+
+```
+settings.json (per-user)
+  agent_settings.default_ralph_runner_fallback_profiles : ["sonnet","opus"]
+        │  read by
+        ▼
+ralph_runner_profile.read_user_runner_fallback_profiles()   (rrp, new)
+        │  resolved in
+        ▼
+ralph_supervisor._resolve_ralph_profiles()  → (worker, oracle, prime, fallbacks)
+        │  passed as
+        ▼
+ralph_init.sh --worker-fallback-profiles "sonnet,opus"
+        │  stamped into
+        ▼
+.ralph/config.json  runner.openhands.fallback_profiles : ["sonnet","opus"]
+        │  read at loop time by
+        ▼
+ralph_runner_openhands.sh  (cascade advance loop in oh_main)
+```
+
+## Key files (Phase 2)
+
+- `.pockethands-patches/v0/openhands/app_server/ralph_runner_profile.py` —
+  `normalize_profile_list`, `get_profile_list_from_settings`, the three
+  `read_user_*_fallback_profiles` accessors, and
+  `project_ralph_fallback_profiles_get_response` (all read-only; the Flutter
+  client owns writes).
+- `.pockethands-patches/v0/openhands/server/settings/schema.py` — the three
+  `default_ralph_*_fallback_profiles: list[str]` schema fields.
+- `.pockethands-patches/v0/openhands/server/services/ralph_supervisor.py` —
+  `_resolve_ralph_profiles` now returns the worker fallback list;
+  `_build_init_argv` passes `--worker-fallback-profiles`.
+- `.cursor/skills/ralph/scripts/ralph_init.sh` — accepts
+  `--worker-fallback-profiles` and stamps `runner.openhands.fallback_profiles`.
+- `.cursor/skills/ralph/scripts/ralph_runner_openhands.sh` — `OH_WORKER_FALLBACKS`
+  load, `oh_marker_is_capability_fail`, `_oh_pl_emit` (records `OH_TURN_MARKER`),
+  and the cascade advance loop in `oh_main`.
+- `.pockethands-patches/v0/tests/settings/test_ralph_fallback_profiles_setting.py`
+  — 34 tests (normalize / get / file-read / isolation / projection).
+- `.cursor/skills/ralph/scripts/tests/test_worker_fallback_cascade.sh` —
+  28 assertions (classifier truth table + cascade advance / exhaust / stop /
+  empty-list / failed-switch-skip).
+
+## Testing / Verification (Phase 2)
+
+- `pytest tests/settings/test_ralph_fallback_profiles_setting.py` → **34 passed**.
+- `pytest tests/settings/ tests/ralph/` → the only failures (14) are
+  **pre-existing** on this bare host (JWT/token harness `401`s) — verified
+  identical with the Phase-2 changes stashed (same 14 fail at HEAD). Phase 2
+  adds 34 passing tests and breaks none.
+- `bash test_worker_fallback_cascade.sh` → **28 ok / 0 fail**.
+- Existing Oracle-Prime bash tests still green (takeover/handback 22,
+  spiral-detection 14, disabled-parity 19) — the cascade reuses but doesn't
+  disturb the Prime path.
+- `bash -n` clean on `ralph_init.sh` + `ralph_runner_openhands.sh` locally AND
+  on WSL after deploy.
+
+## Deploy (Phase 2)
+
+- **Bin scripts** (`ralph_init.sh`, `ralph_runner_openhands.sh`): ✅ deployed to
+  `/home/claude/openhands-ralph/bin/` (base64-stream tarball), `bash -n` clean
+  on the far side. WSL pre-deploy sizes matched repo HEAD exactly (no WSL-only
+  drift to clobber).
+- **Overlay `.py`** (`ralph_runner_profile.py`, `ralph_supervisor.py`,
+  `schema.py`): these are **baked into the OpenHands Docker image at build**
+  (AGENTS.md §2.5) — NOT hot-deployable. They require a Docker image rebuild +
+  OpenHands server restart on the live box. Until that rebuild runs, a new loop
+  start will stamp an **empty** `fallback_profiles` (the supervisor that reads
+  the fallback list lives in the un-rebuilt image), so the cascade is dormant.
+  Once rebuilt, the worker cascade is live end-to-end. *(This rebuild is a
+  user-impacting op on a multi-user server — left for an explicit go-ahead.)*
+

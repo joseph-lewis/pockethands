@@ -60,6 +60,18 @@ OH_SPIRAL_SEEN_IDS=""        # processed event ids (poll-overlap dedup guard)
 OH_PRIME_ACTIVE=0            # 1 while Prime drives (detection suspended — T5)
 OH_SOH=$'\001'               # field delimiter between event id and signature
 
+# -------- PER_ROLE_CASCADE (Phase 2) — worker fallback cascade state --------
+# The OH runner falls through these saved-profile NAMEs, in order, when the
+# PRIMARY worker profile produces a model-capability failure (can't tool-call,
+# ErrorEvent/API failure, or context-overflow) — switching the SAME conversation
+# via switch_profile and re-sending the same turn, until one profile makes
+# progress or the list is exhausted (then the original marker stands). This is
+# distinct from Oracle-Prime takeover (which handles repeated-action SPIRALS):
+# the cascade handles "this model is the wrong tool for the job / is failing".
+OH_WORKER_FALLBACKS=()       # ordered fallback profile NAMEs (from config)
+OH_CASCADE_IDX=0             # how many fallbacks consumed so far this iter
+OH_TURN_MARKER=""            # marker the LAST poll-loop turn ended on (set at exits)
+
 # -------- Oracle Prime takeover/handback state (PRD §4.2/§4.3, T5) --------
 # On a declared spiral, the runner switches the SAME conversation's profile to
 # the resolved Prime profile (switch_profile), injects a takeover briefing, and
@@ -581,6 +593,33 @@ oh_error_marker() {
   fi
 }
 
+# -------- PER_ROLE_CASCADE (Phase 2) — marker emit + capability classifier ----
+# _oh_pl_emit <marker>: the SINGLE chokepoint every poll-loop exit routes its
+# terminal marker through. Records it in OH_TURN_MARKER (so the cascade driver
+# can inspect WHY the turn ended without re-parsing stdout) AND echoes it to
+# stdout exactly as before (the driver's `grep | tail -1` still sees it). Keeping
+# the echo means a non-cascade install is byte-for-byte unchanged.
+_oh_pl_emit() { OH_TURN_MARKER="$1"; echo "$1"; }
+
+# oh_marker_is_capability_fail <marker>: return 0 iff this marker means "the
+# CURRENT model is the wrong tool / is failing" — i.e. a cascade to the next
+# fallback profile is the right move. Triggers (per the agreed Phase-2 design):
+#   * non-tool-caller wedge  — "model emitted a reply but no tool call"
+#   * context-too-long       — the model's context window was exceeded
+#   * ErrorEvent / API offline — a provider error surfaced mid-turn for THIS model
+# A clean RALPH_ITER_OK / RALPH_ALL_DONE / RALPH_QUESTION / a human-blocked
+# RALPH_BLOCKED (jwt/branch/etc.) is NOT a capability failure — the cascade must
+# never mask a genuine human-gating or success signal. Pure — no I/O.
+oh_marker_is_capability_fail() {
+  local m="$1"
+  case "$m" in
+    *"no tool call"*)               return 0 ;;  # non-agentic-capable wedge
+    *"context too long for model"*) return 0 ;;  # context-window overflow
+    "RALPH_API_OFFLINE:"*)          return 0 ;;  # provider/model error this turn
+    *) return 1 ;;
+  esac
+}
+
 # -------- Poll the event stream until a marker / error / timeout --------
 oh_poll_loop() {
   local base="$1" conv_id="$2" poll="$3" idle_timeout="$4" total_timeout="$5" model="${6:-}"
@@ -597,11 +636,11 @@ oh_poll_loop() {
   local oh_hb_last="$start_ts"
   while :; do
     now="$(date +%s)"
-    if (( now - start_ts > total_timeout )); then echo "RALPH_BLOCKED: total timeout"; return 0; fi
+    if (( now - start_ts > total_timeout )); then _oh_pl_emit "RALPH_BLOCKED: total timeout"; return 0; fi
     # §4.1: at idle timeout, classify the wedge — prose-without-tool-call gets a
     # specific "not agentic-capable" marker; a true no-output hang stays generic.
     if (( now - idle_at  > idle_timeout  )); then
-      oh_idle_marker "$oh_actions_seen" "$oh_messages_seen"; return 0
+      _oh_pl_emit "$(oh_idle_marker "$oh_actions_seen" "$oh_messages_seen")"; return 0
     fi
     # Liveness heartbeat to stderr while waiting on a (possibly quiet) turn.
     if (( now - oh_hb_last >= oh_hb_every )); then
@@ -611,9 +650,13 @@ oh_poll_loop() {
     fi
 
     if ! oh_curl GET "$base/api/v1/conversation/$conv_id/events/search?sort_order=TIMESTAMP&limit=100&timestamp__gte=$last_iso" ""; then
-      echo "RALPH_API_OFFLINE: events poll curl failed"; return 0
+      _oh_pl_emit "RALPH_API_OFFLINE: events poll curl failed"; return 0
     fi
-    if ! oh_check_status "events-poll"; then return 0; fi
+    # oh_check_status echoes its own marker to stdout on a non-2xx; capture it so
+    # the cascade driver can see it in OH_TURN_MARKER, then re-emit unchanged.
+    local _cs_out _cs_rc
+    _cs_out="$(oh_check_status "events-poll")"; _cs_rc=$?
+    if (( _cs_rc != 0 )); then OH_TURN_MARKER="$_cs_out"; [[ -n "$_cs_out" ]] && echo "$_cs_out"; return 0; fi
 
     events="$OH_BODY"
     # API returns {"items":[...]} (not "events"). Support both for resilience.
@@ -633,7 +676,7 @@ oh_poll_loop() {
       # RALPH_BLOCKED marker (PRD §4.2, T5); any other ErrorEvent stays the
       # generic transient RALPH_API_OFFLINE the driver already retries.
       if printf '%s' "$events" | jq -e '(.items // .events // [])[] | select(.kind=="ErrorEvent")' >/dev/null 2>&1; then
-        oh_error_marker "$(oh_extract_error_text "$events")" "$model"; return 0
+        _oh_pl_emit "$(oh_error_marker "$(oh_extract_error_text "$events")" "$model")"; return 0
       fi
 
       # Stream assistant text from MessageEvent (source=agent, llm_message.role=assistant).
@@ -675,7 +718,7 @@ oh_poll_loop() {
       fi
 
       if marker="$(oh_detect_marker "$assistant_buf")"; then
-        echo "$marker"; return 0
+        _oh_pl_emit "$marker"; return 0
       fi
     fi
     sleep "$poll"
@@ -731,6 +774,21 @@ oh_main() {
   # switch_profile takes a saved profile NAME, not a model id. The Prime profile
   # is resolved per §4.5 by the supervisor/init and persisted as profile_name.
   OH_WORKER_PROFILE="$prof"
+
+  # PER_ROLE_CASCADE (Phase 2) — load the WORKER fallback cascade (ordered saved
+  # profile NAMEs). On a model-capability failure (can't tool-call / ErrorEvent /
+  # context-overflow) the runner switch_profiles to the next NAME and re-sends the
+  # same turn, until one makes progress or the list is exhausted. NAMEs (not model
+  # ids) — switch_profile resolves base_url/api_key server-side, same as Prime.
+  OH_WORKER_FALLBACKS=()
+  OH_CASCADE_IDX=0
+  while IFS= read -r _fb; do
+    [[ -n "$_fb" && "$_fb" != "null" ]] && OH_WORKER_FALLBACKS+=("$_fb")
+  done < <(jq -r '(.runner.openhands.fallback_profiles // [])[]' "$CONFIG" 2>/dev/null)
+  if (( ${#OH_WORKER_FALLBACKS[@]} > 0 )); then
+    log "worker cascade: ${#OH_WORKER_FALLBACKS[@]} fallback profile(s) configured: ${OH_WORKER_FALLBACKS[*]}"
+  fi
+
   OH_PRIME_ENABLED="$(jq -r '.oracle_prime.enabled // false' "$CONFIG" 2>/dev/null)"
   [[ "$OH_PRIME_ENABLED" == "true" ]] || OH_PRIME_ENABLED="false"
   OH_PRIME_PROFILE="$(jq -r '.oracle_prime.profile_name // empty' "$CONFIG" 2>/dev/null)"
@@ -818,7 +876,40 @@ print(m)
     fi
   fi
 
+  # First turn (primary worker profile already streaming in this conversation).
   oh_poll_loop "$base" "$conv_id" "$poll" "$IDLE_TIMEOUT" "$TOTAL_TIMEOUT" "$prof"
+
+  # PER_ROLE_CASCADE (Phase 2) — if the primary worker turn ended in a model-
+  # CAPABILITY failure (not a human-gate / success) AND fallbacks remain AND
+  # we're not in a loop-level Prime RESCUE (where the worker IS Prime), advance
+  # through the cascade: switch_profile to the next NAME, re-send the SAME turn,
+  # re-poll. Stop at the first turn that does NOT end in a capability failure
+  # (success, question, blocked-by-human, etc.) — the driver's `grep | tail -1`
+  # then reads that final marker. If the whole cascade is exhausted, the last
+  # turn's marker stands (today's behaviour for the primary).
+  if [[ -z "$OH_RESCUE_PROFILE" || "$OH_RESCUE_PROFILE" == "null" ]]; then
+    while oh_marker_is_capability_fail "$OH_TURN_MARKER" \
+          && (( OH_CASCADE_IDX < ${#OH_WORKER_FALLBACKS[@]} )); do
+      local _next="${OH_WORKER_FALLBACKS[$OH_CASCADE_IDX]}"
+      OH_CASCADE_IDX=$(( OH_CASCADE_IDX + 1 ))
+      log "worker cascade: primary/fallback failed ($OH_TURN_MARKER) — switching to fallback #$OH_CASCADE_IDX '$_next' and retrying the same turn"
+      if ! oh_switch_profile "$base" "$conv_id" "$_next"; then
+        log "worker cascade: switch_profile to '$_next' failed — trying next fallback (if any)"
+        continue
+      fi
+      # This fallback is now the worker for the rest of the iter; handback (if a
+      # later spiral takeover fires) should return HERE, not to the dead primary.
+      OH_WORKER_PROFILE="$_next"
+      if ! oh_send_message "$base" "$conv_id" "$prompt"; then
+        log "worker cascade: re-send under '$_next' failed — trying next fallback (if any)"
+        continue
+      fi
+      # Reset per-turn spiral/wedge accounting so the fallback gets a clean slate.
+      oh_spiral_reset
+      OH_TURN_MARKER=""
+      oh_poll_loop "$base" "$conv_id" "$poll" "$IDLE_TIMEOUT" "$TOTAL_TIMEOUT" "$_next"
+    done
+  fi
   return 0
 }
 
