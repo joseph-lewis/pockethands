@@ -324,6 +324,22 @@ No more source file reads needed. The implementation is done. Move on.
 
 **Rule going forward (HARD):** Once Marionette `get_interactive_elements` confirms the expected widget state (button absent = disabled, error banner gone = cleared, key present = widget rendered), the E2E verification is COMPLETE. The ONLY remaining work is: (1) update the E2E report with findings, (2) flip the tracker boxes, (3) commit with `git add -f .homer/tracker.md .homer/journal.md .homer/guardrails.md && git add <report file> && git commit`. Do NOT re-read source files "to be sure" — the live widget tree IS the source of truth for E2E tasks. Move on.
 
+### [2026-06-10 17:00] T4-E2E LESSON — After Marionette confirms the assertion, IMMEDIATELY update report + flip boxes + commit. Do not pause.
+
+**Trigger:** T4-E2E. Worker hot-reloaded app, saw "No active runs" (correct), took screenshot. Then stalled for 20+ rounds without updating the report, flipping boxes, or committing.
+
+**Root cause:** Worker treated the E2E verification as still "in progress" even though the key assertion was confirmed: hot reload → empty state = T4.1 filter working. It kept re-reading the screen or doing nothing.
+
+**Rule going forward (HARD — this is the 3rd time this pattern has occurred):**
+Once Marionette `get_interactive_elements` or `take_screenshots` confirms the assertion is TRUE, the E2E gate is SATISFIED. The ONLY remaining work is:
+1. `edit_file` the E2E report (append the Bug N findings section)
+2. `edit_file` `.homer/tracker.md` (flip the T4-E2E boxes from `[ ]` to `[x]`)
+3. `edit_file` `.homer/journal.md` (append the iter entry)
+4. `git add -f .homer/tracker.md .homer/journal.md .homer/guardrails.md && git add <report> && git commit`
+5. Call `done(exit_marker='HOMER_ITER_OK')`
+
+**Do NOT**: reconnect Marionette, re-navigate, take another screenshot, re-read source files, or call `get_interactive_elements` again. The assertion is done. Move on.
+
 ### [2026-06-10 16:11] T3.2 LESSON — Some tracker tasks are ACCEPTANCE-ONLY (no new code); a prior task already satisfied them
 
 **Trigger:** Worker stalled 4 rounds on T3.2 ("Clear the user's stale status (best-effort)") reading/grepping files hunting for code to write — but T3.2 needs NO new code.

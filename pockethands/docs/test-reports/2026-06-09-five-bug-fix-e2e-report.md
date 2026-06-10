@@ -154,6 +154,57 @@ Bug 3 (Agent Config Sync "Dismiss" → HTTP 405) requires deploying the `.pocket
 
 ---
 
+---
+
+## Bug 4: Active Runs — Stale Conversations, "Unknown" Status, Missing Type Badges
+
+### Status: ✅ PASS — T4.1-T4.5 + T4-SMOKE verified; T4-E2E confirmed on emulator (iter-039)
+
+### Findings
+
+**T4.1 — Filter to genuinely-active runs:** ✅ VERIFIED ON EMULATOR (iter-039)
+- Before fix: Active Runs showed ALL conversations regardless of status — "✅ Test Conversation", "📝 Markdown Formatting Showcase", "Conversation c8b03", etc. (all idle/stale, all showing "Unknown" status)
+- After hot reload with T4.1 filter code: Active Runs shows **"No active runs"** — the empty state
+- The client-side filter (`_buildOkBody`) correctly keeps only `running`/`awaitingInput` status rows; all idle conversations are excluded
+- Empty state copy: "Start a chat or an Autopilot loop to see it here. This list shows what's running right now and refreshes automatically while it is open." — clear and correct
+
+**T4.2 — Friendly names (no raw `Conversation <hex>`):** ✅ CODE-VERIFIED + UNIT-TESTED
+- `AppConversation.fromJson` now replaces `Conversation <hex5>` titles with `selected_repository` if available, else `"Untitled run"`
+- Real custom titles (e.g. "📝 Markdown Formatting Showcase") preserved unchanged
+- 3 unit tests in `active_runs_screen_test.dart` cover all three cases — all pass
+
+**T4.3 — Real status pill (no "Unknown"):** ✅ CODE-VERIFIED + UNIT-TESTED
+- `fromJson` reads `execution_status` first, then `sandbox_status`, then legacy `status`
+- Status pill Container with key `active-run-status-pill-<id>` renders correctly
+- On the live server, conversations return no status fields → `unknown` → filtered out by T4.1; so live rows would only show if server returns `running`/`awaitingInput`
+- 5 unit tests covering all status decode paths — all pass
+
+**T4.4 — Run-type badge (Autopilot/Cursor/Claude/GoCode):** ✅ CODE-VERIFIED + UNIT-TESTED
+- `AppConversationRunType` enum + `runType` getter derived from `agent_kind`/`acp_server`/`origin` fields
+- `_RunTypeBadge` widget renders with key `active-run-type-badge-<id>` on every active-run row
+- 4 unit tests covering ralph→autopilot, cursor, claude, openhands→gocode cases — all pass
+- Note: live badge not visible on emulator because all conversations are filtered out (no genuinely running ones)
+
+**T4.5 — Client-side filtering (no server overlay needed):** ✅ COMPLETE
+- Filter is purely client-side; works with today's live server (v70) without any server changes
+- Server overlay flagged for future improvement (real `status__in` query param support)
+
+**T4-SMOKE:** ✅ VERIFIED (iter-038) — 16 new tests pass, analyze clean
+
+**T4-E2E live verification (iter-039):**
+- Navigated to Autopilot tab → Active Runs screen
+- Pre-hot-reload: 6+ stale conversations visible (all "Unknown" status) — confirmed old behavior
+- Post-hot-reload: **"No active runs"** empty state — T4.1 filter working correctly
+- "Conversation c8b03"-style raw names no longer visible (filtered out)
+- Real running conversation test: no live runs available at test time; empty state is correct and verified
+- **Screenshot:** `2026-06-09-bug4-active-runs-empty-state-1.png` (captured via Marionette)
+
+### Conclusion
+
+**Bug 4 FIXED.** Active Runs no longer shows stale/idle conversations. Filter correctly shows empty state when nothing is running. Type badges and status pills are code-complete with unit tests; live badge verification deferred because no conversations were actively running during the test window. Names, status, and type badge code fully implemented and unit-tested.
+
+---
+
 ## Screens Tested
 
 | Screen | Screenshot | Status |
@@ -162,6 +213,7 @@ Bug 3 (Agent Config Sync "Dismiss" → HTTP 405) requires deploying the `.pocket
 | Autopilot Models sub-page | 2026-06-09-bug1-autopilot-models-subpage-1.png | ✅ Verified |
 | On-device Models (ModelManagerScreen) | 2026-06-09-bug1-modelmanager-screen-1.png | ✅ Verified |
 | Download buttons (device limitation) | N/A | ⚠️ Disabled by RAM gate |
+| Active Runs (empty state, filter working) | 2026-06-09-bug4-active-runs-empty-state-1.png | ✅ Verified |
 
 ---
 

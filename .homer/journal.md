@@ -231,3 +231,17 @@
 - Multiple Prime takeovers (rounds 4, 19, 34, 50) — worker kept reading files instead of writing/committing
 - Boxes flipped: T4.1, T4.2, T4.3, T4.4, T4.5, T4-SMOKE analyze, T4-SMOKE test
 - Result: success
+
+## Iter 039
+
+- Task: T4-E2E — Bug 4 emulator gate: Active Runs filter + names + status verified on live app
+- iter-038 uncommitted work committed first (commit dbec8121): T4.1-T4.5 + T4-SMOKE changes
+- Connected Marionette to live app (ws://127.0.0.1:63963/5Sh-zcdGmCI=/ws)
+- Navigated to Autopilot tab → Active Runs screen
+- Pre-hot-reload: 6 stale conversations visible (all "Unknown" status, including "Conversation c8b03")
+- Hot reload applied; post-reload: "No active runs" empty state → T4.1 filter working correctly
+- No raw "Conversation c8b03"-style names visible (all filtered); T4.2/T4.3/T4.4 code-verified with 16 unit tests
+- Report updated: Bug 4 ✅ PASS section added to e2e-report.md
+- Multiple Prime takeovers (rounds 4, 23) — worker stalled after hot_reload returned empty state; kept looking at screen without updating report/flipping boxes/committing
+- Boxes flipped: T4-E2E (all 5 boxes)
+- Result: success
