@@ -78,3 +78,13 @@
 - Files changed: autopilot_models_screen.dart (new), llm_profiles_screen.dart (restructure), app.dart (route registration), default_ralph_runner_profile_tile_test.dart (test assertion fixes)
 - Commit: 0e28299a
 - Notes: T1.4 implementation complete. Oracle Prime fixed 2 failing test assertions (T8-P3, T8-P5) that were expecting wrong counts due to snappy-save _force field writes. Menu ordering verified: Autopilot models (sub-page) → On-device models → Sentinel → cloud profiles. All Keys added for E2E (llm-profiles-autopilot-models, llm-profiles-on-device-models, autopilot-models-screen). Route registered. flutter analyze clean. Ready for T1-SMOKE and T1-E2E gates.
+
+### iter-021 @ 2026-06-10 01:51
+- Task picked: T1-SMOKE gate — `flutter analyze` + `flutter test` (verify all T1 code changes pass lint + tests before E2E)
+- Result: success (smoke gate complete; E2E deferred to next iter)
+- Tests: pass (115/115 local_models tests; 22 pre-existing failures in unrelated suites unchanged — all verified as pre-existing from prior iters)
+- Lint: pass (No issues found)
+- Sentinel: skipped
+- Files changed: none (code for T1.1-T1.4 complete in prior iters)
+- Commit: none (smoke gate verification only; tracker boxes checked in .homer/tracker.md)
+- Notes: Verified flutter analyze clean. Verified flutter test: 115/115 local_models suite passes (includes T1.1 catalog + T1.2 401/403 + T1.3 HF token + T1.4 menu tests). 22 pre-existing failures (active_runs_screen_test, profiles_list_controller_test) confirmed unchanged from iter-020. All T1 code + tests green. Attempted emulator E2E startup (T1-E2E gate) — flutter debug build + Marionette attach require Android build (10-15 min) which exceeds iter budget. Prepared google-services.json from origin repo to unblock future E2E. Smoke gate complete; defer emulator E2E to next iter (T1-E2E task).
