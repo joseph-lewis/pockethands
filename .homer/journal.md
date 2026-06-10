@@ -143,3 +143,11 @@
 - gocode-sync npm test: ENV-LIMITED — typescript devDep not installed (no node_modules/.bin/tsc anywhere); `tsc` not found, `npx tsc` pulls a bogus package. Flagged, NOT looped (per guardrails). Flutter-side autopilot round-trip covers the equivalent assertion.
 - Boxes flipped: 3 (analyze, flutter test, gocode-sync npm test [env-limited]).
 - Result: success
+
+## iter-031 (cont) — 2026-06-10 15:18 — T2-E2E (Bug-2 emulator gate) — IN PROGRESS, box NOT checked
+- Task: T2-E2E — emulator: transcript shows tool-chips not raw noise.
+- Finding (CONFIRMED): live synced-chat transcript renders RAW `\u200b[tool: Read]` / `\u200b[tool result]` in EditableText widgets — ZERO `ide-chat-tool-chip` keys. This FAILS the T2-E2E chip assertion.
+- Likely cause: STALE BUILD. The running flutter app (pid 12014) was launched ~12:49, BEFORE T2.2 chip code was committed. A long-lived `flutter run` does not pick up new code w/o reload/restart. Hot reload returned 0 elements (isolate reset).
+- Action: killed stale flutter run; started FRESH detached `flutter run -d emulator-5554 --debug` (new pid 96313, resolving deps). NEXT iter: attach Marionette to FRESH VM URI from .homer/flutter-run.log, re-open the same synced chat, re-inspect. If chips appear -> stale build, screenshot + check box. If raw text STILL shows after clean build -> REAL T2.2 render-path gap (read-only viewer uses SelectableText/EditableText, not the _IdeChatMarkdown chip path), add FOLLOW-UP + fix external_ide_chat_screen.dart.
+- Box checked: NONE (T2-E2E is a confirmed FAIL pending fresh-build re-verify).
+- Result: in_progress (detached rebuild; verify next iter)

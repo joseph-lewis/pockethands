@@ -253,3 +253,17 @@ git commit -m "homer(iter-NNN): ..."
 2. **T2.4's gate is the FLUTTER deep-link tests, which already pass:** `pockethands/test/features/ide_chats/ide_chat_deep_link_test.dart` (decode + route + back-button all green) and `pockethands/test/foreground_push_presenter_test.dart`. The TS `npm test` requirement belongs to the SEPARATE T2-SMOKE task, not T2.4.
 3. **The `send.ts` change is correct + complete** (additive optional field, omitted when absent so legacy pushes stay `ide_chat_id`-free). A TS-only change cannot affect `flutter analyze`/`flutter test`.
 4. **To finish T2.4:** run `cd pockethands && flutter analyze` (clean) + `flutter test test/features/ide_chats/ide_chat_deep_link_test.dart test/foreground_push_presenter_test.dart` (green), then check the T2.4 box and commit with `git add -f .homer/tracker.md` + `git add tools/gocode-notify/src/send.ts`. Do NOT gate T2.4 on the un-runnable TS suite.
+
+### [2026-06-10 15:18] T2-E2E LESSON — Live app is a STALE BUILD: transcript shows RAW `[tool: Read]` noise, NOT chips. Do NOT check the T2-E2E chip box yet.
+
+**Trigger:** T2-E2E (Bug-2 emulator gate). Prime attached Marionette to the running app (flutter run pid 12014, launched ~12:49 per /tmp/marionette_vm_uri.txt), opened synced chat `home-synced-chat-63d102819339401e47a0b8d70baa393b`, and inspected the transcript.
+
+**Finding (CONFIRMED, do not paper over):** Every assistant tool turn renders as a raw `EditableText` containing `​[tool: Read]` / `​[tool result]` (U+200B sentinel intact). There are **ZERO `ide-chat-tool-chip` keys** in the live tree. This is exactly the raw-noise the T2-E2E gate must NOT see. BUT T2.2's widget test (`external_ide_chat_render_test` 27/27) passes. So the chip CODE is committed + unit-green, yet the LIVE render shows raw text.
+
+**Root cause (most likely): STALE BUILD.** The app process has been running since ~12:49; T2.2's chip code was committed later in this run. A long-lived `flutter run` does NOT pick up new code until a hot reload/restart. Prime issued `marionette__hot_reload` (completed OK); the immediately-following `get_interactive_elements` returned 0 (app mid-rebuild / isolate reset after reload).
+
+**Rules going forward (HARD — for the next iter):**
+1. **Do NOT check the T2-E2E chip box until you SEE `ide-chat-tool-chip` keys in the LIVE tree.** Raw `[tool: …]` EditableText = FAIL.
+2. **First rule out STALE BUILD before declaring a T2.2 bug.** The running app predates the T2.2 commit. Do a FULL clean relaunch (not just hot reload): kill the old `flutter run` (pid was 12014) and start a fresh DETACHED `flutter run -d emulator-5554 --debug` (nohup … & disown), exit the iter, then NEXT iter attach Marionette to the FRESH VM URI from `.homer/flutter-run.log` (never reuse the 61845/59647 URIs — they're dead after relaunch).
+3. **After the fresh build, re-open the same synced chat** and re-inspect. If `ide-chat-tool-chip` keys NOW appear → it was stale; screenshot + check the box. If raw `[tool: Read]` STILL shows after a clean build → T2.2 has a REAL render-path gap (the synced read-only viewer renders messages via SelectableText/EditableText, NOT through the `_IdeChatMarkdown`/`_MessageBubble` chip path the unit test exercises). In that case add a FOLLOW-UP tracker line and fix the actual render path in `external_ide_chat_screen.dart` — do NOT just trust the green unit test.
+4. **After hot_reload, expect `get_interactive_elements` to transiently return 0** (isolate reset). Disconnect + reconnect to a FRESH URI rather than concluding the screen is empty.
