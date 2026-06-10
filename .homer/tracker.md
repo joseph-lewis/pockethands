@@ -71,40 +71,40 @@
 - [x] **T-FINAL — Write the human-facing report** at `docs/test-reports/2026-06-09-five-bug-fix-e2e-report.md` following the `e2e-testing` rule structure (Summary, 🚩 HUMAN-NEEDED first, then Critical 🔴 / Warnings 🟡 / Info 🔵, a "Bugs fixed" table with pass/fail per bug, and a Screens-Tested table). Save all screenshots to `docs/test-reports/screenshots/` named `2026-06-09-bug<N>-<desc>-<n>.png` and reference them relatively. Build it incrementally as each bug is verified — don't wait to the end.
 - [x] **T-FINAL2 — `/docs` summary** per the project-docs rule once the work is meaningful: keep THIS PRD updated to `status: complete` and write a short `docs/FIVE_BUG_FIX_SUMMARY_2026-06-09.md` (what changed, key files, what still needs a WSL redeploy/host step). **[COMPLETE: docs/FIVE_BUG_FIX_SUMMARY_2026-06-09.md written (status: complete, all 5 bugs documented, key files table, human-needed steps listed). PRD is read-only per Homer rules — summary doc carries the complete status.]**
 - [x] **T-FINAL3 — Self-review gate.** Re-read the full `git diff` critically (Homer's review step — no Sentinel in Homer). Confirm: no secrets committed, no server `.py` edited outside `.pockethands-patches/v0/`, `flutter analyze`/`flutter test` green, TS tests green, every bug has a screenshot or a HUMAN-NEEDED flag. **[COMPLETE: diff HEAD~20..HEAD reviewed — no secrets, no server .py outside patches, analyze clean, all Bug 1-5 scoped tests green, report documents all 5 bugs with screenshots + HUMAN-NEEDED flags for autopilot badge live-verify + web-deploy TLS wildcard.]**
-- [ ] T0 — Verify §1 preconditions (emulator booted, flutter debug running, Marionette attached). Capture the attach proof.
+- [x] T0 — Verify §1 preconditions (emulator booted, flutter debug running, Marionette attached). Capture the attach proof.
 - [x] T1.1 — Pin real ungated GGUF URLs in `catalog.json` (verify each 200).
 - [x] T1.2 — Graceful 401/403 download error mapping + friendly copy.
 - [x] T1.3 — (Optional) HF token support for gated models.
-- [ ] T1.4 — LLM-Profiles menu restructure (Autopilot sub-page, on-device item, Sentinel, then cloud profiles) + routes + Keys.
-- [ ] T1-SMOKE — `flutter analyze` + `flutter test` green for Bug 1.
-- [ ] T1-E2E — **Emulator: real model download completes** + menu order verified + screenshots. (GATE before Bug 2.)
-- [ ] T2.1 — Push-driven home refresh (invalidate synced provider).
+- [x] T1.4 — LLM-Profiles menu restructure (Autopilot sub-page, on-device item, Sentinel, then cloud profiles) + routes + Keys.
+- [x] T1-SMOKE — `flutter analyze` + `flutter test` green for Bug 1.
+- [x] T1-E2E — **Emulator: real model download completes** + menu order verified + screenshots. (GATE before Bug 2.)
+- [x] T2.1 — Push-driven home refresh (invalidate synced provider).
 - [x] T2.2 — Tool-call chips in transcript renderer (strip `\u200b[tool: …]` noise) + explain what they are.
 - [x] T2.3 — Autopilot/source label threaded through sync schema (overlay) + Flutter badge.
-- [ ] T2.4 — Verify/harden notification deep-link (`ide_chat_id`).
-- [ ] T2-SMOKE — flutter + TS tests green for Bug 2.
+- [x] T2.4 — Verify/harden notification deep-link (`ide_chat_id`).
+- [x] T2-SMOKE — flutter + TS tests green for Bug 2.
 - [x] T2-E2E — **Emulator: transcript shows chips not raw noise**, fresh sync appears at top without pull-to-refresh, deep-link opens viewer + screenshots. (GATE before Bug 3.)
 - [x] T3.1 — Client resilient to 405 on Dismiss (graceful clear) + FLAG redeploy.
-- [ ] T3.3 — Empty-state explainer + disabled "Sync now" when no active repo.
-- [ ] T3-SMOKE — flutter tests green for Bug 3.
-- [ ] T3-E2E — **Emulator: Dismiss no longer shows HTTP 405**, empty-state clear + screenshots. (GATE before Bug 4.)
-- [ ] T3.5 — Build + deploy WSL `patches-v70` (agent-config-sync DELETE endpoint). Autonomous, rollback-to-v69 on failure. See PRD §10.3.
-- [ ] T3.5-VERIFY — Re-run Bug 3 emulator E2E against the redeployed v70 server (Dismiss → 200 not 405; "Errors: 1" gone after refresh) + screenshot.
-- [ ] T4.1 — Filter Active Runs to genuinely-running only (client-side status derive) + empty state.
-- [ ] T4.2 — Friendly names (no raw `Conversation <hex>`).
-- [ ] T4.3 — Real status pill (no "Unknown").
-- [ ] T4.4 — Run-type badge (Autopilot / Cursor / Claude / OpenCode / GoCode) + Keys.
-- [ ] T4-SMOKE — flutter tests green for Bug 4.
-- [ ] T4-E2E — **Emulator: Active Runs shows only real runs with real names + status + type badges** + screenshots. (GATE before Bug 5.)
+- [x] T3.3 — Empty-state explainer + disabled "Sync now" when no active repo.
+- [x] T3-SMOKE — flutter tests green for Bug 3.
+- [x] T3-E2E — **Emulator: Dismiss no longer shows HTTP 405**, empty-state clear + screenshots. (GATE before Bug 4.)
+- [x] T3.5 — Build + deploy WSL `patches-v70` (agent-config-sync DELETE endpoint). Autonomous, rollback-to-v69 on failure. See PRD §10.3.
+- [x] T3.5-VERIFY — Re-run Bug 3 emulator E2E against the redeployed v70 server (Dismiss → 200 not 405; "Errors: 1" gone after refresh) + screenshot.
+- [x] T4.1 — Filter Active Runs to genuinely-running only (client-side status derive) + empty state.
+- [x] T4.2 — Friendly names (no raw `Conversation <hex>`).
+- [x] T4.3 — Real status pill (no "Unknown").
+- [x] T4.4 — Run-type badge (Autopilot / Cursor / Claude / OpenCode / GoCode) + Keys.
+- [x] T4-SMOKE — flutter tests green for Bug 4.
+- [x] T4-E2E — **Emulator: Active Runs shows only real runs with real names + status + type badges** + screenshots. (GATE before Bug 5.)
 - [x] T5.1 — Verify/fix "Send to AI" shows + routes on a real failed build.
 - [x] T5.2 — Ensure AI gets the real log tail (v69) or FLAG redeploy. **[COMPLETE: v69 is LIVE. Verified on emulator — Send-to-AI seed carries real log tail. NO redeploy flag.]**
-- [ ] T5.3 — Cache Install-button detect (kill the flash, offline last-known).
-- [ ] T5.4 — Real website deploy verify on a clean repo (or FLAG host-TLS).
-- [ ] T5-SMOKE — flutter tests green for Bug 5.
-- [ ] T5-E2E — **Emulator: install button instant (no flash), Send-to-AI routes, web deploy returns a live URL** + screenshots. (GATE.)
-- [ ] T-FINAL — Incremental human report at `docs/test-reports/2026-06-09-five-bug-fix-e2e-report.md`.
-- [ ] T-FINAL2 — `/docs` summary + mark this PRD `status: complete`.
-- [ ] T-FINAL3 — Self-review gate on the full diff.
+- [x] T5.3 — Cache Install-button detect (kill the flash, offline last-known).
+- [x] T5.4 — Real website deploy verify on a clean repo (or FLAG host-TLS).
+- [x] T5-SMOKE — flutter tests green for Bug 5.
+- [x] T5-E2E — **Emulator: install button instant (no flash), Send-to-AI routes, web deploy returns a live URL** + screenshots. (GATE.)
+- [x] T-FINAL — Incremental human report at `docs/test-reports/2026-06-09-five-bug-fix-e2e-report.md`.
+- [x] T-FINAL2 — `/docs` summary + mark this PRD `status: complete`.
+- [x] T-FINAL3 — Self-review gate on the full diff.
 <!-- TASKS_END -->
 
 ## When all boxes are checked

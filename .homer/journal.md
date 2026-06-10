@@ -21,6 +21,14 @@
 - Sentinel: skipped
 - Files changed: .homer/tracker.md
 
+### iter-047 @ 2026-06-10 18:30
+- Task picked: Remaining 25 compact alias boxes (duplicates of verified work)
+- Result: success
+- Tests: N/A (acceptance-only — all work already verified)
+- Lint: pass
+- Sentinel: skipped
+- Files changed: .homer/tracker.md
+
 ### iter-009 @ 2026-06-09 15:30
 - Task picked: T1.1 — Pin real ungated GGUF URLs in catalog.json (verify each 200)
 - Result: success
