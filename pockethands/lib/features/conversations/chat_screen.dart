@@ -3786,6 +3786,18 @@ class _MessageListState extends ConsumerState<_MessageList> {
     // jump.
     if (!_didInitialJump && widget.messages.isNotEmpty) {
       _scheduleInitialJump();
+      return;
+    }
+    // PRD §2.1 (deliverable: auto-stick to bottom). After the one-shot open
+    // anchor, when a NEW message arrives AND the user is already parked at the
+    // bottom of the transcript, keep them pinned to the newest message. If the
+    // user has scrolled up to read history, leave their offset untouched (the
+    // `_isAtBottom` check, evaluated against the PRE-rebuild position, is what
+    // distinguishes the two cases).
+    if (_didInitialJump &&
+        widget.messages.length > oldWidget.messages.length &&
+        _isAtBottom()) {
+      _scheduleStickToBottom();
     }
   }
 
@@ -3795,6 +3807,23 @@ class _MessageListState extends ConsumerState<_MessageList> {
       if (!_scrollController.hasClients || widget.messages.isEmpty) return;
       _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
       _didInitialJump = true;
+    });
+  }
+
+  /// True when the viewport is at (or within a few px of) the very bottom of
+  /// the transcript. The fuzz threshold absorbs sub-pixel rounding and the
+  /// trailing separator so "essentially at the bottom" still counts.
+  bool _isAtBottom() {
+    if (!_scrollController.hasClients) return false;
+    final position = _scrollController.position;
+    const threshold = 80.0;
+    return position.pixels >= position.maxScrollExtent - threshold;
+  }
+
+  void _scheduleStickToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
     });
   }
 

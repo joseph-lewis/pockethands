@@ -572,6 +572,79 @@ void main() {
       expect(find.text('brand new arrival'), findsNothing);
     });
 
+    testWidgets(
+        'a user parked at the bottom is auto-stuck to the newest message '
+        'when a new one arrives on a poll (PRD §2.1 — auto-stick to bottom)',
+        (tester) async {
+      // PRD §2.1: the converse of the manual-scroll guard above. When the
+      // user has NOT scrolled away (they are sitting at the bottom on the
+      // newest message), a fresh arrival on a poll should keep them pinned
+      // to the bottom so the new message is visible without manual scrolling.
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final backlog = <Map<String, Object?>>[
+        for (var i = 0; i < 40; i++)
+          {
+            'id': 'evt-$i',
+            'kind': 'message',
+            'role': i.isEven ? 'user' : 'assistant',
+            'content': 'history line $i',
+            'timestamp':
+                '2024-01-02T03:04:${(5 + i).toString().padLeft(2, '0')}Z',
+          },
+      ];
+      final adapter = _FakeAdapter();
+      adapter.script([
+        backlog,
+        <Map<String, Object?>>[
+          {
+            'id': 'evt-new',
+            'kind': 'message',
+            'role': 'assistant',
+            'content': 'brand new arrival',
+            'timestamp': '2024-01-02T03:05:00Z',
+          },
+        ],
+      ]);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+        pollInterval: const Duration(milliseconds: 50),
+      ));
+      // Drain the first poll + run the one-shot bottom jump.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 10));
+      await tester.pump();
+
+      ScrollPosition listPosition() => tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+
+      // Anchored at the bottom by the one-shot open jump — and we DON'T
+      // scroll away. Newest visible, oldest off the top.
+      expect(find.text('history line 39'), findsOneWidget);
+      expect(find.text('history line 0'), findsNothing);
+      expect(
+        listPosition().pixels,
+        greaterThanOrEqualTo(listPosition().maxScrollExtent - 1),
+      );
+
+      // A new agent message lands on the next poll.
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 10));
+      await tester.pump();
+
+      // The transcript grew AND the user got stuck to the new bottom: the
+      // brand-new arrival is on screen and we are still pinned to (within the
+      // auto-stick threshold of) the very bottom of the now-taller content.
+      expect(find.text('brand new arrival'), findsOneWidget);
+      expect(
+        listPosition().pixels,
+        greaterThanOrEqualTo(listPosition().maxScrollExtent - 1),
+      );
+    });
+
     testWidgets('shows the empty state when the backlog is empty',
         (tester) async {
       final store = InMemoryAccountStore();
