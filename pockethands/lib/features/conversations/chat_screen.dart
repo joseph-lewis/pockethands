@@ -3584,10 +3584,19 @@ class _PendingMessagesBarState extends ConsumerState<PendingMessagesBar> {
             ),
             if (_expanded) ...[
               const SizedBox(height: 6),
-              SizedBox(
-                height: 48,
+              // PRD §2.3 / resolved O2: the expanded panel sizes to its
+              // content so a single queued message shows a small panel, and
+              // it grows with the queue until it hits ~65% of the screen
+              // height — beyond that the inner list scrolls. A vertical list
+              // (rather than the old fixed-height horizontal strip) is what
+              // lets the panel grow row-by-row up to the cap then scroll.
+              ConstrainedBox(
+                key: const ValueKey('chat-pending-expanded-panel'),
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(context).size.height * 0.65,
+                ),
                 child: ReorderableListView.builder(
-                  scrollDirection: Axis.horizontal,
+                  shrinkWrap: true,
                   buildDefaultDragHandles: false,
                   itemCount: pending.length,
                   // onReorder→onReorderItem migration changes newIndex semantics
@@ -3602,14 +3611,22 @@ class _PendingMessagesBarState extends ConsumerState<PendingMessagesBar> {
                   ),
                   itemBuilder: (context, i) {
                     final row = pending[i];
-                    return _PendingChip(
+                    return Padding(
+                      // The reorderable item key lives on the outer row so the
+                      // list tracks identity across reorders.
                       key: ValueKey('chat-pending-chip-${row.id}'),
-                      index: i,
-                      text: row.text ?? '',
-                      isOffline: row.isOffline,
-                      onRemove: () => notifier.deletePending(row.id),
-                      onEdit: (newText) =>
-                          notifier.editPending(row.id, newText),
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: _PendingChip(
+                          index: i,
+                          text: row.text ?? '',
+                          isOffline: row.isOffline,
+                          onRemove: () => notifier.deletePending(row.id),
+                          onEdit: (newText) =>
+                              notifier.editPending(row.id, newText),
+                        ),
+                      ),
                     );
                   },
                 ),
@@ -3624,7 +3641,6 @@ class _PendingMessagesBarState extends ConsumerState<PendingMessagesBar> {
 
 class _PendingChip extends StatelessWidget {
   const _PendingChip({
-    super.key,
     required this.index,
     required this.text,
     required this.onRemove,

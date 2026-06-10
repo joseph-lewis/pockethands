@@ -732,6 +732,123 @@ void main() {
     });
   });
 
+  // PRD §2.3 / resolved O2: tapping the banner expands it upward. A single
+  // queued message yields a small panel sized to its content; many messages
+  // grow the panel until it hits the ~65%-of-screen cap, beyond which the
+  // inner list scrolls. The expanded panel carries the key
+  // 'chat-pending-expanded-panel' so we can measure its rendered height.
+  group('queued banner expand sizing (PRD §2.3)', () {
+    Future<void> queueMsg(WidgetTester tester, String text) async {
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        text,
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+        'one queued message expands to a small content-sized panel well '
+        'under the cap', (tester) async {
+      // A tall surface so the 65% cap is large (1300px) — a single short chip
+      // must produce a panel much smaller than that, proving it sizes to
+      // content rather than stretching to the cap.
+      tester.view.physicalSize = const Size(1000, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _runningStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/pending-messages', 200, {'ok': true});
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      await queueMsg(tester, 'only one');
+      await tester.tap(
+          find.byKey(const ValueKey('chat-pending-banner-toggle')));
+      await tester.pumpAndSettle();
+
+      final panel = find.byKey(const ValueKey('chat-pending-expanded-panel'));
+      expect(panel, findsOneWidget);
+      final panelHeight = tester.getSize(panel).height;
+      const cap = 2000 * 0.65;
+      expect(panelHeight, lessThan(cap),
+          reason: 'a single queued message must not stretch to the cap');
+      expect(panelHeight, lessThan(200),
+          reason: 'a single short chip should be a small panel');
+    });
+
+    testWidgets(
+        'many queued messages grow the panel and it is capped at ~65% of '
+        'the screen with a scrollable list', (tester) async {
+      tester.view.physicalSize = const Size(1000, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _runningStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/pending-messages', 200, {'ok': true});
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      // One message first: small panel.
+      await queueMsg(tester, 'first');
+      await tester.tap(
+          find.byKey(const ValueKey('chat-pending-banner-toggle')));
+      await tester.pumpAndSettle();
+      final panel = find.byKey(const ValueKey('chat-pending-expanded-panel'));
+      final oneHeight = tester.getSize(panel).height;
+
+      // Fill the queue up to the local cap (kPendingMessagesLimit = 10).
+      for (var i = 1; i < 10; i++) {
+        await queueMsg(tester, 'queued message number $i');
+      }
+      expect(find.text('10 queued — agent is busy'), findsOneWidget);
+      await tester.pumpAndSettle();
+
+      // The panel grows with the queue.
+      final manyHeight = tester.getSize(panel).height;
+      expect(manyHeight, greaterThan(oneHeight),
+          reason: 'the expanded panel grows as more messages are queued');
+
+      // The cap is wired: the ConstrainedBox limits the panel to ~65% of the
+      // screen height, beyond which the inner list scrolls.
+      const cap = 2000 * 0.65;
+      final box = tester.widget<ConstrainedBox>(panel);
+      expect(box.constraints.maxHeight, closeTo(cap, 0.5),
+          reason: 'the expanded panel must be capped at ~65% of screen height');
+      expect(manyHeight, lessThanOrEqualTo(cap + 1.0));
+
+      // The expanded content is a real scroll view, so it scrolls once the
+      // content exceeds the cap.
+      expect(
+        find.descendant(of: panel, matching: find.byType(Scrollable)),
+        findsWidgets,
+      );
+    });
+  });
+
   group('T13c pending queue mutations (edit + real delete)', () {
     Future<void> queueMsg(WidgetTester tester, String text) async {
       await tester.enterText(
