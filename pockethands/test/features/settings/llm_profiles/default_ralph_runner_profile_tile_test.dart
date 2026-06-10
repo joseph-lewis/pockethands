@@ -4,7 +4,7 @@
 // Wiggums Loop Model' tile with the exact label string (case + wording
 // matters)."
 //
-//   - T-D1: the tile renders on LlmProfilesScreen with the exact label
+//   - T-D1: the tile renders on AutopilotModelsScreen with the exact label
 //     "Default Ralph Wiggums Loop Model" and the "Not set" subtitle when
 //     the server has no default yet.
 //   - T-D2: tapping it opens a bottom-sheet listing every profile + a
@@ -28,7 +28,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pockethands/features/conversations/profiles_service.dart';
-import 'package:pockethands/features/settings/llm_profiles/llm_profiles_screen.dart';
+import 'package:pockethands/features/settings/llm_profiles/autopilot_models_screen.dart';
 import 'package:pockethands/features/settings/system_prompt/settings_service.dart';
 
 class _FakeSettingsService extends SettingsService {
@@ -103,7 +103,7 @@ Widget _harness({
       settingsServiceProvider.overrideWithValue(settings),
       profilesServiceProvider.overrideWithValue(profiles),
     ],
-    child: const MaterialApp(home: LlmProfilesScreen()),
+    child: const MaterialApp(home: AutopilotModelsScreen()),
   );
 }
 
@@ -201,9 +201,12 @@ void main() {
       await tester.pumpAndSettle();
 
       // The write went out with the picked profile name.
-      expect(settings.updates, hasLength(1));
-      expect(settings.updates.single.field, 'default_ralph_runner_profile');
-      expect(settings.updates.single.value, 'haiku');
+      // Profile pick + force-flag clear (snappy-save fix).
+      expect(settings.updates, hasLength(2));
+      expect(settings.updates[0].field, 'default_ralph_runner_profile');
+      expect(settings.updates[0].value, 'haiku');
+      expect(settings.updates[1].field, 'default_ralph_runner_profile_force');
+      expect(settings.updates[1].value, false);
 
       // Subtitle updated optimistically.
       expect(find.text('Currently: haiku'), findsOneWidget);
@@ -508,12 +511,12 @@ void main() {
       await tester.pumpAndSettle();
 
       // The write targeted the PRIME field with the picked name.
-      expect(settings.updates, hasLength(1));
-      expect(
-        settings.updates.single.field,
-        'default_ralph_oracle_prime_profile',
-      );
-      expect(settings.updates.single.value, 'opus');
+      // Profile pick + force-flag clear (snappy-save fix).
+      expect(settings.updates, hasLength(2));
+      expect(settings.updates[0].field, 'default_ralph_oracle_prime_profile');
+      expect(settings.updates[0].value, 'opus');
+      expect(settings.updates[1].field, 'default_ralph_oracle_prime_profile_force');
+      expect(settings.updates[1].value, false);
 
       // Subtitle updated optimistically.
       expect(find.text('Currently: opus'), findsOneWidget);
@@ -593,13 +596,21 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(settings.updates, hasLength(3));
+      // Worker pick → 2 writes (profile + force clear).
+      // Oracle pick → 1 write (only profile, no force field for oracle).
+      // Prime pick → 2 writes (profile + force clear).
+      // Total: 5 writes.
+      expect(settings.updates, hasLength(5));
       expect(settings.updates[0],
           (field: 'default_ralph_runner_profile', value: 'haiku'));
       expect(settings.updates[1],
-          (field: 'default_ralph_oracle_profile', value: 'opus'));
+          (field: 'default_ralph_runner_profile_force', value: false));
       expect(settings.updates[2],
+          (field: 'default_ralph_oracle_profile', value: 'opus'));
+      expect(settings.updates[3],
           (field: 'default_ralph_oracle_prime_profile', value: 'opus'));
+      expect(settings.updates[4],
+          (field: 'default_ralph_oracle_prime_profile_force', value: false));
     });
   });
 }
