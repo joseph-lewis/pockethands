@@ -267,3 +267,15 @@ git commit -m "homer(iter-NNN): ..."
 2. **First rule out STALE BUILD before declaring a T2.2 bug.** The running app predates the T2.2 commit. Do a FULL clean relaunch (not just hot reload): kill the old `flutter run` (pid was 12014) and start a fresh DETACHED `flutter run -d emulator-5554 --debug` (nohup … & disown), exit the iter, then NEXT iter attach Marionette to the FRESH VM URI from `.homer/flutter-run.log` (never reuse the 61845/59647 URIs — they're dead after relaunch).
 3. **After the fresh build, re-open the same synced chat** and re-inspect. If `ide-chat-tool-chip` keys NOW appear → it was stale; screenshot + check the box. If raw `[tool: Read]` STILL shows after a clean build → T2.2 has a REAL render-path gap (the synced read-only viewer renders messages via SelectableText/EditableText, NOT through the `_IdeChatMarkdown`/`_MessageBubble` chip path the unit test exercises). In that case add a FOLLOW-UP tracker line and fix the actual render path in `external_ide_chat_screen.dart` — do NOT just trust the green unit test.
 4. **After hot_reload, expect `get_interactive_elements` to transiently return 0** (isolate reset). Disconnect + reconnect to a FRESH URI rather than concluding the screen is empty.
+
+### [2026-06-10 16:00] LESSON — After implement+test+verify: edit the report, check the box, commit. Do NOT re-read files.
+
+**Trigger:** T3.1. Worker completed all code changes (sealed type + 405 handler + SnackBar + controller + exhaustive switch), got 32/32 tests passing, ran analyze clean, and did a correct self-review of `git diff HEAD`. Then stalled 4 rounds without committing.
+
+**Root cause:** After the diff was verified, the worker kept re-reading source files "to make sure" instead of doing the three remaining steps: (1) update the E2E report, (2) flip the tracker box, (3) commit.
+
+**Rule going forward (HARD):** Once `git diff HEAD` shows the implementation AND `flutter analyze` + scoped tests are green, STOP READING. The only remaining work is housekeeping:
+1. Edit the E2E report to add findings for this bug/task.
+2. Flip the tracker checkbox(es): `edit_file` on `.homer/tracker.md`.
+3. Commit: `git add -f .homer/tracker.md .homer/journal.md && git add <source-files> && git commit -m "homer(iter-NNN): ..."`.
+No more source file reads needed. The implementation is done. Move on.
