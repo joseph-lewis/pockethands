@@ -439,6 +439,58 @@ void main() {
       expect(find.text('scroll line 0'), findsNothing);
     });
 
+    testWidgets(
+        'resuming an old chat whose history streams in AFTER the first frame '
+        'still opens at the bottom (PRD §2.1 deliverable 1 — resume timing)',
+        (tester) async {
+      // PRD §1.1: an existing (synced OR resumed) chat is `newChatHandoff ==
+      // null` and renders the same `_MessageList`, so the bottom-anchor fix is
+      // shared. This test isolates the RESUME race the synchronous-backlog
+      // test above does not: the screen mounts with an EMPTY list (the server
+      // is still assembling the old transcript), then the multi-screen history
+      // arrives on a later poll. The one-shot jump must fire via
+      // `didUpdateWidget` when the backlog first fills, landing on the newest
+      // message — not leaving the view stuck at the top.
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final backlog = <Map<String, Object?>>[
+        for (var i = 0; i < 40; i++)
+          {
+            'id': 'evt-$i',
+            'kind': 'message',
+            'role': i.isEven ? 'user' : 'assistant',
+            'content': 'resume line $i',
+            'timestamp':
+                '2024-01-02T03:04:${(5 + i).toString().padLeft(2, '0')}Z',
+          },
+      ];
+      final adapter = _FakeAdapter();
+      // First poll: empty (transcript not ready yet). Second poll: full
+      // backlog — exercises the empty→filled `didUpdateWidget` re-jump.
+      adapter.script([const <Object>[], backlog]);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+        pollInterval: const Duration(milliseconds: 50),
+      ));
+      // A periodic poll timer stays pending, so `pumpAndSettle` would never
+      // settle — pump bounded frames instead (drain first empty poll, let the
+      // 50ms timer fire the backlog poll, then run the post-frame jump + its
+      // resulting layout pass).
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 10));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 10));
+      await tester.pump();
+
+      // Anchored to the newest message at the bottom even though the history
+      // arrived asynchronously after the first frame; oldest is scrolled off
+      // the top (and thus not built by the lazy ListView).
+      expect(find.text('resume line 39'), findsOneWidget);
+      expect(find.text('resume line 0'), findsNothing);
+    });
+
     testWidgets('shows the empty state when the backlog is empty',
         (tester) async {
       final store = InMemoryAccountStore();
