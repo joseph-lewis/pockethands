@@ -1142,4 +1142,187 @@ void main() {
           findsNothing);
     });
   });
+
+  // PRD §2.3 acceptance: "Reorder / edit / delete of queued messages still
+  // work from the expanded view." Edit + delete from the expanded panel are
+  // exercised in the groups above; this locks in REORDER (the drag-handle
+  // wiring) plus a single end-to-end pass that reorders, edits, then deletes
+  // from the expanded panel — proving all three queue mutations remain
+  // reachable once the slim banner is expanded. It fails if the expanded
+  // panel's ReorderableListView is ever disconnected from
+  // ChatEventsController.reorderPending or if the panel stops re-rendering the
+  // queue after a mutation.
+  group('queue reorder/edit/delete from the expanded view (PRD §2.3)', () {
+    Future<void> queueMsg(WidgetTester tester, String text) async {
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        text,
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> expand(WidgetTester tester) async {
+      await tester.tap(
+          find.byKey(const ValueKey('chat-pending-banner-toggle')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+        'reordering from the expanded panel updates the on-screen order and '
+        're-syncs the server delivery order', (tester) async {
+      // A tall surface so all three chips lay out without overflow.
+      tester.view.physicalSize = const Size(1000, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _runningStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/pending-messages', 200, {'ok': true});
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      await queueMsg(tester, 'alpha');
+      await queueMsg(tester, 'beta');
+      await queueMsg(tester, 'gamma');
+      expect(find.text('3 queued — agent is busy'), findsOneWidget);
+
+      await expand(tester);
+      final panel = find.byKey(const ValueKey('chat-pending-expanded-panel'));
+      expect(panel, findsOneWidget);
+
+      // Initial visual order is alpha → beta → gamma (top → bottom).
+      expect(tester.getTopLeft(find.text('alpha')).dy,
+          lessThan(tester.getTopLeft(find.text('beta')).dy));
+      expect(tester.getTopLeft(find.text('beta')).dy,
+          lessThan(tester.getTopLeft(find.text('gamma')).dy));
+
+      // Drive the ReorderableListView's onReorder exactly as a drag would:
+      // move the first chip (alpha, index 0) to the end. In the
+      // ReorderableListView.onReorder convention newIndex is the pre-removal
+      // insertion slot, so moving to the end uses newIndex == length.
+      final rlv = tester.widget<ReorderableListView>(
+        find.descendant(of: panel, matching: find.byType(ReorderableListView)),
+      );
+      // The production panel wires the (deprecated) onReorder callback to
+      // ChatEventsController.reorderPending; invoking it is exactly what a
+      // completed drag does, minus the flaky pointer choreography.
+      // ignore: deprecated_member_use
+      rlv.onReorder!(0, 3);
+      await tester.pumpAndSettle();
+
+      // The panel stayed open and now renders beta → gamma → alpha.
+      expect(find.byKey(const ValueKey('chat-pending-expanded-panel')),
+          findsOneWidget);
+      expect(tester.getTopLeft(find.text('beta')).dy,
+          lessThan(tester.getTopLeft(find.text('gamma')).dy));
+      expect(tester.getTopLeft(find.text('gamma')).dy,
+          lessThan(tester.getTopLeft(find.text('alpha')).dy));
+
+      // The server delivery order is re-synced (DELETE + re-add survivors in
+      // the new order) so the agent receives them as reordered on screen.
+      final lastDeleteIdx = adapter.requests.lastIndexWhere(
+        (r) => r.method == 'DELETE',
+      );
+      expect(lastDeleteIdx, greaterThanOrEqualTo(0),
+          reason: 'a reorder must re-sync the server queue');
+      final reAddedTexts = adapter.bodies
+          .asMap()
+          .entries
+          .where((e) =>
+              e.key > lastDeleteIdx &&
+              adapter.requests[e.key].method == 'POST' &&
+              adapter.requests[e.key].uri.path.endsWith('/pending-messages'))
+          .map((e) => ((e.value.asJson as Map)['content'] as List).first)
+          .map((c) => (c as Map)['text'])
+          .toList();
+      expect(reAddedTexts, ['beta', 'gamma', 'alpha'],
+          reason: 'survivors must be re-added in the new on-screen order');
+    });
+
+    testWidgets(
+        'edit then delete from the expanded panel both take effect live',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _runningStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/pending-messages', 200, {'ok': true});
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      await queueMsg(tester, 'keep');
+      await queueMsg(tester, 'remove');
+      expect(find.text('2 queued — agent is busy'), findsOneWidget);
+
+      await expand(tester);
+
+      // Edit 'keep' → 'kept' from the expanded panel.
+      await tester.tap(find.text('keep'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('chat-pending-edit-field')),
+        'kept',
+      );
+      await tester.tap(find.byKey(const ValueKey('chat-pending-edit-save')));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('chat-pending-bar')),
+          matching: find.text('kept'),
+        ),
+        findsOneWidget,
+      );
+      // Edit does not change the count; both chips still present.
+      expect(find.text('2 queued — agent is busy'), findsOneWidget);
+
+      // Delete 'remove' from the expanded panel via its × handle.
+      final removeChip = find.ancestor(
+        of: find.text('remove'),
+        matching: find.byType(Row),
+      );
+      final closeFinder = find.descendant(
+        of: removeChip.first,
+        matching: find.byTooltip('Delete from queue'),
+      );
+      await tester.tap(closeFinder.first);
+      await tester.pumpAndSettle();
+
+      // Only the (edited) survivor remains; the count dropped.
+      expect(find.text('1 queued — agent is busy'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('chat-pending-bar')),
+          matching: find.text('remove'),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('chat-pending-bar')),
+          matching: find.text('kept'),
+        ),
+        findsOneWidget,
+      );
+    });
+  });
 }
