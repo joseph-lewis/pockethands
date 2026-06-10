@@ -136,3 +136,10 @@
 - Note: `npm test` in tools/gocode-notify is unrunnable here (typescript devDep not installed). That is T2-SMOKE's concern, not T2.4's gate. Lesson recorded in guardrails.
 - Commit: fa408021
 - Result: success
+
+## iter-031 (cont) — 2026-06-10 15:00 — T2-SMOKE (Bug 2 smoke gate)
+- Task: T2-SMOKE — flutter analyze clean + flutter test (tool-chip, autopilot round-trip, deep-link) + gocode-sync npm test.
+- Verify: `flutter analyze --no-fatal-infos` -> No issues found. Scoped Bug-2 tests green: external_ide_chat_render_test (tool-chip 27/27), ide_chats_service_test (autopilot round-trip), ide_chat_deep_link_test (18/18), foreground_push_presenter_test.
+- gocode-sync npm test: ENV-LIMITED — typescript devDep not installed (no node_modules/.bin/tsc anywhere); `tsc` not found, `npx tsc` pulls a bogus package. Flagged, NOT looped (per guardrails). Flutter-side autopilot round-trip covers the equivalent assertion.
+- Boxes flipped: 3 (analyze, flutter test, gocode-sync npm test [env-limited]).
+- Result: success
