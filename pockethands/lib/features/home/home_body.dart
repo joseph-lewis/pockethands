@@ -891,14 +891,12 @@ class _HomeContent extends StatelessWidget {
       );
     }
 
-    // Both panes in a SINGLE scrollable column (GOCODE_HOME_UX §2.5): the
-    // "Recent chats" section is collapsible (5 by default, expandable to
-    // all), and the projects list follows below. Replaces the old rigid
-    // 50/50 `Expanded` split so a few chats no longer waste half the screen.
-    return _RecentAndProjects(
+    // Recent chats render as a single collapsible scroll (5 by default,
+    // expandable to all). GOCODE_CHAT_HOME_UX §2.7 removed the Projects
+    // section from the home body — projects now live in the Projects tab
+    // and the new-chat picker (§2.5).
+    return _RecentChats(
       recents: recents,
-      repos: orderedRepos,
-      reposLoading: reposLoading,
     );
   }
 
@@ -984,26 +982,26 @@ List<Repository> sortReposByRecency(
 ) =>
     _HomeContent._sortReposByRecency(repos, chats);
 
-/// The single-scroll "recent chats + projects" body (GOCODE_HOME_UX §2.5).
+/// The single-scroll "recent chats" body (GOCODE_CHAT_HOME_UX §2.7).
 ///
-/// Recent chats render at the top as a COLLAPSIBLE section: the
+/// Recent chats render as a COLLAPSIBLE section: the
 /// [kHomeRecentsCollapsedCount] most-recent chats by default, expandable to
 /// all of them via a header chevron or the "Show N more" button. The
 /// collapsed/expanded choice is persisted across app restarts via
 /// [homeRecentsExpandedControllerProvider] (prefs key
-/// `home.recents_expanded`). Projects follow below in the same scroll.
-class _RecentAndProjects extends ConsumerWidget {
-  const _RecentAndProjects({
+/// `home.recents_expanded`).
+///
+/// §2.7: the Projects section was REMOVED from the home body — projects now
+/// live in the Projects tab (bottom nav) and the new-chat picker (§2.5). Only
+/// recent chats remain here.
+class _RecentChats extends ConsumerWidget {
+  const _RecentChats({
     required this.recents,
-    required this.repos,
-    required this.reposLoading,
   });
 
   /// Recent items (normal chats + synced IDE transcripts), already merged and
   /// sorted newest-first by [_HomeContent] via [mergeHomeRecentItems].
   final List<HomeRecentItem> recents;
-  final List<Repository> repos;
-  final bool reposLoading;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1070,77 +1068,12 @@ class _RecentAndProjects extends ConsumerWidget {
       );
     }
 
-    children.add(const Divider(height: 1));
-
-    // Projects section (kept in the same scroll; the dedicated full-list
-    // treatment + 8-item cap is a later tracker task).
-    children.add(
-      _SectionHeader(
-        icon: Icons.folder_outlined,
-        label: 'Projects',
-        trailing: TextButton(
-          onPressed: () => context.pushNamed(ProjectListScreen.routeName),
-          child: const Text('Browse all'),
-        ),
-      ),
-    );
-    children.addAll(_projectChildren(context, repos, reposLoading));
-
     return ListView(
       key: const ValueKey('home-scroll'),
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.only(bottom: 16),
       children: children,
     );
-  }
-
-  /// Project rows (or the loading / empty placeholder) rendered as inline
-  /// children of the outer scroll — never a nested scrollable.
-  List<Widget> _projectChildren(
-    BuildContext context,
-    List<Repository> repos,
-    bool loading,
-  ) {
-    if (repos.isEmpty && loading) {
-      return const [
-        SizedBox(height: 60),
-        Center(child: CircularProgressIndicator()),
-      ];
-    }
-    if (repos.isEmpty) {
-      final scheme = Theme.of(context).colorScheme;
-      return [
-        const SizedBox(height: 48),
-        Center(
-          child: Text(
-            'No projects found.',
-            style: TextStyle(color: scheme.onSurfaceVariant),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Center(
-          child: FilledButton.tonalIcon(
-            onPressed: () => context.pushNamed(ProjectListScreen.routeName),
-            icon: const Icon(Icons.search),
-            label: const Text('Browse projects'),
-          ),
-        ),
-      ];
-    }
-    // GOCODE_HOME_UX §2.6: cap the home projects section at
-    // [kHomeProjectsCap]; if there are more, append a "Browse all N
-    // projects →" row that opens the full list.
-    final visible = repos.take(kHomeProjectsCap).toList();
-    final rows = <Widget>[];
-    for (var i = 0; i < visible.length; i++) {
-      if (i > 0) rows.add(const Divider(height: 1));
-      rows.add(_ProjectRow(repo: visible[i]));
-    }
-    if (repos.length > kHomeProjectsCap) {
-      rows.add(const Divider(height: 1));
-      rows.add(_BrowseAllProjectsRow(total: repos.length));
-    }
-    return rows;
   }
 }
 
