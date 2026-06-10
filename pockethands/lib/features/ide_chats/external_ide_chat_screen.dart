@@ -64,9 +64,7 @@ class _ExternalIdeChatScreenState extends ConsumerState<ExternalIdeChatScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(detail?.title?.trim().isNotEmpty == true
-            ? detail!.title!
-            : 'IDE chat'),
+        title: Text(_ideChatTitle(detail, sourceLabel)),
         actions: [
           IconButton(
             key: const Key('ide_chat_refresh'),
@@ -205,17 +203,67 @@ class _ExternalIdeChatScreenState extends ConsumerState<ExternalIdeChatScreen> {
                   title: 'No messages',
                   body: 'This chat has no messages yet.',
                 )
-              : ListView.builder(
-                  key: const Key('ide_chat_message_list'),
-                  padding: const EdgeInsets.all(12),
-                  itemCount: detail.messages.length,
-                  itemBuilder: (context, i) =>
-                      _MessageBubble(message: detail.messages[i]),
-                ),
+              : Builder(builder: (context) {
+                  // Merge consecutive same-role messages into ONE bubble so a
+                  // single agent turn (which the IDE may store as several
+                  // records — text, tool call, more text, …) reads as one
+                  // continuous response like any normal AI chat, instead of
+                  // being chopped into many little bubbles.
+                  final merged = _mergeConsecutiveByRole(detail.messages);
+                  return ListView.builder(
+                    key: const Key('ide_chat_message_list'),
+                    padding: const EdgeInsets.all(12),
+                    itemCount: merged.length,
+                    itemBuilder: (context, i) =>
+                        _MessageBubble(message: merged[i]),
+                  );
+                }),
         ),
       ],
     );
   }
+}
+
+/// Best AppBar title for a synced IDE chat. Prefers the (now capture-derived)
+/// title; otherwise builds a friendly `Source · project` so the user never
+/// sees a bare "IDE chat". Falls back to `Source chat` when there's no
+/// project either.
+String _ideChatTitle(IdeChatDetail? detail, String sourceLabel) {
+  final t = detail?.title?.trim();
+  if (t != null && t.isNotEmpty) return t;
+  final proj = detail?.project?.trim();
+  if (proj != null && proj.isNotEmpty) return '$sourceLabel \u00b7 $proj';
+  return '$sourceLabel chat';
+}
+
+/// Collapse a message's role into the "speaker bucket" used for merging.
+/// `tool` records belong to the assistant's turn (they're the agent's own
+/// tool calls/results), so they merge into the surrounding assistant bubble
+/// instead of spawning a standalone "Tool" bubble that chops up the response.
+String _bubbleBucket(String role) => role == 'tool' ? 'assistant' : role;
+
+/// Merge consecutive messages that share a bubble bucket into a single
+/// [IdeChatMessage] so one logical turn renders as one bubble. Content is
+/// joined with a blank line; the merged bubble keeps the first record's real
+/// role (so a run of assistant+tool records is labelled "Assistant").
+List<IdeChatMessage> _mergeConsecutiveByRole(List<IdeChatMessage> messages) {
+  final out = <IdeChatMessage>[];
+  for (final m in messages) {
+    if (out.isNotEmpty &&
+        _bubbleBucket(out.last.role) == _bubbleBucket(m.role)) {
+      final prev = out.removeLast();
+      // Keep a human role label: prefer the non-tool role for the merged turn.
+      final mergedRole = prev.role == 'tool' ? m.role : prev.role;
+      out.add(IdeChatMessage(
+        role: mergedRole,
+        content: '${prev.content}\n\n${m.content}',
+        ts: prev.ts ?? m.ts,
+      ));
+    } else {
+      out.add(m);
+    }
+  }
+  return out;
 }
 
 class _MessageBubble extends StatelessWidget {
@@ -391,46 +439,44 @@ class _IdeToolChip extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final label = isResult ? 'result' : (toolName ?? 'tool');
+    // Subtle, modern, quiet: a small low-contrast outline pill — no filled
+    // background, no emoji, no monospace. It reads as a faint inline marker of
+    // "the agent used a tool here" rather than a chunky coloured badge that
+    // visually competes with the conversation text.
+    final muted = scheme.onSurfaceVariant.withValues(alpha: 0.85);
     return Tooltip(
       message: isResult
-          ? 'This is the output returned by the tool call above — part of '
-              "the agent's internal workflow, not something you sent."
-          : "This is the agent's own tool call — it ran the '$label' "
-              'action as part of its work. Not sent by you.',
+          ? 'Output returned by the tool call above — part of the '
+              "agent's internal workflow, not something you sent."
+          : "The agent ran the '$label' tool as part of its work. "
+              'Not sent by you.',
       child: Container(
         key: const ValueKey('ide-chat-tool-chip'),
-        margin: const EdgeInsets.symmetric(vertical: 1, horizontal: 0),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        margin: const EdgeInsets.only(top: 2, bottom: 2, right: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
         decoration: BoxDecoration(
-          color: isResult
-              ? scheme.surfaceContainerHigh
-              : scheme.secondaryContainer,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: isResult ? scheme.outlineVariant : scheme.secondary,
-            width: 0.5,
-          ),
+          borderRadius: BorderRadius.circular(5),
+          border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.6)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              isResult ? Icons.output_outlined : Icons.build_circle_outlined,
-              size: 13,
-              color: isResult
-                  ? scheme.onSurfaceVariant
-                  : scheme.onSecondaryContainer,
+              isResult
+                  ? Icons.subdirectory_arrow_right
+                  : Icons.bolt_outlined,
+              size: 11,
+              color: muted,
             ),
-            const SizedBox(width: 4),
+            const SizedBox(width: 3),
             Flexible(
               child: Text(
-                isResult ? 'tool result' : '🔧 $label',
+                isResult ? 'result' : label,
                 style: theme.textTheme.labelSmall?.copyWith(
-                  fontFamily: 'Menlo',
-                  fontFamilyFallback: const ['monospace'],
-                  color: isResult
-                      ? scheme.onSurfaceVariant
-                      : scheme.onSecondaryContainer,
+                  fontSize: 10.5,
+                  height: 1.0,
+                  letterSpacing: 0.1,
+                  color: muted,
                 ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,

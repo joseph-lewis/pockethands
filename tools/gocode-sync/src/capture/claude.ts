@@ -23,6 +23,7 @@ import {
   type CapturedTranscript,
   type TranscriptMessage,
 } from "../transcript.js";
+import { sanitizeContent, deriveTitleFromMessages } from "../sanitize.js";
 
 /** Inputs the Stop hook can give us about the CURRENT session. */
 export interface ClaudeCaptureInput {
@@ -96,7 +97,10 @@ function parseLine(line: string): TranscriptMessage | null {
   if (!message || typeof message !== "object") return null;
   const m = message as Record<string, unknown>;
 
-  const content = extractContent(m.content);
+  let content = extractContent(m.content);
+  if (!content) return null;
+  // Strip any harness envelope plumbing so the synced chat reads cleanly.
+  content = sanitizeContent(content);
   if (!content) return null;
 
   const msg: TranscriptMessage = {
@@ -132,9 +136,8 @@ export async function captureClaude(
   }
   if (messages.length === 0) return null;
 
-  // Best-effort title: first user message's first line, trimmed.
-  const firstUser = messages.find((m) => m.role === "user");
-  const title = firstUser ? firstUser.content.split("\n")[0].slice(0, 120) : undefined;
+  // Best-effort title from the first (already-sanitized) user message.
+  const title = deriveTitleFromMessages(messages);
 
   return {
     source: "claude_code",

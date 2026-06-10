@@ -214,6 +214,19 @@ class NotifySendRequest(BaseModel):
     source: NotifySource = "manual"
     project: Optional[str] = Field(default=None, max_length=255)
     dedupe_key: Optional[str] = Field(default=None, max_length=255)
+    # Stable ``external_chat_id`` of a synced IDE transcript (gocode-sync). When
+    # present it is forwarded as ``data.ide_chat_id`` so tapping the push
+    # deep-links straight to the read-only synced-chat viewer (the Flutter side
+    # decodes + routes it). 32-hex sha256 prefix; validated loosely (hex, bounded
+    # length) so a malformed value is rejected rather than poisoning the payload.
+    ide_chat_id: Optional[str] = Field(
+        default=None, min_length=8, max_length=64, pattern=r"^[0-9a-f]+$"
+    )
+    # Free-text chat/PRD title folded into the notification BODY (``<project> ›
+    # <chat> · <body>``) so the push names WHICH chat finished. Forwarded as
+    # ``data.chat`` (the client's ``decorateNotificationBody`` consumes it).
+    # Optional — absent for legacy/loop sends that don't name a chat.
+    chat: Optional[str] = Field(default=None, max_length=255)
     # Whether this run was an Autopilot (Ralph/Homer autonomous loop) rather
     # than a hand-driven chat. Forwarded to the client in ``data.autopilot`` so
     # the notification title can flag it ("Autopilot finished" vs plain
@@ -1039,6 +1052,16 @@ async def set_presence(
     data_extra: dict[str, str] = {"source": body.source}
     if body.project:
         data_extra["project"] = body.project
+    # Deep-link target: when the caller (gocode-notify on-stop) computed the
+    # synced chat's id, forward it so the client opens THAT chat on tap instead
+    # of falling back to Home. Non-reserved key → carried verbatim by
+    # ``build_payload``. Absent for non-synced sends (legacy pushes unchanged).
+    if body.ide_chat_id:
+        data_extra["ide_chat_id"] = body.ide_chat_id
+    # Chat/PRD title → body context ("<project> › <chat> · <copy>") so the push
+    # names which chat finished. Non-reserved key; carried verbatim.
+    if body.chat:
+        data_extra["chat"] = body.chat
     # Autopilot badge resolution (accuracy-first, no false positives):
     #   * ``loop_completed`` / ``loop_halted`` are emitted EXCLUSIVELY by
     #     autonomous loop runners (Ralph / Homer / any third-party autopilot

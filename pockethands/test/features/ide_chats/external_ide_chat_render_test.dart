@@ -167,4 +167,51 @@ void main() {
       );
     },
   );
+
+  // 2026-06-10: consecutive same-role records must MERGE into one bubble so a
+  // single agent turn reads as one continuous response (not many tiny bubbles).
+  testWidgets(
+    'consecutive same-role messages merge into a single bubble',
+    (tester) async {
+      final detail = IdeChatDetail(
+        externalChatId: 'merge-test',
+        source: 'cursor',
+        status: 'finished',
+        messages: const [
+          IdeChatMessage(role: 'user', content: 'Do the thing'),
+          // One assistant turn the IDE stored as 3 separate records:
+          IdeChatMessage(role: 'assistant', content: 'First I will look.'),
+          IdeChatMessage(role: 'tool', content: '\u200b[tool: Grep]'),
+          IdeChatMessage(role: 'assistant', content: 'Then I finish.'),
+        ],
+        title: 'Merge test',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ideChatsServiceProvider.overrideWithValue(
+              _FakeIdeChatsService(detail),
+            ),
+          ],
+          child: const MaterialApp(
+            home: ExternalIdeChatScreen(externalChatId: 'merge-test'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // The 3 assistant/tool records collapse to ONE "Assistant" bubble label;
+      // with the single user bubble that's exactly two role labels total.
+      expect(find.text('Assistant'), findsOneWidget,
+          reason: 'the merged agent turn shows a single "Assistant" label');
+      expect(find.text('You'), findsOneWidget);
+      expect(find.text('Tool'), findsNothing,
+          reason: 'tool records merge into the assistant bubble, no Tool label');
+
+      // Both assistant text fragments render within the same merged bubble.
+      expect(find.textContaining('First I will look.'), findsWidgets);
+      expect(find.textContaining('Then I finish.'), findsWidgets);
+    },
+  );
 }

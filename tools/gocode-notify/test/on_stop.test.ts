@@ -229,6 +229,14 @@ test("projectLabel returns undefined only when even the basename is empty (fs ro
   assert.equal(projectLabel(undefined, "/"), undefined);
 });
 
+test("projectLabel skips a leading-dot tool dir (.cursor) → uses the real repo name", () => {
+  // Regression: the Cursor stop hook can run with cwd inside `.cursor`, whose
+  // basename would otherwise render as "Cursor · .cursor" (IDE name twice).
+  assert.equal(projectLabel(undefined, "/Users/me/src/OpenHandApp/.cursor"), "OpenHandApp");
+  assert.equal(projectLabel(undefined, "/Users/me/src/OpenHandApp/.git"), "OpenHandApp");
+  assert.equal(projectLabel(undefined, "/Users/me/src/OpenHandApp/.vscode/"), "OpenHandApp");
+});
+
 test("on-stop send path: blank repo_label → per-turn ping still carries the cwd basename (T-N4)", async () => {
   const sendCalls: SendPayload[] = [];
   const blankRepo: RepoIdentity = { repo_key: "local:x", repo_label: "", synced: false };

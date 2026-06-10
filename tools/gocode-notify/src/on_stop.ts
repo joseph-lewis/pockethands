@@ -26,6 +26,8 @@
 //
 // Zero runtime deps — Node built-ins only, matching the package's zero-dep rule.
 import path from "node:path";
+import { promises as fs } from "node:fs";
+import { createHash } from "node:crypto";
 import { resolveNotifySettings, type ResolveResult } from "./config.js";
 import { deriveRepoIdentity, type RepoIdentity } from "./repo_key.js";
 import {
@@ -214,8 +216,175 @@ export function projectLabel(
 ): string | undefined {
   const label = repo?.repo_label?.trim();
   if (label) return label;
-  const base = path.basename(path.resolve(cwd)).trim();
-  return base || undefined;
+  // Fall back to the cwd basename — but SKIP tool/config dot-dirs. The stop hook
+  // can run with a cwd inside `.cursor` (or `.git`, `.vscode`, …), whose basename
+  // would otherwise become the project name and render as "Cursor · .cursor"
+  // (the IDE name shown twice). Walk up past any leading-dot segment to the first
+  // real project folder so the label is the actual repo dir, not its tooling dir.
+  let dir = path.resolve(cwd);
+  for (let i = 0; i < 6; i++) {
+    const base = path.basename(dir).trim();
+    if (!base) break; // reached filesystem root
+    if (!base.startsWith(".")) return base; // first non-dot folder wins
+    const parent = path.dirname(dir);
+    if (parent === dir) break; // no more parents
+    dir = parent;
+  }
+  return undefined;
+}
+
+/**
+ * Derive the SAME stable `external_chat_id` that `@trygocode/sync` assigns to a
+ * synced transcript, so a per-turn notification can deep-link straight to that
+ * chat on tap. MUST stay byte-identical to gocode-sync's `deriveExternalChatId`:
+ * sha256 of `source\0(lower workspace)\0(session)`, first 32 hex chars.
+ *
+ * We re-derive (rather than import gocode-sync) because notify is a separate
+ * zero-dep package; the hash is tiny and pinned by a parity test.
+ */
+export function deriveIdeChatId(input: {
+  source: string;
+  workspacePath: string;
+  ideSessionId: string;
+}): string {
+  const basis = [
+    input.source.toLowerCase().trim(),
+    input.workspacePath.toLowerCase().trim(),
+    input.ideSessionId.trim(),
+  ].join("\u0000");
+  return createHash("sha256").update(basis).digest("hex").slice(0, 32);
+}
+
+/**
+ * Best-effort: from the Cursor/Claude stop-hook stdin JSON + cwd, compute the
+ * synced chat's `external_chat_id` so the notification deep-links to it. Returns
+ * undefined when the payload lacks a stable session id (then the push falls back
+ * to Home, exactly as before). Never throws.
+ *
+ * Session id resolution mirrors the capture adapters:
+ *   - Cursor: `conversation_id` / `conversationId`, else the `transcript_path`
+ *     filename (minus `.jsonl`).
+ *   - Claude: `session_id` / `sessionId`, else the `transcript_path` filename.
+ * Workspace mirrors capture: payload workspace/cwd, else the hook cwd.
+ */
+export function ideChatIdFromHookStdin(
+  source: string,
+  cwd: string,
+  hookStdin: string | undefined,
+): string | undefined {
+  if (!hookStdin || hookStdin.trim() === "") return undefined;
+  let p: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(hookStdin) as unknown;
+    if (!parsed || typeof parsed !== "object") return undefined;
+    p = parsed as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+  const str = (...vals: unknown[]): string | undefined => {
+    for (const v of vals) if (typeof v === "string" && v.trim() !== "") return v;
+    return undefined;
+  };
+  const transcriptPath = str(p.transcript_path, p.transcriptPath);
+  const sessionFromPath = transcriptPath
+    ? path.basename(transcriptPath).replace(/\.jsonl$/i, "") || undefined
+    : undefined;
+  const ideSessionId = str(
+    p.conversation_id,
+    p.conversationId,
+    p.session_id,
+    p.sessionId,
+    sessionFromPath,
+  );
+  if (!ideSessionId) return undefined;
+  const workspacePath = str(
+    p.workspace_path,
+    Array.isArray(p.workspaceRoots) ? (p.workspaceRoots[0] as string) : undefined,
+    p.cwd,
+    cwd,
+  );
+  if (!workspacePath) return undefined;
+  // The capture side stores `source: "cursor" | "claude_code"`; the hook passes
+  // `--source cursor|claude_code`, so they already match. Normalise just in case.
+  const normSource = source === "claude" ? "claude_code" : source;
+  return deriveIdeChatId({
+    source: normSource,
+    workspacePath: path.resolve(workspacePath),
+    ideSessionId,
+  });
+}
+
+/**
+ * Best-effort: derive a short chat title from the transcript named in the hook
+ * stdin, mirroring gocode-sync's `deriveTitleFromMessages` (first user message's
+ * first meaningful line). Used to name WHICH chat finished in the push body.
+ * Reads at most the first ~64KB of the JSONL (titles come from the first user
+ * turn). Returns undefined on any problem — never throws.
+ */
+export async function chatTitleFromHookStdin(
+  hookStdin: string | undefined,
+): Promise<string | undefined> {
+  if (!hookStdin || hookStdin.trim() === "") return undefined;
+  let transcriptPath: string | undefined;
+  try {
+    const p = JSON.parse(hookStdin) as Record<string, unknown>;
+    const v = p.transcript_path ?? p.transcriptPath;
+    if (typeof v === "string" && v.trim() !== "") transcriptPath = v;
+  } catch {
+    return undefined;
+  }
+  if (!transcriptPath) return undefined;
+  let raw: string;
+  try {
+    raw = await fs.readFile(transcriptPath, "utf8");
+  } catch {
+    return undefined;
+  }
+  for (const line of raw.split("\n")) {
+    const t = line.trim();
+    if (!t) continue;
+    let rec: Record<string, unknown>;
+    try {
+      rec = JSON.parse(t) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    // role: top-level `role` (Cursor) or nested `message.role` / `type` (Claude).
+    const nested =
+      rec.message && typeof rec.message === "object"
+        ? (rec.message as Record<string, unknown>)
+        : undefined;
+    const role = String(rec.role ?? nested?.role ?? rec.type ?? "");
+    if (role !== "user" && role !== "human") continue;
+    // content: string or block array, inline or nested.
+    let content = "";
+    const src = rec.content ?? rec.text ?? nested?.content;
+    if (typeof src === "string") content = src;
+    else if (Array.isArray(src)) {
+      for (const b of src) {
+        if (typeof b === "string") content += b + "\n";
+        else if (b && typeof b === "object" && typeof (b as Record<string, unknown>).text === "string")
+          content += String((b as Record<string, unknown>).text) + "\n";
+      }
+    }
+    // Strip the harness `<user_query>` / `<timestamp>` plumbing so the title is
+    // the human's words (mirrors gocode-sync's sanitizer, minimal form).
+    content = content
+      .replace(/<timestamp(?:\s[^>]*)?>[\s\S]*?<\/timestamp>/gi, "")
+      .replace(/<image_files(?:\s[^>]*)?>[\s\S]*?<\/image_files>/gi, "")
+      .replace(/\[Image\](?!\()\s*/g, "")
+      .replace(/<\/?user_query(?:\s[^>]*)?>/gi, "");
+    const firstLine = content
+      .split("\n")
+      .map((l) => l.trim())
+      .find((l) => l !== "");
+    if (!firstLine) continue;
+    let title = firstLine.replace(/^[#>\-*+\s]+/, "").replace(/[*_`]+/g, "").trim();
+    if (title === "") continue;
+    if (title.length > 80) title = title.slice(0, 79).trimEnd() + "…";
+    return title;
+  }
+  return undefined;
 }
 
 /**
@@ -387,6 +556,14 @@ export async function onStop(opts: OnStopOptions = {}): Promise<OnStopResult> {
     const project = projectLabel(repo, cwd);
     if (project) payload.project = project;
     if (opts.dedupeKey) payload.dedupe_key = opts.dedupeKey;
+    // Deep-link target: the synced chat's id (so tapping the push opens the
+    // chat, not just Home). Best-effort — omitted when the hook payload has no
+    // stable session id (push then falls back to Home, as before).
+    const ideChatId = ideChatIdFromHookStdin(source, cwd, opts.hookStdin);
+    if (ideChatId) payload.ide_chat_id = ideChatId;
+    // Name WHICH chat finished in the body (best-effort; omitted if unreadable).
+    const chatTitle = await chatTitleFromHookStdin(opts.hookStdin);
+    if (chatTitle) payload.chat = chatTitle;
     const sent = await sendImpl(payload);
     await logLine(`send path → ${sendKind} ${sent.ok ? "delivered" : "failed"} (source: ${source}, settings: ${resolved.source})`);
     return { mode: "send", settingsSource: resolved.source, send: sent, repo };

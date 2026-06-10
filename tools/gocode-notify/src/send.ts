@@ -59,6 +59,13 @@ export interface SendPayload {
    */
   ide_chat_id?: string;
   /**
+   * Free-text chat/PRD title folded into the notification BODY as
+   * `<project> › <chat> · <body>` so the push names WHICH chat finished (the
+   * user's explicit ask). For a per-turn IDE ping this is the synced chat's
+   * derived title. Omitted when unknown (body then shows just project + copy).
+   */
+  chat?: string;
+  /**
    * Force the "Autopilot" tray-title badge on. Loop kinds
    * (`loop_completed`/`loop_halted`) are badged automatically server-side, so
    * this is only needed to badge a non-loop kind (e.g. an Autopilot-labelled
@@ -118,7 +125,7 @@ function normalizeServer(url: string): string {
 /** Build the JSON body, dropping any undefined/empty optional fields. */
 function buildBody(payload: SendPayload): Record<string, string | boolean> {
   const body: Record<string, string | boolean> = { kind: payload.kind };
-  for (const field of ["title", "body", "source", "project", "dedupe_key", "ide_chat_id"] as const) {
+  for (const field of ["title", "body", "source", "project", "dedupe_key", "ide_chat_id", "chat"] as const) {
     const v = payload[field];
     if (typeof v === "string" && v !== "") body[field] = v;
   }

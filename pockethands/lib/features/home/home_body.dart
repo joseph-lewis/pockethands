@@ -1211,12 +1211,12 @@ class _SyncedChatRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
+    final sourceLabel = sourceLabelFor(summary.source) ?? summary.source;
     final title = summary.title?.trim().isNotEmpty == true
         ? summary.title!.trim()
         : (summary.project?.trim().isNotEmpty == true
-            ? summary.project!.trim()
-            : 'IDE chat');
-    final sourceLabel = sourceLabelFor(summary.source) ?? summary.source;
+            ? '$sourceLabel \u00b7 ${summary.project!.trim()}'
+            : '$sourceLabel chat');
     final subtitleParts = <String>[
       if (sourceLabel.isNotEmpty) sourceLabel,
       if (summary.updatedAt != null) _relativeTime(summary.updatedAt!, now),

@@ -28,6 +28,7 @@ import {
   type CapturedTranscript,
   type TranscriptMessage,
 } from "../transcript.js";
+import { sanitizeContent, deriveTitleFromMessages } from "../sanitize.js";
 
 /** The (best-effort) shape of Cursor's stop-hook stdin payload we consume. */
 export interface CursorHookPayload {
@@ -126,6 +127,11 @@ function coerceMessage(raw: unknown): TranscriptMessage | null {
   else if (Array.isArray(r.content)) content = extractContent(r.content);
   else if (nested) content = extractContent(nested.content);
   if (!content) return null;
+  // Strip Cursor's harness envelope plumbing (<timestamp>/<user_query>/
+  // <image_files>/context dumps) so the synced chat reads like the real
+  // conversation. An all-plumbing message collapses to "" → dropped.
+  content = sanitizeContent(content);
+  if (!content) return null;
   const msg: TranscriptMessage = { role: normaliseRole(roleSrc), content };
   if (typeof r.timestamp === "string") msg.ts = r.timestamp;
   return msg;
@@ -220,11 +226,16 @@ export async function captureCursor(
     fallbackCwd,
   )!;
 
+  // Title: prefer the IDE-provided title; else derive a human-readable one from
+  // the first (sanitized) user message so the phone never shows a bare
+  // "IDE chat". Final "<IDE> · <project>" fallback lives in the app UI.
+  const title = firstString(payload.title) ?? deriveTitleFromMessages(messages);
+
   return {
     source: "cursor",
     ide_session_id: sessionId,
     workspace_path: path.resolve(workspace),
-    title: firstString(payload.title),
+    title,
     messages,
   };
 }

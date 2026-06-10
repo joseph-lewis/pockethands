@@ -104,7 +104,9 @@ class _IdeChatsListScreenState extends ConsumerState<IdeChatsListScreen> {
         final label = sourceLabelFor(c.source) ?? c.source;
         final title = c.title?.trim().isNotEmpty == true
             ? c.title!
-            : (c.project ?? 'IDE chat');
+            : (c.project?.trim().isNotEmpty == true
+                ? '$label \u00b7 ${c.project!.trim()}'
+                : '$label chat');
         return ListTile(
           key: Key('ide_chat_row_${c.externalChatId}'),
           leading: const Icon(Icons.forum_outlined),
