@@ -37,6 +37,7 @@ import '../projects/project_list_screen.dart';
 import '../settings/settings_hub/settings_hub_screen.dart';
 import 'home_body.dart';
 import 'home_greeting_card.dart';
+import 'home_new_chat_button.dart';
 import 'home_search_bar.dart';
 import 'notify_home_affordance.dart';
 
@@ -269,6 +270,12 @@ class HomeScreen extends ConsumerWidget {
           // scroll. Typing publishes to `homeSearchQueryProvider`, which
           // HomeBody watches to swap in the locally fuzzy-filtered results.
           HomeSearchBar(),
+          // GOCODE_CHAT_HOME_UX §2.4: the "New chat" primary action — pinned
+          // here in the screen chrome, directly below the search bar and above
+          // the recent-chats list (HomeBody). Tapping it opens the new-chat
+          // picker page (§2.5); that page doesn't exist yet, so the tap is a
+          // no-op for now (wired in the next tracker task).
+          HomeNewChatButton(),
           Expanded(child: HomeBody()),
         ],
       ),

@@ -194,6 +194,13 @@ void main() {
       expect(cta, findsOneWidget);
       expect(find.byType(ProjectListScreen), findsNothing);
 
+      // The empty state lives in a SingleChildScrollView; with the §2.4
+      // "New chat" button now occupying the fixed chrome above the body, the
+      // centered CTA can sit just below the 600px test viewport. Scroll it
+      // into view (as a real user would) before tapping.
+      await tester.ensureVisible(cta);
+      await tester.pumpAndSettle();
+
       // Tapping it pushes ProjectListScreen.routeName.
       await tester.tap(cta);
       await tester.pumpAndSettle();
