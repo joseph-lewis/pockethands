@@ -128,3 +128,11 @@
 - Files changed: tools/gocode-sync/src/transcript.ts, tools/gocode-sync/src/upload.ts, .pockethands-patches/v0/openhands/server/push/ide_chats_routes.py, .pockethands-patches/v0/openhands/server/push/models.py, pockethands/lib/features/ide_chats/ide_chats_service.dart, pockethands/lib/features/home/home_body.dart, pockethands/lib/features/ide_chats/external_ide_chat_screen.dart, pockethands/test/features/ide_chats/ide_chats_service_test.dart
 - Commit: (this iter)
 - Notes: T2.3 code was already complete in the working tree (autopilot field threaded end-to-end + _AutopilotBadge home_body.dart:1286 + _AutopilotDetailBadge external_ide_chat_screen.dart:288). Oracle Prime (round 4) added the missing round-trip unit tests; Prime (round 19) confirmed the 22 full-suite failures are pre-existing baseline (not a T2.3 regression) and flipped both T2.3 boxes. Backend autopilot field is overlay-only until WSL redeploy — FLAG pending-redeploy for the live emulator badge.
+
+## iter-031 — 2026-06-10 15:00 — T2.4 (notify deep-link)
+- Task: T2.4 — Verify + harden notification deep-linking.
+- Change: threaded `ide_chat_id` through notify `SendPayload` + `buildBody` in `tools/gocode-notify/src/send.ts` (mirrors existing `autopilot` field; additive optional, omitted when absent so legacy pushes stay ide_chat_id-free).
+- Verify: Flutter deep-link gate green — `ide_chat_deep_link_test.dart` + `foreground_push_presenter_test.dart` 18/18 pass; `flutter analyze` clean (No issues found).
+- Note: `npm test` in tools/gocode-notify is unrunnable here (typescript devDep not installed). That is T2-SMOKE's concern, not T2.4's gate. Lesson recorded in guardrails.
+- Commit: fa408021
+- Result: success
