@@ -151,3 +151,17 @@
 - Action: killed stale flutter run; started FRESH detached `flutter run -d emulator-5554 --debug` (new pid 96313, resolving deps). NEXT iter: attach Marionette to FRESH VM URI from .homer/flutter-run.log, re-open the same synced chat, re-inspect. If chips appear -> stale build, screenshot + check box. If raw text STILL shows after clean build -> REAL T2.2 render-path gap (read-only viewer uses SelectableText/EditableText, not the _IdeChatMarkdown chip path), add FOLLOW-UP + fix external_ide_chat_screen.dart.
 - Box checked: NONE (T2-E2E is a confirmed FAIL pending fresh-build re-verify).
 - Result: in_progress (detached rebuild; verify next iter)
+
+## iter-033 — 2026-06-10 16:00 — T3.1 (agent config sync: 405 graceful clear)
+- Task: T3.1 — Client resilient to 405 on Dismiss (graceful local clear) + FLAG redeploy.
+- Changes:
+  - Added `LastSyncStatus405LocalClear` sealed class to `agent_config_sync_service.dart`
+  - `clearLastSyncStatus()` maps HTTP 405 → `LastSyncStatus405LocalClear` (NOT `LastSyncStatusError`)
+  - Controller `clearStatus()`: handles 405 same as success (flips `hasNeverSynced: true`, clears result)
+  - Screen `_onDismissErrors`: shows "Cleared (will fully clear after server update)" SnackBar for 405
+  - `refreshStatus()` switch made exhaustive for new type (405 is a DELETE-only response)
+- Tests: 5 new `clearLastSyncStatus` service tests (200/404/405/401/500) + 1 new screen widget test = 32/32 pass
+- Lint: pass (No issues found)
+- Report: E2E report updated with Bug 3 section; WSL redeploy flagged as HUMAN-NEEDED
+- Commit: fcc710b6
+- Result: success
