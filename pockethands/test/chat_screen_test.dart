@@ -943,6 +943,113 @@ void main() {
       expect(find.byType(QuestionCard), findsNothing);
     });
 
+    testWidgets(
+        'a "pending question" indicator appears while a round is unanswered '
+        '(PRD §2.2 deliverable 2)', (tester) async {
+      // PRD §2.2 acceptance: "A pending question indicator appears while a round
+      // is unanswered and clears once answered." Here the agent asked a
+      // question and only assistant chatter follows — the round stays pending,
+      // so the indicator strip is mounted under the status pill.
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final body = <Map<String, Object?>>[
+        {
+          'id': 'evt-q',
+          'kind': 'message',
+          'timestamp': '2024-01-02T03:04:00Z',
+          'schema': 'pockethands.question.v1',
+          'round_id': 'qr_pending',
+          'origin': 'agent_clarify',
+          'conversation_id': 'conv-1',
+          'questions': <Map<String, Object?>>[
+            {
+              'id': 'q1',
+              'header': 'Pick',
+              'prompt': 'Which unanswered path?',
+              'multiSelect': false,
+              'options': <Map<String, Object?>>[
+                {'id': 'a', 'label': 'Option A'},
+                {'id': 'b', 'label': 'Option B'},
+              ],
+            },
+          ],
+        },
+        {
+          'id': 'evt-chatter',
+          'kind': 'message',
+          'role': 'assistant',
+          'content': 'still thinking it over',
+          'timestamp': '2024-01-02T03:05:00Z',
+        },
+      ];
+      final adapter = _FakeAdapter(statusCode: 200, body: body);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('chat-pending-question-indicator')),
+        findsOneWidget,
+      );
+      expect(find.text('Question awaiting your answer'), findsOneWidget);
+    });
+
+    testWidgets(
+        'the "pending question" indicator clears once the round is answered '
+        '(PRD §2.2 deliverable 2)', (tester) async {
+      // PRD §2.2: the indicator must clear once answered. A user bubble follows
+      // the round (the echoed answer summary), so the round is no longer
+      // pending and the indicator is NOT mounted.
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final body = <Map<String, Object?>>[
+        {
+          'id': 'evt-q',
+          'kind': 'message',
+          'timestamp': '2024-01-02T03:04:00Z',
+          'schema': 'pockethands.question.v1',
+          'round_id': 'qr_answered',
+          'origin': 'agent_clarify',
+          'conversation_id': 'conv-1',
+          'questions': <Map<String, Object?>>[
+            {
+              'id': 'q1',
+              'header': 'Pick',
+              'prompt': 'Which answered path?',
+              'multiSelect': false,
+              'options': <Map<String, Object?>>[
+                {'id': 'a', 'label': 'Option A'},
+                {'id': 'b', 'label': 'Option B'},
+              ],
+            },
+          ],
+        },
+        {
+          'id': 'evt-answer',
+          'kind': 'message',
+          'role': 'user',
+          'content': 'I chose Option A',
+          'timestamp': '2024-01-02T03:04:30Z',
+        },
+      ];
+      final adapter = _FakeAdapter(statusCode: 200, body: body);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('chat-pending-question-indicator')),
+        findsNothing,
+      );
+      expect(find.text('Question awaiting your answer'), findsNothing);
+    });
+
     testWidgets('shows the unauthorized state on a 401', (tester) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);

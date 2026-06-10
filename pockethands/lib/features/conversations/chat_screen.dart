@@ -1176,6 +1176,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               key: const ValueKey('chat-status-pill'),
               status: s.agentStatus,
             ),
+            // PRD §2.2 (deliverable 2 polish): a "pending question" indicator
+            // that appears while a question round is unanswered and clears once
+            // the user answers (the optimistic answer bubble flips
+            // `conversationHasPendingQuestion` to false, so this stops
+            // mounting). Sits under the status pill, above the transcript.
+            if (!s.unauthorized && conversationHasPendingQuestion(s))
+              const _PendingQuestionIndicator(
+                key: ValueKey('chat-pending-question-indicator'),
+              ),
             // Optimistic-warmup pill (Issues 7+8): only when this chat was
             // opened straight from the new-chat launcher for a still-booting
             // sandbox. Shows "Warming up…"/"Sandbox ready" without blocking the
@@ -3753,6 +3762,88 @@ class _EditPendingDialogState extends State<_EditPendingDialog> {
   }
 }
 
+/// Index of the unanswered question round in [messages], or null when none.
+///
+/// A round is treated as ANSWERED once a user message follows it in the
+/// transcript (the answer summary is echoed as an optimistic user bubble on
+/// submit — see `_submitAnswerRound`). Assistant messages after a round do NOT
+/// count as an answer, so a question the agent left above its own follow-up
+/// chatter still counts as pending. Scans newest → oldest so the most recent
+/// pending question is chosen. Shared by the open-time scroll anchor
+/// (`_MessageListState`) and the PRD §2.2 "pending question" indicator so both
+/// surfaces flip on/off in lock-step.
+int? unansweredQuestionRoundIndex(List<ConversationEvent> messages) {
+  for (var i = messages.length - 1; i >= 0; i--) {
+    if (!messages[i].isQuestionRound) continue;
+    var answered = false;
+    for (var j = i + 1; j < messages.length; j++) {
+      final e = messages[j];
+      if (e.role == MessageRole.user &&
+          (e.isRenderableMessage || e.isOptimistic)) {
+        answered = true;
+        break;
+      }
+    }
+    if (!answered) return i;
+  }
+  return null;
+}
+
+/// PRD §2.2 (deliverable 2 polish): true when the chat currently holds an
+/// agent question round the user has not yet answered. Builds the same
+/// server+optimistic renderable list `_body` shows so the indicator and the
+/// transcript never disagree, then reuses [unansweredQuestionRoundIndex].
+bool conversationHasPendingQuestion(ChatEventsState s) {
+  final messages = <ConversationEvent>[
+    for (final e in s.events)
+      if (e.isRenderableMessage || e.isQuestionRound) e,
+    for (final e in s.optimistic)
+      if (e.isRenderableMessage) e,
+  ];
+  return unansweredQuestionRoundIndex(messages) != null;
+}
+
+/// PRD §2.2: a subtle, always-on-while-unanswered strip under the status pill
+/// telling the user an agent question is waiting on them. Self-removes (the
+/// caller stops mounting it) the moment the round is answered, so it "clears
+/// once answered" with no extra state. Tasteful single-line pill, themed off
+/// the color scheme so it reads in both light and Autopilot-orange chrome.
+class _PendingQuestionIndicator extends StatelessWidget {
+  const _PendingQuestionIndicator({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.secondaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        child: Row(
+          children: [
+            Icon(
+              Icons.help_outline,
+              size: 16,
+              color: scheme.onSecondaryContainer,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Question awaiting your answer',
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: scheme.onSecondaryContainer,
+                      fontWeight: FontWeight.w600,
+                    ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _MessageList extends ConsumerStatefulWidget {
   const _MessageList({required this.messages, required this.conversationId});
   final List<ConversationEvent> messages;
@@ -3837,28 +3928,12 @@ class _MessageListState extends ConsumerState<_MessageList> {
   }
 
   /// Index of the unanswered question round that should win the open scroll
-  /// target, or null when there is none. A round is treated as ANSWERED once a
-  /// user message follows it in the transcript (the answer summary is echoed
-  /// as an optimistic user bubble on submit — see `_submitAnswerRound`).
-  /// Assistant messages after a round do NOT count as an answer, so a question
-  /// the agent left above its own follow-up chatter still wins. Scans newest
-  /// → oldest so the most recent pending question is chosen.
-  int? _pendingQuestionIndex(List<ConversationEvent> messages) {
-    for (var i = messages.length - 1; i >= 0; i--) {
-      if (!messages[i].isQuestionRound) continue;
-      var answered = false;
-      for (var j = i + 1; j < messages.length; j++) {
-        final e = messages[j];
-        if (e.role == MessageRole.user &&
-            (e.isRenderableMessage || e.isOptimistic)) {
-          answered = true;
-          break;
-        }
-      }
-      if (!answered) return i;
-    }
-    return null;
-  }
+  /// target, or null when there is none. Delegates to the shared top-level
+  /// [unansweredQuestionRoundIndex] so the open-scroll anchor (here) and the
+  /// PRD §2.2 "pending question" indicator (built at the screen level) agree on
+  /// exactly when a round counts as unanswered.
+  int? _pendingQuestionIndex(List<ConversationEvent> messages) =>
+      unansweredQuestionRoundIndex(messages);
 
   /// True when the viewport is at (or within a few px of) the very bottom of
   /// the transcript. The fuzz threshold absorbs sub-pixel rounding and the
