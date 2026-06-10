@@ -245,10 +245,12 @@ async def git_create_remote(request: Request, body: CreateRemoteBody):
     Validates the requested ``name`` + ``provider``, refuses an empty project
     (server-side half of "never push an empty project"), refuses a project that
     already has a remote, commits any uncommitted work, creates the repo under
-    the user's linked GitHub/GitLab account (the ``repo_creator`` seam holds the
-    user's OAuth token server-side), adds ``origin`` + pushes. Per-user isolation:
-    the work dir is resolved through the same JWT-scoped resolver as every other
-    endpoint, and the creator acts only with the requesting user's own token.
+    the user's linked GitHub/GitLab account (the ``repo_creator`` seam is handed
+    the authenticated ``user_id`` so it resolves THAT user's OWN OAuth token
+    server-side), adds ``origin`` + pushes. Per-user isolation: the work dir is
+    resolved through the same JWT-scoped resolver as every other endpoint, and the
+    creator is given the requesting user's id so it acts only with that user's own
+    token — never another user's.
     """
     user_id = await _require_user_id(request)
     work_dir = _resolve_work_dir(user_id, body.conversation_id)
@@ -258,6 +260,7 @@ async def git_create_remote(request: Request, body: CreateRemoteBody):
             body.name,
             body.provider,
             create_repo=_repo_creator,
+            user_id=user_id,
         )
     except GitOpError as exc:
         return _error_response(exc)

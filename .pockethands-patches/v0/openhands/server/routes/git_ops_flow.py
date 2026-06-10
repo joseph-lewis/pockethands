@@ -468,14 +468,18 @@ class CreatedRemote:
     clone_url: str
 
 
-#: Repo-creator seam: ``(provider, name) -> CreatedRemote``. The router wires the
-#: real GitHub/GitLab client (using the user's linked-provider OAuth token, which
-#: lives server-side — never in the app) at app start via ``configure_git_ops``;
-#: tests inject a fake.
-RepoCreator = Callable[[str, str], CreatedRemote]
+#: Repo-creator seam: ``(user_id, provider, name) -> CreatedRemote``. The router
+#: wires the real GitHub/GitLab client at app start via ``configure_git_ops``; the
+#: ``user_id`` is the requesting caller's JWT ``sub`` so the creator looks up THAT
+#: user's OWN linked-provider OAuth token (which lives server-side — never in the
+#: app) — user A can never create a repo with user B's token (per-user isolation,
+#: PRD §2.6 "act only … with the requesting user's token"; mirrors apk_build's
+#: ``(JWT sub, provider) -> that user's OWN git token`` resolver). Tests inject a
+#: fake that records the ``user_id`` it was handed.
+RepoCreator = Callable[[str, str, str], CreatedRemote]
 
 
-def unconfigured_repo_creator(provider: str, name: str) -> CreatedRemote:
+def unconfigured_repo_creator(user_id: str, provider: str, name: str) -> CreatedRemote:
     raise GitOpError(
         'repo_creator_unconfigured',
         'remote repository creation is not configured on this server',
@@ -489,6 +493,7 @@ def do_create_remote(
     provider: str,
     *,
     create_repo: RepoCreator,
+    user_id: str,
     default_remote: str = 'origin',
 ) -> dict[str, Any]:
     """Create a remote repo for a no-remote local-first project and push it
@@ -505,8 +510,9 @@ def do_create_remote(
        is only for the no-remote local-first case);
     4. commits any uncommitted working-tree files so there's a ref to push (a
        fresh ``git init`` sandbox usually has none yet);
-    5. creates the remote repo via the injected ``create_repo`` seam (the user's
-       provider OAuth token, server-side), ``git remote add origin <url>``;
+    5. creates the remote repo via the injected ``create_repo`` seam, handing it
+       the requesting ``user_id`` so it uses THAT user's OWN provider OAuth token
+       (server-side) — never another user's — then ``git remote add origin <url>``;
     6. pushes the current branch with ``-u`` (NEVER ``--force``).
 
     Returns ``{ok, provider, repo_full_name, clone_url, remote, branch}`` so the
@@ -559,8 +565,10 @@ def do_create_remote(
 
     branch = _current_branch(git) or 'main'
 
-    # Create the remote repo via the user's provider token (server-side seam).
-    created = create_repo(prov, repo_name)
+    # Create the remote repo via the REQUESTING user's provider token: the seam
+    # receives the caller's user_id so it resolves that user's OWN token, never a
+    # shared/other user's (per-user isolation, PRD §2.6).
+    created = create_repo(user_id, prov, repo_name)
     clone_url = (created.clone_url or '').strip()
     if not clone_url:
         raise GitOpError('create_remote_failed', 'repo creation returned no clone URL', status=409)

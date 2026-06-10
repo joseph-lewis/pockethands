@@ -31,6 +31,7 @@ from openhands.server.routes.git_ops_flow import (
     do_push,
     parse_numstat,
     parse_remote,
+    unconfigured_repo_creator,
 )
 
 
@@ -501,8 +502,8 @@ def test_local_status_reports_configured_remote():
 def _creator(provider='github', full_name='joseph/my-app', clone_url='https://github.com/joseph/my-app.git'):
     seen: dict = {}
 
-    def create_repo(prov, name):
-        seen.update(provider=prov, name=name)
+    def create_repo(user_id, prov, name):
+        seen.update(user_id=user_id, provider=prov, name=name)
         return CreatedRemote(provider=provider, full_name=full_name, clone_url=clone_url)
 
     create_repo.seen = seen  # type: ignore[attr-defined]
@@ -524,7 +525,7 @@ def test_create_remote_commits_adds_origin_and_pushes_with_upstream():
             ('push',): GitResult(0),
         }
     )
-    out = do_create_remote(git, 'my-app', 'github', create_repo=create_repo)
+    out = do_create_remote(git, 'my-app', 'github', create_repo=create_repo, user_id='u-joseph')
     assert out['ok'] is True
     assert out['provider'] == 'github'
     assert out['repo_full_name'] == 'joseph/my-app'
@@ -536,8 +537,9 @@ def test_create_remote_commits_adds_origin_and_pushes_with_upstream():
     assert git.ran('push', '-u', 'origin', 'main')
     # NEVER --force on the initial push.
     assert not any('--force' in c or '-f' in c for c in git.calls)
-    # The seam was asked to create the repo with the validated name + provider.
-    assert create_repo.seen == {'provider': 'github', 'name': 'my-app'}
+    # The seam was asked to create the repo with the validated name + provider,
+    # scoped to the REQUESTING user's id (so it uses that user's own token).
+    assert create_repo.seen == {'user_id': 'u-joseph', 'provider': 'github', 'name': 'my-app'}
 
 
 def test_create_remote_rejects_empty_project():
@@ -550,7 +552,7 @@ def test_create_remote_rejects_empty_project():
         }
     )
     with pytest.raises(GitOpError) as ei:
-        do_create_remote(git, 'app', 'github', create_repo=create_repo)
+        do_create_remote(git, 'app', 'github', create_repo=create_repo, user_id='u-joseph')
     assert ei.value.reason == 'empty_project'
     # Never created the repo / pushed an empty project.
     assert not git.ran('remote', 'add')
@@ -567,7 +569,7 @@ def test_create_remote_rejects_when_remote_already_exists():
         }
     )
     with pytest.raises(GitOpError) as ei:
-        do_create_remote(git, 'app', 'github', create_repo=create_repo)
+        do_create_remote(git, 'app', 'github', create_repo=create_repo, user_id='u-joseph')
     assert ei.value.reason == 'remote_exists'
     assert not git.ran('remote', 'add')
 
@@ -576,7 +578,7 @@ def test_create_remote_rejects_invalid_name():
     create_repo = _creator()
     git = FakeGit({**_REPO_OK, ('ls-files',): GitResult(0, stdout='a.txt\n')})
     with pytest.raises(GitOpError) as ei:
-        do_create_remote(git, '-bad name', 'github', create_repo=create_repo)
+        do_create_remote(git, '-bad name', 'github', create_repo=create_repo, user_id='u-joseph')
     assert ei.value.reason == 'invalid_request'
     assert ei.value.status == 422
 
@@ -585,7 +587,7 @@ def test_create_remote_rejects_unsupported_provider():
     create_repo = _creator()
     git = FakeGit({**_REPO_OK, ('ls-files',): GitResult(0, stdout='a.txt\n')})
     with pytest.raises(GitOpError) as ei:
-        do_create_remote(git, 'app', 'bitbucket', create_repo=create_repo)
+        do_create_remote(git, 'app', 'bitbucket', create_repo=create_repo, user_id='u-joseph')
     assert ei.value.reason == 'invalid_request'
 
 
@@ -603,7 +605,7 @@ def test_create_remote_skips_commit_when_tree_clean():
             ('push',): GitResult(0),
         }
     )
-    out = do_create_remote(git, 'app', 'gitlab', create_repo=create_repo)
+    out = do_create_remote(git, 'app', 'gitlab', create_repo=create_repo, user_id='u-joseph')
     assert out['ok'] is True
     # A clean tree → no new commit, just add origin + push.
     assert not git.ran('add', '-A')
@@ -626,7 +628,7 @@ def test_create_remote_maps_non_fast_forward_push():
         }
     )
     with pytest.raises(GitOpError) as ei:
-        do_create_remote(git, 'app', 'github', create_repo=create_repo)
+        do_create_remote(git, 'app', 'github', create_repo=create_repo, user_id='u-joseph')
     assert ei.value.reason == 'non_fast_forward'
 
 
@@ -650,6 +652,68 @@ def test_create_remote_set_url_when_remote_add_fails():
             ('push',): GitResult(0),
         }
     )
-    out = do_create_remote(git, 'app', 'github', create_repo=create_repo)
+    out = do_create_remote(git, 'app', 'github', create_repo=create_repo, user_id='u-joseph')
     assert out['ok'] is True
     assert git.ran('remote', 'set-url', 'origin', 'https://github.com/joseph/my-app.git')
+
+
+# --------------------------------------------------------------------------
+# Per-user isolation: the creator is handed the REQUESTING user's id so it
+# uses THAT user's own provider token — no cross-user token leakage (PRD §2.6
+# final acceptance criterion).
+# --------------------------------------------------------------------------
+
+
+def _ready_git():
+    """A FakeGit whose probes let do_create_remote reach the create_repo seam."""
+    return FakeGit(
+        {
+            **_REPO_OK,
+            ('ls-files',): GitResult(0, stdout='a.txt\n'),
+            ('status', '--porcelain'): GitResult(0, stdout=''),  # clean → skip commit
+            ('remote',): GitResult(0, stdout=''),  # no remote yet
+            ('rev-parse', '--abbrev-ref', 'HEAD'): GitResult(0, stdout='main\n'),
+            ('config', 'user.name'): GitResult(0, stdout='J\n'),
+            ('config', 'user.email'): GitResult(0, stdout='j@x\n'),
+            ('push',): GitResult(0),
+        }
+    )
+
+
+def test_create_remote_passes_requesting_user_id_to_creator():
+    create_repo = _creator()
+    do_create_remote(_ready_git(), 'app', 'github', create_repo=create_repo, user_id='user-A')
+    # The creator received the caller's id → it resolves THAT user's own token.
+    assert create_repo.seen['user_id'] == 'user-A'
+
+
+def test_create_remote_no_cross_user_token_leak():
+    # Two different callers → the creator is handed each caller's OWN id, never a
+    # shared/other user's. This is the seam that prevents user B's repo being
+    # created with user A's provider token (cross-user token leakage).
+    calls: list[tuple[str, str, str]] = []
+
+    def create_repo(user_id, prov, name):
+        calls.append((user_id, prov, name))
+        return CreatedRemote(
+            provider=prov,
+            full_name=f'{user_id}/{name}',
+            clone_url=f'https://github.com/{user_id}/{name}.git',
+        )
+
+    out_a = do_create_remote(_ready_git(), 'app', 'github', create_repo=create_repo, user_id='user-A')
+    out_b = do_create_remote(_ready_git(), 'app', 'github', create_repo=create_repo, user_id='user-B')
+
+    assert [c[0] for c in calls] == ['user-A', 'user-B']
+    # Each user's repo identity is derived from their OWN id — no bleed.
+    assert out_a['repo_full_name'] == 'user-A/app'
+    assert out_b['repo_full_name'] == 'user-B/app'
+
+
+def test_unconfigured_repo_creator_raises_with_user_id_signature():
+    # The default seam is unconfigured → structured 503, and its signature now
+    # carries user_id so the wiring can't silently drop the isolation argument.
+    with pytest.raises(GitOpError) as ei:
+        unconfigured_repo_creator('user-A', 'github', 'app')
+    assert ei.value.reason == 'repo_creator_unconfigured'
+    assert ei.value.status == 503

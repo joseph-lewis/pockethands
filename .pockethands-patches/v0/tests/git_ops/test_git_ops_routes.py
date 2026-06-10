@@ -226,6 +226,97 @@ def test_pull_request_unconfigured_opener_returns_503(monkeypatch, workdir):
     assert resp.json()['reason'] == 'pr_opener_unconfigured'
 
 
+# --------------------------------------------------------------------------
+# per-user isolation: no cross-user repo / token leakage (PRD §2.6 final AC)
+# --------------------------------------------------------------------------
+
+
+def test_create_remote_passes_authenticated_user_to_creator(monkeypatch, workdir):
+    # The create-remote endpoint must hand the AUTHENTICATED user's id to the
+    # repo creator so the creator resolves THAT user's own provider token —
+    # never a shared/other user's (no cross-user token leakage).
+    from openhands.server.routes.git_ops import CreatedRemote
+
+    seen = {}
+
+    def fake_create(user_id, provider, name):
+        seen.update(user_id=user_id, provider=provider, name=name)
+        return CreatedRemote(provider=provider, full_name=f'{user_id}/{name}',
+                             clone_url=f'https://github.com/{user_id}/{name}.git')
+
+    git = _FakeGit(
+        {
+            **_REPO_OK,
+            ('ls-files',): GitResult(0, stdout='a.txt\n'),
+            ('status', '--porcelain'): GitResult(0, stdout=''),
+            ('remote',): GitResult(0, stdout=''),
+            ('rev-parse', '--abbrev-ref', 'HEAD'): GitResult(0, stdout='main\n'),
+            ('config', 'user.name'): GitResult(0, stdout='J\n'),
+            ('config', 'user.email'): GitResult(0, stdout='j@x\n'),
+            ('push',): GitResult(0),
+        }
+    )
+
+    async def _fake_get_user_auth(request):
+        return _FakeUserAuth('user-A')
+
+    monkeypatch.setattr(g, 'get_user_auth', _fake_get_user_auth)
+    monkeypatch.setattr(g, 'make_git_runner', lambda wd: git)
+    g.configure_git_ops(work_dir_resolver=lambda uid, cid: workdir, repo_creator=fake_create)
+
+    app = FastAPI()
+    app.include_router(g.git_ops_router)
+    client = TestClient(app)
+    resp = client.post(
+        '/api/v1/git/create-remote',
+        json={'conversation_id': 'c-1', 'name': 'my-app', 'provider': 'github'},
+    )
+    assert resp.status_code == 200
+    # The creator saw the JWT-authenticated caller's id, not anything from the body.
+    assert seen['user_id'] == 'user-A'
+    assert resp.json()['repo_full_name'] == 'user-A/my-app'
+
+
+def test_resolver_is_user_scoped_no_cross_user_sandbox(monkeypatch, workdir):
+    # A user can only ever reach a sandbox keyed on (their own user_id, cid).
+    # Simulate a per-user store: user-A owns conv-1; user-B does NOT. When user-B
+    # asks for conv-1 the resolver finds nothing for (user-B, conv-1) → 404
+    # no_sandbox. There is no path by which user-B touches user-A's repo.
+    owned = {('user-A', 'conv-1'): workdir}
+
+    def resolver(uid, cid):
+        try:
+            return owned[(uid, cid)]
+        except KeyError:
+            raise FileNotFoundError(cid)
+
+    # user-B tries to reach user-A's conversation → blocked.
+    async def _auth_b(request):
+        return _FakeUserAuth('user-B')
+
+    monkeypatch.setattr(g, 'get_user_auth', _auth_b)
+    g.configure_git_ops(work_dir_resolver=resolver)
+    app = FastAPI()
+    app.include_router(g.git_ops_router)
+    resp = TestClient(app).post('/api/v1/git/pull', json={'conversation_id': 'conv-1'})
+    assert resp.status_code == 404
+    assert resp.json()['detail']['reason'] == 'no_sandbox'
+
+    # The legitimate owner (user-A) resolves fine for the same conversation id.
+    git = _FakeGit({**_REPO_OK, ('pull',): GitResult(0, stdout='ok')})
+
+    async def _auth_a(request):
+        return _FakeUserAuth('user-A')
+
+    monkeypatch.setattr(g, 'get_user_auth', _auth_a)
+    monkeypatch.setattr(g, 'make_git_runner', lambda wd: git)
+    g.configure_git_ops(work_dir_resolver=resolver)
+    app2 = FastAPI()
+    app2.include_router(g.git_ops_router)
+    resp2 = TestClient(app2).post('/api/v1/git/pull', json={'conversation_id': 'conv-1'})
+    assert resp2.status_code == 200
+
+
 def test_pull_request_wired_opener_returns_url(monkeypatch, workdir):
     git = _FakeGit(
         {
