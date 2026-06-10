@@ -652,6 +652,86 @@ void main() {
     });
   });
 
+  // PRD §2.3 acceptance: "The banner remains visible and tappable while the
+  // keyboard is open." The slim count banner is mounted in the chat body
+  // Column directly ABOVE the Composer (which owns the viewInsets.bottom
+  // padding), so the resizing Scaffold keeps it clear of the on-screen
+  // keyboard. This locks that layout in — it fails if the banner is ever moved
+  // below the Composer or into the keyboard-occluded region.
+  group('queued banner keyboard-safety (PRD §2.3)', () {
+    testWidgets(
+        'the queued banner stays clear of the keyboard inset and remains '
+        'tappable while the keyboard is open', (tester) async {
+      // A tall surface with dpr 1 so the keyboard-inset math is in plain
+      // logical pixels and there's ample vertical room (no flex overflow).
+      tester.view.physicalSize = const Size(1000, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _runningStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/pending-messages', 200, {'ok': true});
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      // Queue a message so the slim count banner mounts above the composer.
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        'queue me',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('chat-pending-banner-toggle')),
+          findsOneWidget);
+
+      // Simulate the on-screen keyboard by pushing a bottom view inset. The
+      // banner is mounted ABOVE the Composer in the body Column, so the
+      // resizing Scaffold must keep it clear of the keyboard region.
+      const keyboardInset = 600.0;
+      tester.view.viewInsets = const FakeViewPadding(bottom: keyboardInset);
+      await tester.pumpAndSettle();
+
+      final screenH =
+          tester.view.physicalSize.height / tester.view.devicePixelRatio;
+      final bannerRect = tester.getRect(
+        find.byKey(const ValueKey('chat-pending-banner-toggle')),
+      );
+      // The banner's bottom edge must sit at or above the top of the keyboard
+      // inset — i.e. it is not hidden behind the keyboard.
+      expect(
+        bannerRect.bottom,
+        lessThanOrEqualTo(screenH - keyboardInset + 1.0),
+        reason: 'the queued banner must sit above the open keyboard, not '
+            'behind it',
+      );
+
+      // Still tappable with the keyboard up: tapping expands the banner and
+      // reveals the queued chip.
+      await tester.tap(
+          find.byKey(const ValueKey('chat-pending-banner-toggle')));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('chat-pending-bar')),
+          matching: find.text('queue me'),
+        ),
+        findsOneWidget,
+      );
+    });
+  });
+
   group('T13c pending queue mutations (edit + real delete)', () {
     Future<void> queueMsg(WidgetTester tester, String text) async {
       await tester.enterText(
