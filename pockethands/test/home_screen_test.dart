@@ -28,6 +28,7 @@ import 'package:pockethands/features/conversations/new_chat/new_chat_picker_scre
 import 'package:pockethands/features/home/home_new_chat_button.dart';
 import 'package:pockethands/features/home/home_screen.dart';
 import 'package:pockethands/features/home/home_search_bar.dart';
+import 'package:pockethands/features/home/notify_home_affordance.dart';
 import 'package:pockethands/features/projects/app_conversation.dart';
 import 'package:pockethands/features/projects/app_conversations_service.dart';
 import 'package:pockethands/features/projects/git_repositories_service.dart';
@@ -566,6 +567,92 @@ void main() {
         findsNothing,
         reason: 'the Projects section header must be gone from the home body',
       );
+    });
+
+    // GOCODE_CHAT_HOME_UX §2.7 (tracker:
+    //   "No regressions to greeting, Ralph strip, search, or notify cards.")
+    //
+    // The §2.7 home redesign only REMOVES the Projects section from the body —
+    // it must NOT regress the rest of the home chrome. This test pumps the full
+    // HomeScreen for an existing user (has a recent chat, a LIVE Ralph loop, and
+    // zero connected agents) and asserts ALL FOUR pieces of chrome still render:
+    //   • greeting card  (HomeGreetingCard — 'home-greeting-card')
+    //   • Ralph strip    (HomeRalphStrip → RalphStatusTile, visible while a loop
+    //                      is running)
+    //   • search bar     (HomeSearchBar)
+    //   • notify card    (NotifyHomeSetupCard — shown at 0 connected agents)
+    testWidgets(
+        'no regressions: greeting + Ralph strip + search + notify card all '
+        'still render on the existing-user home', (tester) async {
+      // Tall viewport so the whole stacked chrome lays out within the frame.
+      tester.view.physicalSize = const Size(1200, 3000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final api = _StubApiClient(
+        const PingResult(ok: true, statusCode: 200),
+      );
+
+      // One recent chat → existing-user (has-recents) home. The same chat is
+      // the Ralph strip's "most recent" project context, and the dio adapter
+      // returns a RUNNING /ralph/status for it so the strip's tile shows.
+      final chats = <AppConversation>[
+        AppConversation(
+          id: 'chat-0',
+          title: 'recent chat 0',
+          lastUpdatedAt: DateTime.utc(2026, 6, 2, 12),
+        ),
+      ];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            accountStoreProvider.overrideWithValue(store),
+            apiClientProvider.overrideWithValue(api),
+            githubOAuthServiceProvider
+                .overrideWithValue(_StubGitHubOAuthService()),
+            appConversationsSearchProvider
+                .overrideWith((ref, q) async => AppConversationsOk(chats)),
+            gitRepositoriesAllProvidersSearchProvider.overrideWith(
+                (ref, q) async => GitRepositoriesOk(const [])),
+            // RUNNING loop on the most-recent chat → the Ralph strip shows.
+            authenticatedDioProvider.overrideWithValue(
+              Dio()
+                ..httpClientAdapter =
+                    _RalphStatusAdapter(_RalphReply.json(200, _runningStatusJson)),
+            ),
+            ralphStatusTilePollIntervalProvider
+                .overrideWithValue(const Duration(days: 1)),
+            // Zero connected agents → the "Set up Notify" setup card shows.
+            connectedAgentCountProvider.overrideWith((ref) async => 0),
+            // In-memory dismiss store so the card never touches the
+            // SharedPreferences platform channel under test (not dismissed).
+            notifyHomeSetupDismissStoreProvider.overrideWithValue(
+              InMemoryNotifyHomeSetupDismissStore(count: 0),
+            ),
+          ],
+          child: const GoCodeApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Greeting card.
+      expect(find.byKey(const ValueKey('home-greeting-card')), findsOneWidget,
+          reason: 'greeting card must still render');
+
+      // 2. Ralph strip (its tile is visible because the loop is running).
+      expect(find.byKey(RalphStatusTile.tileKey), findsOneWidget,
+          reason: 'Ralph strip tile must still render for a running loop');
+
+      // 3. Search bar.
+      expect(find.byKey(HomeSearchBar.fieldKey), findsOneWidget,
+          reason: 'search bar must still render');
+
+      // 4. Notify setup card (0 connected agents, not dismissed).
+      expect(find.byKey(NotifyHomeSetupCard.cardKey), findsOneWidget,
+          reason: 'notify setup card must still render at 0 agents');
     });
   });
 
