@@ -29,6 +29,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/server/server_config.dart';
 import '../../services/push_notification_service.dart' show sourceLabelFor;
 import '../conversations/chat_screen.dart';
+import '../conversations/new_chat/new_chat_picker_screen.dart';
 import '../ide_chats/external_ide_chat_screen.dart';
 import '../ide_chats/ide_chats_service.dart';
 import '../local_models/local_chat_providers.dart';
@@ -42,9 +43,11 @@ import '../projects/repository.dart';
 import '../../screens/ralph_dashboard_screen.dart';
 import '../../services/home_search_service.dart';
 import '../../widgets/ralph_status_tile.dart';
+import '../settings/connect_agent/connect_agent_screen.dart';
 import '../settings/linked_providers/linked_provider.dart';
 import '../settings/linked_providers/linked_providers_controller.dart';
 import 'home_recents_expanded.dart';
+import 'notify_home_affordance.dart';
 import 'home_search_bar.dart';
 import 'home_search_service_provider.dart';
 
@@ -1542,14 +1545,28 @@ class _SectionHeader extends StatelessWidget {
 }
 
 /// Shown when the user has neither chats nor projects — never a dead end.
-class _EmptyState extends StatelessWidget {
+/// GOCODE_CHAT_HOME_UX §2.7: the bare/new-user home empty state.
+///
+/// A new user with zero chats (and zero projects) lands here. It must feel
+/// inviting rather than broken, so it leads with a primary "Start new chat"
+/// CTA that opens the new-chat picker (§2.5). When the user has NOT yet set up
+/// phone notifications (`connectedAgentCountProvider` resolves to 0), it ALSO
+/// surfaces a "Set up Notify" CTA (O4: shown only while notify is
+/// unconfigured; hidden while the count is loading/errored/≥1). The original
+/// "Browse projects" CTA is kept as a secondary path to the Projects surface.
+class _EmptyState extends ConsumerWidget {
   const _EmptyState({required this.onBrowseProjects});
   final VoidCallback onBrowseProjects;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
+    // O4: only nudge Notify setup when we KNOW it's unconfigured (count == 0).
+    // While the count is loading/errored (null) or already paired (>0) we hide
+    // the CTA — same self-hiding contract as NotifyHomeSetupCard.
+    final agentCount = ref.watch(connectedAgentCountProvider).valueOrNull;
+    final showNotifyCta = agentCount == 0;
     // Wrapped in a scroll view so the parent RefreshIndicator still works.
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1570,17 +1587,36 @@ class _EmptyState extends StatelessWidget {
                         style: text.titleMedium, textAlign: TextAlign.center),
                     const SizedBox(height: 8),
                     Text(
-                      'Tap below to pick a Git repo and start a conversation.',
+                      'Start a conversation — pick a project or spin up a new '
+                      'one from scratch.',
                       style: text.bodyMedium
                           ?.copyWith(color: scheme.onSurfaceVariant),
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 24),
                     FilledButton.icon(
+                      key: const ValueKey('home-empty-start-new-chat'),
+                      onPressed: () => context
+                          .pushNamed(NewChatPickerScreen.routeName),
+                      icon: const Icon(Icons.add_comment_outlined),
+                      label: const Text('Start new chat'),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
                       onPressed: onBrowseProjects,
                       icon: const Icon(Icons.folder_open),
                       label: const Text('Browse projects'),
                     ),
+                    if (showNotifyCta) ...[
+                      const SizedBox(height: 12),
+                      TextButton.icon(
+                        key: const ValueKey('home-empty-setup-notify'),
+                        onPressed: () => context
+                            .pushNamed(ConnectAgentScreen.routeName),
+                        icon: const Icon(Icons.notifications_active_outlined),
+                        label: const Text('Set up Notify'),
+                      ),
+                    ],
                   ],
                 ),
               ),

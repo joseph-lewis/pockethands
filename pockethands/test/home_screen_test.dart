@@ -192,7 +192,9 @@ void main() {
       await tester.pumpAndSettle();
 
       // The CTA renders on the empty home and we are NOT yet on Projects.
-      final cta = find.widgetWithText(FilledButton, 'Browse projects');
+      // GOCODE_CHAT_HOME_UX §2.7 demoted "Browse projects" to a secondary
+      // OutlinedButton beneath the primary "Start new chat" CTA.
+      final cta = find.widgetWithText(OutlinedButton, 'Browse projects');
       expect(cta, findsOneWidget);
       expect(find.byType(ProjectListScreen), findsNothing);
 
@@ -209,6 +211,57 @@ void main() {
 
       expect(find.byType(ProjectListScreen), findsOneWidget,
           reason: 'CTA must push ProjectListScreen via its routeName');
+    });
+
+    // GOCODE_CHAT_HOME_UX §2.7: the bare/new-user empty state leads with a
+    // primary "Start new chat" CTA that opens the new-chat picker (§2.5).
+    testWidgets(
+        'empty state "Start new chat" CTA routes to the new-chat picker',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final api = _StubApiClient(
+        const PingResult(ok: true, statusCode: 200),
+      );
+      await tester.pumpWidget(
+        _harness(store: store, apiClient: api, dio: _stubDio()),
+      );
+      await tester.pumpAndSettle();
+
+      final cta = find.byKey(const ValueKey('home-empty-start-new-chat'));
+      expect(cta, findsOneWidget);
+      expect(find.byType(NewChatPickerScreen), findsNothing);
+
+      await tester.ensureVisible(cta);
+      await tester.pumpAndSettle();
+      await tester.tap(cta);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NewChatPickerScreen), findsOneWidget,
+          reason: 'Start new chat CTA must push NewChatPickerScreen');
+    });
+
+    // GOCODE_CHAT_HOME_UX §2.7 (O4): when notify is NOT yet configured
+    // (connectedAgentCountProvider resolves to 0 — the empty `[]` stub),
+    // the empty state ALSO surfaces a "Set up Notify" CTA.
+    testWidgets(
+        'empty state shows a "Set up Notify" CTA when notify is unconfigured',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final api = _StubApiClient(
+        const PingResult(ok: true, statusCode: 200),
+      );
+      await tester.pumpWidget(
+        _harness(store: store, apiClient: api, dio: _stubDio()),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('home-empty-setup-notify')),
+        findsOneWidget,
+        reason: 'zero connected agents → "Set up Notify" CTA must appear',
+      );
     });
 
     // GOCODE_CHAT_HOME_UX §2.5: tapping the Home "New chat" button pushes
