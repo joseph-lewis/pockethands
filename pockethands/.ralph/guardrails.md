@@ -116,3 +116,9 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
 - **Rule going forward:** set the active line to `POCKETHANDS_IMAGE=<bare-tag>` only. Put any note
   on a separate `#`-prefixed line. After restart, verify `docker inspect --format '{{.Config.Image}}'
   openhands-app` equals the bare tag (no spaces) before declaring deploy done.
+
+### [2026-06-11 02:40] Sentinel resolves repoPath to the ORIGIN checkout (on main), not the worktree
+- **Trigger:** iter-022 Sentinel gate on a test-only change in the ralph worktree.
+- **Failure:** First `sentinel_review` errored `ANALYZER_NO_REPO_ACCESS` — `ensure_project` pinned repoPath to `/Users/bigsms/src/Projects/OpenHandApp` (origin, branch main), where the worktree's new/changed file does not exist on disk.
+- **Root cause:** We run in a git WORKTREE on `ralph/*`; the origin working copy is a different branch.
+- **Rule going forward:** Always pass `repoPath` = the worktree root (config `project_root` / `loop.worktree_path`) explicitly to `sentinel_review`. The ANALYZER_NO_REPO_ACCESS error is infra, not a code defect — retry with the worktree path before treating it as a gate fail.

@@ -72,6 +72,10 @@ void main() {
           reason: 'view must preserve the order it was handed');
     });
 
+    // Tracker (§2.5): "Typing a query that matches no project still shows
+    // 'New Project'." The "New Project" row is rendered outside the search
+    // filter, so a query that excludes every project must leave BOTH the row
+    // (by key) AND its visible label intact, alongside the empty hint.
     testWidgets('a query matching no project still shows the New Project row',
         (tester) async {
       await tester.pumpWidget(_host(
@@ -90,8 +94,28 @@ void main() {
       // Projects are filtered out…
       expect(find.text('octocat/alpha'), findsNothing);
       expect(find.text('octocat/beta'), findsNothing);
-      // …but "New Project" remains, plus the empty hint.
+      // …but "New Project" remains — both the row by key AND its label text —
+      // plus the empty hint.
       expect(find.byKey(NewChatPickerView.newProjectRowKey), findsOneWidget);
+      expect(find.text('New Project'), findsOneWidget);
+      expect(find.text('No matching projects.'), findsOneWidget);
+    });
+
+    // Edge case for the same criterion: even when the user has ZERO projects,
+    // a query must never hide "New Project" — it is the always-available entry
+    // point into the local-first flow (§2.6).
+    testWidgets('a query with an empty project list still shows New Project',
+        (tester) async {
+      await tester.pumpWidget(_host(
+        const NewChatPickerView(projects: []),
+      ));
+
+      await tester.enterText(
+          find.byKey(NewChatPickerView.searchFieldKey), 'anything');
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(NewChatPickerView.newProjectRowKey), findsOneWidget);
+      expect(find.text('New Project'), findsOneWidget);
       expect(find.text('No matching projects.'), findsOneWidget);
     });
 

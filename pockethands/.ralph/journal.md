@@ -143,3 +143,13 @@ through iter-053/, plus the synthesized question in
 - Files changed: pockethands/test/chat_screen_test.dart
 - Commit: (see below)
 - Notes: No production change needed. iter-001's _MessageListState already makes the open-at-bottom jump ONE-SHOT (guarded by _didInitialJump); poll-driven didUpdateWidget rebuilds never re-scroll, so a scrolled-up user is never yanked (PRD §2.1 "respect manual scroll"). Added a regression test isolating this: anchor a 40-msg backlog to the bottom, jumpTo(0) to simulate the user scrolling to the top, fire a 2nd poll delivering a new agent message, then assert the scroll offset stays 0 and the oldest line stays on-screen while the brand-new arrival is off-screen. The auto-STICK-when-at-bottom half is the NEXT tracker task (task 5), kept out of scope here.
+
+### iter-022 @ 2026-06-11 02:40
+- Task picked: Typing a query that matches no project still shows "New Project".
+- Result: success
+- Tests: pass (flutter test test/new_chat_picker_screen_test.dart --timeout=30s → 7/7, +1 new edge-case test)
+- Lint: pass (flutter analyze test/new_chat_picker_screen_test.dart → No issues found)
+- Sentinel: pass (verdict=pass, 0 findings — 429 rate-limit pass-through cx/gpt-5.5-review ~8m. First review run errored ANALYZER_NO_REPO_ACCESS because ensure_project pinned the ORIGIN repo path (on main) where the worktree file doesn't exist; re-ran sentinel_review with explicit repoPath=worktree → completed.)
+- Files changed: pockethands/test/new_chat_picker_screen_test.dart
+- Commit: (see below)
+- Notes: Behavior already implemented in iter-021 — the "New Project" ListTile (_NewProjectRow) renders OUTSIDE the search filter in new_chat_picker_screen.dart, so a no-match query already keeps it visible. This iter HARDENED the dedicated test: the existing no-match test now also asserts find.text('New Project') (label, not just key); added an edge-case test for a ZERO-length project list + query. Test-only change. LESSON for future iters: pass repoPath=worktree to sentinel_review (ensure_project resolves to the origin checkout on main).
