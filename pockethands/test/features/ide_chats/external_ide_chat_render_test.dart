@@ -100,4 +100,71 @@ void main() {
           reason: 'image should render as a safe inline placeholder');
     },
   );
+
+  // T2.2 REGRESSION GUARD: tool-call sentinels must render as chips, not raw text.
+  testWidgets(
+    'T2.2: tool-call sentinels render as chips (ide-chat-tool-chip), not raw text',
+    (tester) async {
+      // A message with a mix of text, tool calls, and tool results.
+      const messageWithTools =
+          'Here is what I did:\n'
+          '\u200b[tool: Edit]\n'
+          '\u200b[tool result]\n'
+          '\u200b[tool: Bash]\n'
+          '\u200b[tool result]\n'
+          'Done.';
+
+      final detail = IdeChatDetail(
+        externalChatId: 'test-chips',
+        source: 'cursor',
+        status: 'finished',
+        messages: const [
+          IdeChatMessage(role: 'assistant', content: messageWithTools),
+        ],
+        title: 'Tool chip test',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ideChatsServiceProvider.overrideWithValue(
+              _FakeIdeChatsService(detail),
+            ),
+          ],
+          child: const MaterialApp(
+            home: ExternalIdeChatScreen(externalChatId: 'test-chips'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Tool-chip widgets must be present (Key('ide-chat-tool-chip')).
+      expect(
+        find.byKey(const ValueKey('ide-chat-tool-chip')),
+        findsWidgets,
+        reason:
+            'tool-call sentinels must render as _IdeToolChip widgets '
+            '(ide-chat-tool-chip key), not as raw text',
+      );
+
+      // Raw sentinel text must NOT appear as literal on-screen text.
+      expect(
+        find.textContaining('[tool: Edit]'),
+        findsNothing,
+        reason: 'raw [tool: Edit] text must be replaced by a chip',
+      );
+      expect(
+        find.textContaining('[tool result]'),
+        findsNothing,
+        reason: 'raw [tool result] text must be replaced by a chip',
+      );
+
+      // Plain text around tool lines should still appear.
+      expect(
+        find.textContaining('Done.'),
+        findsWidgets,
+        reason: 'plain text around tool lines must still render',
+      );
+    },
+  );
 }

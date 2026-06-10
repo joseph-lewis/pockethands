@@ -1,0 +1,212 @@
+# Homer Guardrails — Hard-Won Lessons
+
+> This file is the loop's long-term memory. Every iteration reads it BEFORE picking a task.
+> When a guardrail check fails or a bug is introduced, the loop appends a SHORT lesson here.
+> Future iterations see these lessons in their fresh context and avoid repeating mistakes.
+
+## Format for new entries
+
+```
+### [YYYY-MM-DD HH:MM] <one-line title>
+- **Trigger:** what the agent was trying to do
+- **Failure:** what broke (1-2 lines, paste the error if short)
+- **Root cause:** the actual reason
+- **Rule going forward:** the imperative to follow next time
+```
+
+## Universal rules (always-on)
+
+- Never commit secrets, API keys, .env files, or credentials.
+- Never delete a tracker checkbox to "skip" a task. If a task is wrong, escalate it in `journal.md` and stop the loop.
+- Never edit `.homer/prd.md` (it's the spec — read-only to the loop).
+- Never run on a branch that isn't `homer/*`. Check `git branch --show-current` first.
+- Always run the configured test command before checking a box. No exceptions.
+- Always run the configured lint command before checking a box. No exceptions.
+- If a guardrail fails twice in a row on the same task, append a lesson AND stop the loop (the loop driver enforces this via `max_consecutive_failures`).
+- Prefer reverting failing changes over committing partial work. Clean working tree at iter end.
+
+### Long-running shell commands — ALWAYS set timeout_sec explicitly
+
+**The `run_shell` default timeout is 600 s (10 min). For build/install commands that take longer, you MUST pass `timeout_sec` explicitly or the build will be killed mid-run and you'll burn rounds retrying the same command over and over.**
+
+Rules:
+1. **If `run_shell` returns `ERROR: command timed out after N s`** → the command is probably fine; retry with `"timeout_sec": N*2`. Do NOT assume the command is broken. Do NOT try a different command.
+2. **Before running any build, install, or compile command**, estimate the expected duration and set `timeout_sec` accordingly:
+   - `flutter run --debug` / `flutter build apk` → `"timeout_sec": 900`
+   - `gradle` / `./gradlew` tasks → `"timeout_sec": 900`
+   - `npm install` / `yarn install` (cold, large dep tree) → `"timeout_sec": 600`
+   - `cargo build` / `cargo test` → `"timeout_sec": 1200`
+   - `pip install -r requirements.txt` (large ML deps) → `"timeout_sec": 600`
+   - `docker build` → `"timeout_sec": 1800`
+   - Any command running a full test suite → `"timeout_sec": 900`
+3. **Never retry the same command more than 3 times with the same timeout.** After 3 timeouts with the same value, double the timeout. After 3 more, raise a `HOMER_QUESTION` with the error output and what you tried.
+4. **If you find yourself running the same shell command 3+ times in a row**, STOP. You are looping. Raise a `HOMER_QUESTION` describing what you tried and what the output was each time.
+
+### Oracle Prime auto-rescue (you cannot disable this — it just helps you)
+
+If you call the SAME tool on the SAME target 3 rounds in a row, a stronger model (Oracle Prime) AUTOMATICALLY takes over your conversation mid-iteration, fixes the blocker, and hands control back to you with a summary. You don't need to fear getting stuck — but DON'T waste those 3 rounds:
+- After a failure, try a **genuinely different** approach (a flag, a different command), not the same action again.
+- When you see `[CONTROL RETURNED TO WORKER MODEL]`, read Prime's summary and follow it. Do NOT repeat the action that caused the spiral.
+- Editing the same config/build file repeatedly is the #1 spiral trigger. The real fix is almost always a CLI flag or env var, not another file edit.
+
+## Project-specific rules
+
+(Loop appends here. Below is a seed rule that survives queue advances — DO NOT delete.)
+
+### [SEED — owner: Joseph] STANDING RULE — E2E testing: USE the tools you're given; only defer what's truly impossible
+
+Updated 2026-06-01. Supersedes the earlier "never drive the emulator,
+always defer E2E to Joseph" rule, which over-blocked projects that DO have
+emulator + Marionette + DB tooling wired up.
+
+- **If the project has E2E tooling configured** (a `marionette` MCP server, a Supabase/DB MCP server, a running emulator, a Playwright server, etc.) → Homer is EXPECTED to use it: drive the emulator/app, tap/type/swipe, force-kill + relaunch, take screenshots, run real flows, and verify results by READ-ONLY queries against the DB. Write a `docs/test-reports/<date>-<topic>-e2e-report.md` incrementally. Do NOT defer these tasks to a human.
+- **Hard limit — NO destructive / write side effects on shared infra:** never write to a database (prefer a `read_only=true` MCP connection, which enforces this — writes return Postgres `25006`), never deploy edge functions, never merge/reset/rebase branches, never push to prod. If a test "needs" data created, create it THROUGH THE APP UI, not by writing to the DB directly.
+- **Only defer / raise `user_blocking` for things that are genuinely impossible for an unattended loop** — e.g. an interactive third-party OAuth wall (GitHub/Google sign-in) the loop has no credentials for, a CAPTCHA, a physical hardware action, or Joseph must paste a secret Homer cannot otherwise obtain. When you DO defer, mark the task `[DEFERRED — human]` with a one-line reason and write a manual checklist to `docs/test-reports/<date>-<topic>-human-e2e-script.md`. Do NOT halt the whole loop — skip forward to the next runnable task.
+- **Never** raise `user_blocking` for "I cannot run this test myself" when the tooling to run it IS present. Try first.
+
+### Project-specific rules (POCKETHANDS_FIVE_BUG_FIX_PRD_2026-06-09)
+
+- **AGENTS.md hard rules apply.** Author backend Python ONLY as overlay copies
+  under `.pockethands-patches/v0/openhands/...` — NEVER edit a live server file.
+  Commit before any branch switch. Never commit secrets (.env, *.jwt, *.key,
+  *.pem, google-services.json, GoogleService-Info.plist).
+- **Per-bug emulator E2E is a HARD GATE.** Do NOT check a bug's `-E2E` box until
+  you have driven a REAL Marionette test on `emulator-5554` (Medium_Phone_API_34,
+  PocketHands already installed + signed in as joseph-lewis) and saved a
+  screenshot proving the fix. 5 bugs = 5 real emulator tests minimum. Smoke
+  tests (flutter analyze/test) come first, then the emulator test gates the bug.
+- **Marionette attach:** start a debug session with
+  `cd pockethands && TARGET_DEVICE=emulator-5554 bash scripts/run_flutter_debug.sh &`
+  then read the VM URI from `/tmp/marionette_vm_uri.txt` and call
+  `marionette__connect(vmServiceUri=<uri>)`. Marionette is the global pub-cache
+  shim (project-agnostic; connect by URI — do NOT cd into a project for it).
+  If Marionette fails to attach twice in a row, STOP that operation, capture
+  diagnostics, and FLAG it HUMAN-NEEDED in the report — do not loop.
+- **HUMAN-NEEDED, don't block:** WSL overlay redeploys, the v69 image bump, the
+  one-time web-deploy host TLS/Caddy wildcard, OAuth 2FA. Proceed to other work
+  and list every one at the TOP of
+  docs/test-reports/2026-06-09-five-bug-fix-e2e-report.md under "🚩 HUMAN-NEEDED"
+  with the exact command/step Joseph must run. NO silent skips.
+- **Do NOT** sign joseph-lewis out, change his saved LLM profile/rules/MCP/system
+  prompt, push commits to any repo other than OpenHandApp, echo the GitHub test
+  password (~/.config/openhandapp/github_test_password) anywhere, or wipe the
+  emulator.
+- **Build the human report incrementally** — append findings + screenshots per
+  bug as you verify, don't wait until the end. Screenshots go in
+  docs/test-reports/screenshots/ named 2026-06-09-bug<N>-<desc>-<n>.png.
+- **Don't fix hub2one's actual dependency** — that's a different repo; the
+  deliverable is that the build-failure UX (Send to AI) works + routes.
+
+### WSL SERVER REDEPLOY — AUTHORIZED & AUTONOMOUS (2026-06-10 user decision)
+
+- **You ARE authorized to redeploy the WSL OpenHands server from the Mac.** The
+  user explicitly approved full autonomous build+deploy+restart (option
+  "homer_full") with restart "anytime" (overnight downtime ~15s is fine).
+- **SSH→WSL recipe** (pipe scripts via stdin to dodge nested-quote mangling):
+  ```bash
+  sshpass -p "$(cat ~/.config/openhandapp/wsl_password)" \
+    ssh -o StrictHostKeyChecking=no MVRAdmin@100.74.102.102 \
+    'wsl -d Ubuntu-24.04 --user claude -- bash -s' < /tmp/<script>.sh
+  ```
+- Deploy lives at `/home/claude/openhands-build/current/` (worktree path on WSL).
+  Overlay: `openhands-upstream/.pockethands-patches/v0/`. Running image:
+  `pockethands-openhands:e3d9abf-patches-v69`. Build the next as v70 FROM v69
+  per the convention in PRD §10.2 (mirror Dockerfile.v69 exactly: COPY into BOTH
+  the live tree and the `/app/.pockethands-patches/v0/` mirror + a `RUN python -c`
+  smoke that asserts the new route/symbol exists + LABEL the version).
+- **MANDATORY ROLLBACK on failure.** If `docker build` fails the image isn't
+  tagged (harmless). If after restart `systemctl --user is-active openhands-app`
+  is NOT `active` within 30s, immediately set the unit image tag back to v69,
+  `daemon-reload`, restart, confirm active. NEVER leave openhands-app inactive.
+- **Build FIRST, flip+restart only after the build's smoke RUN passed.** Set BOTH
+  the unit's `POCKETHANDS_IMAGE` env line AND any hard-coded image ref to v70
+  (the unit currently drifts: env says v39, running is v69 — don't let a restart
+  revert to v39).
+- Image swap ONLY. Do NOT touch env secrets, OAuth strategy, JWT secret, or
+  `OPENHANDS_ALLOWED_GITHUB_LOGINS`.
+- A SECOND Homer/Ralph runs on this host. Do NOT run two OpenHands `docker build`s
+  at once — check `docker ps`/`docker images` and serialize if needed.
+- **Bug 5 server side is ALREADY deployed (v69 has the APK log-tail fix).** Do NOT
+  rebuild for Bug 5 — just verify Send-to-AI on the emulator.
+- After v70 is live, RE-RUN the Bug 3 emulator E2E against the redeployed server
+  (Dismiss → 200 not 405; "Errors: 1" gone after refresh).
+
+### [2026-06-10 03:41] emulator-5554 RAM constraint blocks T1-E2E download test
+
+**Trigger:** T1-E2E task "Actually download a model" — attempting to verify the 401 fix by tapping Download on emulator-5554.
+
+**Failure:** All four Download buttons (`download-gemma-3-4b-it`, etc.) are `enabled: false` with "Not supported on this device" labels. No Download can be tapped; no download request is issued; the 401 fix cannot be exercised through the UI.
+
+**Root cause:** emulator-5554 has MemTotal ~1.93 GB. The *smallest* catalog model (Gemma 3 270M, 241 MB file) declares `"needs 3 GB RAM"`. The app's device-compatibility gate (correctly) disables every Download button. This is NOT a code bug — the gate is working as designed.
+
+**Rule going forward:** The "Actually download a model" E2E step is **physically impossible on emulator-5554** due to the RAM constraint, NOT because of the 401 fix (which is already unit-tested + code-verified). FLAG this as a device limitation in the report and skip to the next bug. Do NOT loop trying to tap a disabled button. Next worker: if you see `incompatible-<model>` "Not supported on this device" on all models, check `adb -s emulator-5554 shell cat /proc/meminfo | head -1` (expect MemTotal < 3000000 kB). If true, the download E2E is not runnable here; skip to Bug 2 and note the device limitation in the incremental report under "🚩 ENVIRONMENT".
+
+### 2026-06-10 LESSON — Detach long Flutter rebuilds, attach Marionette NEXT iter (oracle-confirmed)
+
+**Symptom:** emulator E2E tasks stall because `flutter run -d emulator-5554` times out at the 120s iter watchdog. A clean Flutter+Gradle rebuild legitimately takes **3-5 min** — the command is fine, the *iter watchdog* is the constraint. Do NOT just bump `timeout_sec` on the run_shell call (the iter watchdog still kills the whole iteration), and do NOT extend the global watchdog (it masks real slowness later).
+
+**Correct pattern (oracle decision 2026-06-10, confidence=high):**
+1. Start the rebuild **DETACHED** so it survives the iter exit, then exit `HOMER_ITER_OK` immediately:
+   `cd pockethands && nohup /Users/bigsms/development/flutter/bin/flutter run -d emulator-5554 --debug > ../.homer/flutter-run.log 2>&1 & disown` — record the PID to `.homer/flutter-run.pid`.
+2. Journal-note "rebuild in progress" and exit.
+3. **NEXT iter:** poll `.homer/flutter-run.log` for `A Dart VM Service ... is available at` (= build done + app live). If absent, short-sleep and re-check. If the log shows a build ERROR, raise a question with the excerpt. Do NOT re-run `flutter run` while the backgrounded one is alive.
+4. Attach Marionette to the **FRESH** VM URI from the log (never a stale session), then run the E2E flow + screenshot.
+
+**Why this matters:** without this lesson the cheap worker re-discovers the timeout every few iters and re-spirals → Oracle Prime rescue every time. Following the detached pattern lets the cheap worker do emulator E2E itself.
+
+### [2026-06-10 14:28] T2.2 LESSON — Worker stalled reading files; Prime broke the logjam by just committing
+
+**Trigger:** Worker was implementing T2.2 (tool-call chip renderer). The code changes in `external_ide_chat_screen.dart` were already complete (partial diff in working tree from prior rounds), analyze was clean, but worker kept re-reading files instead of running tests and committing.
+
+**What Prime did to break the logjam:**
+1. Ran `flutter analyze` → clean.
+2. Added the missing widget test (`T2.2: tool-call sentinels render as chips`) to `external_ide_chat_render_test.dart`.
+3. Ran `flutter test test/features/ide_chats/external_ide_chat_render_test.dart` → 2/2 pass.
+
+**Rule going forward:** When working-tree diffs show code changes already exist AND `flutter analyze` is clean, STOP reading and go straight to: (a) check if the required test exists for the task, (b) add it if missing (one focused edit), (c) run that test file specifically, (d) commit. Do NOT re-read implementation files "to make sure." If the diff is there and lint is clean, the implementation is done — verify it with tests and commit.
+
+### 2026-06-10 LESSON — Marionette: ALWAYS connect to a FRESH VM Service URI (fixes "works once, then fails to reconnect")
+
+**Root cause:** a Flutter app's VM Service URI CHANGES every (re)start — every `flutter run`, hot restart, or rebuild mints a NEW `ws://127.0.0.1:<port>/<token>/ws`. Marionette holds a stateful websocket to ONE URI and has NO auto-reconnect. So it connects fine the FIRST time, then a later attempt reuses a STALE URI → `SEVERE Failed to connect to VM service` and the agent loops forever "connecting."
+
+**Rules going forward (HARD):**
+1. NEVER reuse a VM URI from a previous iter / memory / stale file. Iter N's URI is dead by iter N+1.
+2. Source the URI FRESH right before `marionette__connect`:
+   `grep -oE 'ws://127\.0\.0\.1:[0-9]+/[^[:space:]]+/ws' .homer/flutter-run.log | tail -1`  (or `cat /tmp/marionette_vm_uri.txt`).
+3. On ANY marionette failure ("Failed to connect", "Not connected", RPC error, or a hanging call): `marionette__disconnect` → re-read FRESH URI → `marionette__connect` again. At most twice; if still failing the app is dead — restart `flutter run` detached and attach NEXT iter once the log shows a fresh `Dart VM Service ... available at`.
+4. Before connecting, confirm the app is alive: `pgrep -f 'flutter run -d emulator'` returns a PID, and the URI you use matches the LAST `Dart VM Service` line in the log.
+5. One live `flutter run` at a time — a second run mints a second URI and guarantees stale-URI confusion. Kill the old one first or attach to the existing one.
+
+### 2026-06-10 LESSON — Tracker box updates: COMMIT them; don't loop editing the file
+
+**Symptom:** worker calls `edit_file` on `.homer/tracker.md` 3+ times in a row to check boxes, but never commits. Loop continues because the boxes stay `[ ]` unchecked in git's eyes.
+
+**Root cause:** `.homer/tracker.md` edits must be committed to be visible on the next iter. The tracker is read from git at iter start. Uncommitted edits are lost.
+
+**Rule going forward:** After editing `.homer/tracker.md` to check boxes (mark tasks complete), immediately `git add .homer/tracker.md && git commit -m "homer(iter-NNN): <task summary>"` BEFORE exiting the iter. Do NOT loop on tracker edits without committing. If you check 3+ boxes, one commit covers them all — batch the edits into one logical commit.
+
+**Key insight:** The tracker is THE gate for iter progression. It's read from HEAD at iter start, not from the working tree. Edits that aren't committed disappear.
+
+### 2026-06-10 LESSON — Task implementation: read files to UNDERSTAND, then IMPLEMENT one concrete change
+
+**Symptom:** Worker spiraled for 4+ rounds reading files (home_body.dart, push_notification_service.dart, ide_chats_service.dart) without making ANY code changes. Calls to `grep` and `read_file` accumulated but no `edit_file` / `write_file` commits happened.
+
+**Root cause:** Worker was still in "investigation" mode instead of "implementation" mode. The task (T2.1) was clear: "invalidate `homeSyncedIdeChatsProvider` on push." The worker had ALL the information needed (where the provider is, where pushes arrive, what to invalidate) but kept reading more instead of writing code.
+
+**Rule going forward (CRITICAL):** 
+1. **Read files ONLY to understand the shape** (what does the provider API look like? Where is the push handler? What's the exact function signature?). Take notes mentally or on paper if needed.
+2. **Do NOT keep reading "to be sure."** After 2-3 reads of the relevant code, you have enough. Stop reading.
+3. **Write the implementation in ONE focused edit.** For T2.1: "call `ref.invalidate(homeSyncedIdeChatsProvider(baseUrl))` in `_onPush`" is a 10-line change. Edit the file. Add the import. Done.
+4. **Verify (analyze + test) ONCE.** If it passes, commit immediately.
+5. **Move to the next task.** Do not loop on the same task reading more files.
+
+**Concrete pattern for the cheap worker:**
+- Read file A (5 sec): understand structure.
+- Read file B (5 sec): find the hook point.
+- [STOP READING. START IMPLEMENTING.]
+- Edit file B (1 min): write the change.
+- Verify (2 min): `flutter analyze` + `flutter test` subset.
+- Commit (30 sec): one commit.
+- Next task.
+
+**Why this matters:** Every read without a write is wasted budget. The cheap worker's job is to IMPLEMENT from a CLEAR spec, not to endlessly explore. The spec is in the PRD/tracker. Re-reading code is research; implementation is work. After ~3 reads you're circling, not learning.
