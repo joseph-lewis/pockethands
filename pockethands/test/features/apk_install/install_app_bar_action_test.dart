@@ -16,6 +16,7 @@ import 'package:pockethands/features/apk_install/apk_crash.dart';
 import 'package:pockethands/features/apk_install/apk_crash_watcher.dart';
 import 'package:pockethands/features/apk_install/apk_detect_service.dart';
 import 'package:pockethands/features/apk_install/apk_installer.dart';
+import 'package:pockethands/features/apk_install/detect_cache_store.dart';
 import 'package:pockethands/features/apk_install/install_app_bar_action.dart';
 import 'package:pockethands/features/web_install/web_detect_service.dart';
 
@@ -95,6 +96,8 @@ Future<void> _pump(
         apkInstallerProvider
             .overrideWithValue(installer ?? _FakeInstaller()),
         apkCrashChannelProvider.overrideWithValue(_FakeCrashChannel()),
+        detectCacheStoreProvider
+            .overrideWithValue(InMemoryDetectCacheStore()),
       ],
       child: const MaterialApp(
         home: Scaffold(

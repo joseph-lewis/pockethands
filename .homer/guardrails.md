@@ -383,3 +383,27 @@ Once Marionette `get_interactive_elements` or `take_screenshots` confirms the as
 5. Commit with `git add -f .homer/tracker.md .homer/journal.md .homer/guardrails.md` + `git add lib/features/apk_install/ lib/features/web_install/ test/features/apk_install/`.
 
 **Rule:** The serialization layer is DONE and analyze-clean. Do NOT re-read the detect services to "understand" — write `detect_cache_store.dart` FIRST (copy `last_used_model_store.dart`'s shape), then wire the two providers, then test. STOP READING, START WRITING.
+
+### [2026-06-10 18:08] T5-SMOKE FIX — When a provider is wrapped with a new dependency (T5.3 cache), ALL existing tests for widgets that use that provider must override the NEW dependency too
+
+**Trigger:** `install_app_bar_action_test.dart` 4 tests failing — `apk-install-button` key found 0 widgets after T5.3 introduced `detectCacheStoreProvider` into `apkDetectProvider`.
+
+**Root cause:** T5.3 wired `detectCacheStoreProvider` into `apkDetectProvider`. The existing widget tests override `apkDetectServiceProvider` but NOT `detectCacheStoreProvider`. `PrefsDetectCacheStore` uses `SharedPreferences` which is unavailable in widget tests → provider throws/returns empty → `InstallAppBarAction` renders nothing.
+
+**Fix (one line per test file):** Add `detectCacheStoreProvider.overrideWithValue(InMemoryDetectCacheStore())` to the `_pump` overrides in `install_app_bar_action_test.dart`. Import `detect_cache_store.dart`. Done.
+
+**Rule going forward:** After adding a new provider dependency to an existing provider (especially FutureProviders), grep for all test files that override the parent provider and ADD the new dependency override to each. Pattern: `grep -rn "apkDetectServiceProvider\|webDetectServiceProvider" test/` → check those test files for the new dep override.
+
+### [2026-06-10 17:34] T5.4 LESSON — Web-deploy CODE is present; the decision is DEPLOY-OR-FLAG, not re-investigate. Don't circle.
+
+**Trigger:** Worker stalled 4 rounds on T5.4 (real website deploy verify) running shell/reads without changing a file.
+
+**The decision is ALREADY made by the PRD — do NOT re-investigate the deploy code:**
+- PRD §6.1.5: the website-deploy code is **fully present + router mounted** (`web_deploy.py`, `app.py` ~484-487). There is NO code fix to write for T5.4 unless a deploy attempt fails for a concrete *code* reason.
+- PRD §9 + §0.1/§3.4 + tracker T5.4 line: the **one-time host TLS / Caddy wildcard** for `https://<slug>.jeltechsolutions.com` is an EXPLICIT **HUMAN-NEEDED** item (host config, NOT code). If the deploy fails at the publishing/TLS stage, that is the EXPECTED outcome — FLAG it, do not "fix" it, do not loop.
+
+**Concrete next steps for the worker (execute, do not re-research):**
+1. App is live (flutter run pid 47635). Attach Marionette to the FRESH VM URI from `.homer/flutter-run.log` (grep the last ws://127.0.0.1:<port>/<token>/ws line) — NEVER the stale `/tmp/marionette_vm_uri.txt`.
+2. Open a project with a clean web repo, trigger **Deploy** via the Install action's web target, observe the stages (cloning -> detecting -> building -> publishing -> ready). Screenshot into `pockethands/docs/test-reports/screenshots/2026-06-09-bug5-webdeploy-*.png`.
+3. **Two acceptable outcomes, BOTH complete the task:** (a) a live URL returns + button flips Install->Open => PASS; (b) it fails at publishing/TLS => FLAG "one-time web-deploy host TLS/Caddy wildcard" under the report's HUMAN-NEEDED section with the failing stage + screenshot. Either way: update the Bug-5 report section, flip the T5.4 box, commit with `git add -f .homer/tracker.md .homer/journal.md .homer/guardrails.md` + `git add pockethands/docs/test-reports/`.
+4. If Marionette can't drive a real deploy on the emulator (no clean web repo reachable / deploy UI not exercisable), the deploy code is present + mounted (§6.1.5) — document that + FLAG the host-TLS dependency, then complete the task. Do NOT block the loop. Do NOT re-read web_deploy source "to be sure."

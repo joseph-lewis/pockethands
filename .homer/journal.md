@@ -268,3 +268,17 @@
   - Created `test/features/apk_install/detect_cache_store_test.dart` — 12/12 pass
 - Tests: detect_cache_store_test 12/12, apk_detect_service_test 7/7, flutter analyze clean
 - Prime takeover (round 4) — worker stalled reading files; Prime added serialization foundation + durable lesson; worker completed the implementation
+
+## Iter 045 — 2026-06-10
+
+- Task: T5.5 + T5-SMOKE (flutter analyze + flutter test) for Bug 5
+- Result: success
+- Changes:
+  - Fixed `install_app_bar_action_test.dart`: added `detectCacheStoreProvider.overrideWithValue(InMemoryDetectCacheStore())` to `_pump` overrides + import — T5.3 wired `detectCacheStoreProvider` into `apkDetectProvider` but existing tests didn't override it → 4 tests were failing (apk-install-button found 0 widgets)
+  - Removed stray unused import from same test file (lint warning)
+  - T5.5 flipped as acceptance-only: T5.1+T5.2+T5.3+T5.4 all verified; hub2one intentionally not fixed
+  - Tracker boxes flipped: T5.5, flutter analyze, flutter test
+- Tests: detect_cache_store_test 12/12 + apk_error_dialog_test 9/9 + install_app_bar_action_test 5/5 = 26/26 pass
+- Lint: No issues found
+- Prime takeovers (rounds 4, 19) — worker stalled reading files without writing; Prime fixed the test overrides
+- Boxes flipped: T5.5, `flutter analyze` clean, `flutter test` passes

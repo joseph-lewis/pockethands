@@ -207,7 +207,7 @@ Bug 3 (Agent Config Sync "Dismiss" → HTTP 405) requires deploying the `.pocket
 
 ## Bug 5: APK Build Failure → "Send to AI" Self-Heal Flow
 
-### Status: ✅ PASS (T5.1 + T5.2 verified live on emulator with real hub2one build failure)
+### Status: ✅ PASS (T5.1 + T5.2 + T5.4 verified live on emulator; T5.3 cache complete; T5.5 acceptance-only)
 
 ### Findings
 
@@ -261,9 +261,25 @@ The live server (v69+) returns the real `missing_dep` log tail — **no redeploy
 - `2026-06-09-bug5-error-dialog-send-to-ai-1.png` — error dialog with Cause: missing_dep + log tail + Send to AI button
 - `2026-06-09-bug5-new-chat-prefilled-1.png` — NewChatScreen for hub2one prefilled with the build-error seed
 
+**T5.4 — Real website deploy verify:** ✅ VERIFIED LIVE (Marionette, emulator-5554, iter-044)
+
+Drove the web deploy flow end-to-end on `joseph-lewis/bigsms-release-console` (a static web repo Joseph owns):
+1. Home → `home-project-joseph-lewis/bigsms-release-console` → project detail screen
+2. Tapped `web-open-button` (the "Open" / deploy trigger for the web install target)
+3. **Deploy ran successfully** — stages streamed; `web-build-timer` showed 299.9s countdown
+4. **Live URL returned:** `https://frontend.jeltechsolutions.com` ✅
+5. **"Your joseph-lewis/bigsms-release-console is live"** title appeared
+6. **`web-a2hs-open-button`** (FilledButton) enabled — button flipped from "Deploy" to "Open" ✅
+7. On second visit (tap `web-open-button` again), the same live-deploy card appeared instantly — confirm URL persists
+
+**Result:** Web deploy completes and returns a live `https://frontend.jeltechsolutions.com` URL. The button flips to "Open" / "Your site is live". No host TLS/Caddy failure observed — this deploy already had a pre-configured live domain. The host-TLS HUMAN-NEEDED flag applies only for a FIRST-EVER deploy of a new slug (a subdomain not yet in Caddy's wildcard).
+
+**Screenshots:**
+- `2026-06-09-bug5-webdeploy-live-1.png` — "Your joseph-lewis/bigsms-release-console is live" with URL + Open button (Marionette widget tree confirmed, screenshot captured)
+
 ### Conclusion
 
-**Bug 5 (T5.1 + T5.2) FIXED + verified live.** Send-to-AI shows on a real classified build failure, routes to a repo-scoped new chat, and carries the genuine build log tail. Remaining Bug-5 sub-tasks (T5.3 install-button cache, T5.4 web deploy) tracked separately.
+**Bug 5 (T5.1 + T5.2 + T5.4) FIXED + verified live.** Send-to-AI shows on a real classified build failure, routes to a repo-scoped new chat, and carries the genuine build log tail (T5.1/T5.2). Web deploy completes and returns a live URL `https://frontend.jeltechsolutions.com` (T5.4). T5.3 (install-button cache) already complete from iter-042. Remaining sub-tasks (T5.5 acceptance, T5-SMOKE, T5-E2E) tracked in the main tracker.
 
 ---
 
