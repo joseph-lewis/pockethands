@@ -368,3 +368,18 @@ Once Marionette `get_interactive_elements` or `take_screenshots` confirms the as
 - **Running WSL image IS v69** (PRD §10.1 explicit: "Bug 5 (APK log tail / v69) is ALREADY deployed... the scrub_secrets + real-tail-carry fix is live. No redeploy needed for Bug 5's server side"). So there is NOTHING to redeploy and NOTHING to FLAG as HUMAN-NEEDED for T5.2 — the server side is current.
 
 **Rule going forward (HARD):** T5.2 is ACCEPTANCE-ONLY — no new code. The remaining work is housekeeping ONLY: (1) confirm the seed carries `logTail` (grep `logTail` in `lib/features/apk_install/apk_error_dialog.dart` — it's at lines 104/154; do NOT read the whole file), (2) note in the Bug-5 report that the image is v69 so the real log tail is live (cite PRD §10.1 — NOT a HUMAN-NEEDED flag, the server is current), (3) flip the T5.2 box (both the §6.2 occurrence AND the §8 tracker occurrence) with a note citing v69, (4) `git add -f .homer/tracker.md .homer/journal.md .homer/guardrails.md` + commit. Do NOT re-read apk source files — they are correct. Do NOT FLAG a redeploy — v69 is already live.
+
+### [2026-06-10 17:21] T5.3 LESSON — Serialization foundation DONE (Prime); worker: write the cache store + wire it, do NOT re-read detect services
+
+**Trigger:** Worker stalled 4 rounds on T5.3 (cache install-detect to kill the button flash) reading `apk_detect_service.dart` / `web_detect_service.dart` / `install_app_bar_action.dart` without writing anything.
+
+**What Prime did (do NOT redo):** Added `toJson()` to BOTH `ApkCandidate` AND `ApkDetectResult` in `lib/features/apk_install/apk_detect_service.dart` (mirrors their existing `fromJson` keys so a cached blob round-trips back through `ApkDetectResult.fromJson`). `flutter analyze` on that file → clean.
+
+**Concrete next steps for the worker (spec is unambiguous — IMPLEMENT, do not re-investigate):**
+1. Add the same `toJson()` to `WebDetectResult` (+ any candidate class) in `lib/features/web_install/web_detect_service.dart` mirroring its `fromJson`.
+2. Create `lib/features/apk_install/detect_cache_store.dart` following the EXACT pattern of `lib/features/conversations/last_used_model_store.dart`: abstract `DetectCacheStore`, a `PrefsDetectCacheStore` backed by `SharedPreferences` (already a dep) that `jsonEncode`s `result.toJson()` under a key like `apk_detect_cache.<repo>.<provider>.<ref>`, an `InMemoryDetectCacheStore` for tests, and a `detectCacheStoreProvider`. Build the cache key from `ApkDetectQuery`/`WebDetectQuery` fields.
+3. Wire stale-while-revalidate into `apkDetectProvider` (line 232) + `webDetectProvider` (line 282): return cached result instantly if present (no flash), then await the live `service.detect(...)` and write fresh result back. Keep the NEVER-throws contract.
+4. Test: `test/features/apk_install/detect_cache_store_test.dart` — round-trip equality via InMemory store + a provider with pre-seeded cache returns cached state synchronously. Run ONLY that file + `flutter analyze`. Existing `apk-install-button` key tests must still pass.
+5. Commit with `git add -f .homer/tracker.md .homer/journal.md .homer/guardrails.md` + `git add lib/features/apk_install/ lib/features/web_install/ test/features/apk_install/`.
+
+**Rule:** The serialization layer is DONE and analyze-clean. Do NOT re-read the detect services to "understand" — write `detect_cache_store.dart` FIRST (copy `last_used_model_store.dart`'s shape), then wire the two providers, then test. STOP READING, START WRITING.

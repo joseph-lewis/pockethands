@@ -255,3 +255,16 @@
 - Report updated: Bug 5 T5.2 note clarified — v69 already deployed, not a redeploy flag
 - Boxes flipped: T5.2 (both the §6.2 long-form line AND the §8 short tracker line)
 - Prime takeovers (rounds 4, 21) — worker stalled re-reading apk source then stalled on final journal+commit housekeeping
+
+---
+## Iter 042 — 2026-06-10
+- Task: T5.3 — Kill the Install-button flash (cache detect results, stale-while-revalidate)
+- Result: completed
+- Changes:
+  - Added `toJson()` to `ApkCandidate`, `ApkDetectResult` (apk_detect_service.dart) via Prime
+  - Added `toJson()` to `WebCandidate`, `WebDetectResult` (web_detect_service.dart)
+  - Created `lib/features/apk_install/detect_cache_store.dart` (DetectCacheStore abstract + PrefsDetectCacheStore + InMemoryDetectCacheStore + detectCacheStoreProvider + cache key helpers)
+  - Wired stale-while-revalidate into `apkDetectProvider` and `webDetectProvider` — returns cached result instantly, revalidates in background, writes fresh result back to cache
+  - Created `test/features/apk_install/detect_cache_store_test.dart` — 12/12 pass
+- Tests: detect_cache_store_test 12/12, apk_detect_service_test 7/7, flutter analyze clean
+- Prime takeover (round 4) — worker stalled reading files; Prime added serialization foundation + durable lesson; worker completed the implementation
