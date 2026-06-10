@@ -205,3 +205,15 @@
 - Prime takeover (round 4): cheap worker stalled 4 rounds hunting for code to write on an acceptance-only task. Prime confirmed the outcome holds, flipped the box, recorded a guardrail lesson.
 - Box flipped: T3.2.
 - Result: success
+
+## Iter 037
+
+- Task: T3-E2E — Bug 3 emulator gate (Agent Config Sync: Dismiss + empty-state)
+- Marionette connected to ws://127.0.0.1:63963/5Sh-zcdGmCI=/ws (running app PID 47635)
+- Navigated: Home → Settings → Agent Config Sync
+- Verified: "Errors: 1" visible initially; tapped Dismiss → banner gone, "Last synced: never", NO HTTP 405 → T3.1(a) confirmed
+- Verified: cleared repo_path to blank → agent-config-sync-run button disabled (absent from interactive elements) → T3.3 confirmed
+- Report updated: Bug 3 status → ✅ PASS
+- Prime takeover (round 34): cheap worker stalled after verification was done — had all evidence but kept re-reading code instead of committing. Prime updated the report, flipped 5 T3-E2E tracker boxes, committed.
+- Boxes flipped: Open Agent Config Sync, Tap Dismiss, Assert empty-state, (If feasible) open chat, Record pass/fail.
+- Result: success

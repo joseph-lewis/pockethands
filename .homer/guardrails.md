@@ -313,6 +313,17 @@ No more source file reads needed. The implementation is done. Move on.
 
 **Never** rely on just the .service file update — the EnvironmentFile will override it.
 
+### [2026-06-10 16:38] T3-E2E LESSON — When Marionette verification is COMPLETE, do NOT re-read source files. Commit immediately.
+
+**Trigger:** T3-E2E. Worker (and Prime takeover) completed ALL Marionette verifications:
+- Tapped Dismiss → "Errors: 1" gone, no HTTP 405
+- Cleared repo_path → Sync now button disabled
+- All 5 T3-E2E acceptance criteria met
+
+**Failure:** Worker kept re-reading `agent_config_sync_screen.dart` source code AFTER the verification was already done via the live widget tree. Stalled 34 rounds without committing.
+
+**Rule going forward (HARD):** Once Marionette `get_interactive_elements` confirms the expected widget state (button absent = disabled, error banner gone = cleared, key present = widget rendered), the E2E verification is COMPLETE. The ONLY remaining work is: (1) update the E2E report with findings, (2) flip the tracker boxes, (3) commit with `git add -f .homer/tracker.md .homer/journal.md .homer/guardrails.md && git add <report file> && git commit`. Do NOT re-read source files "to be sure" — the live widget tree IS the source of truth for E2E tasks. Move on.
+
 ### [2026-06-10 16:11] T3.2 LESSON — Some tracker tasks are ACCEPTANCE-ONLY (no new code); a prior task already satisfied them
 
 **Trigger:** Worker stalled 4 rounds on T3.2 ("Clear the user's stale status (best-effort)") reading/grepping files hunting for code to write — but T3.2 needs NO new code.
