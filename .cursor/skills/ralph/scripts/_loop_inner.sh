@@ -2055,9 +2055,93 @@ EOF
       consecutive_failures=$((consecutive_failures + 1))
       json_set "$STATE" "consecutive_failures" "$consecutive_failures"
       warn "  ? iter $iter had no clean exit marker (got: $ITER_MARKER)."
-      if (( consecutive_failures >= MAX_CONSECUTIVE_FAILURES )); then
+
+      # ---- LOOP-LEVEL ORACLE PRIME GATE on repeated UNKNOWN markers (2026-06-10) ----
+      # ROOT-CAUSE FIX (ported from Homer): a worker that spirals WITHOUT a clean
+      # exit marker — every iter "stopped after max rounds without calling done()"
+      # => ${PFX_UC}_UNKNOWN — lands HERE in the catch-all. Unlike the
+      # ${PFX_UC}_ITER_FAIL arm and the same-task-HANG arm, this arm had NO
+      # Prime-rescue gate and NO oracle escalation; it just counted to
+      # MAX_CONSECUTIVE_FAILURES and paused, so a weak worker stuck on a hard task
+      # never got a strong Prime model to take over. Mirror the ITER_FAIL Prime gate:
+      # at LOOP_PRIME_FAIL_LIMIT consecutive UNKNOWNs on the SAME first-unchecked
+      # task, dispatch ONE Prime rescue iter (tried once per task), then a 3-fail
+      # oracle escalation, then the pause cap. No-op when Prime is disabled.
+      if [[ "${PRIME_ENABLED:-0}" -eq 1 \
+            && -n "$current_first_unchecked" \
+            && "$current_first_unchecked" != "$prime_rescue_attempted_for" \
+            && $consecutive_failures -ge $LOOP_PRIME_FAIL_LIMIT ]]; then
+        say "  ⭐ LOOP-LEVEL PRIME RESCUE: worker produced NO clean exit marker ${consecutive_failures}× on this task (spiral/never-called-done) — dispatching Prime."
+        say "     Task: $current_first_unchecked"
+        prime_rescue_attempted_for="$current_first_unchecked"
+        PRIME_ITER_REASON="The cheap worker model spun WITHOUT finishing (no clean exit marker — 'stopped after max rounds without calling done()') ${consecutive_failures} iterations in a row on this task: \"$(printf '%s' "$current_first_unchecked" | head -c 200)\". The worker is in a spiral it can't escape (its repeated approach is wrong). Diagnose the true blocker and fix it so the task genuinely passes, then call done()."
+        consecutive_failures=0
+        json_set "$STATE" "consecutive_failures" "0"
+        iter=$((iter - 1))
+        continue
+      fi
+
+      # Oracle escalation at 3 consecutive UNKNOWNs (autonomous-mode), same as the
+      # ITER_FAIL path: synthesize a question and let the oracle decide to reword,
+      # skip, or halt — instead of silently counting to the pause cap. Only fires
+      # AFTER Prime has had its single shot (or when Prime is disabled).
+      if (( consecutive_failures == 3 )); then
+        say "  ! 3 consecutive UNKNOWN markers — synthesizing question for the oracle (auto-escalation)"
+        ensure_questions_dirs
+        synth_q_file=".${PFX}/questions/pending/Q-$(date -u +%Y%m%dT%H%M%SZ)-iter${iter}-nomarker.md"
+        first_unchecked="$(grep -nE '^\s*-\s*\[\s*\]' "$TRACKER" | head -1 | sed 's/^[0-9]*://' || true)"
+        mkdir -p "$(dirname "$synth_q_file")"
+        cat > "$synth_q_file" <<EOF
+---
+iter: $iter
+task: ${first_unchecked:-"(unknown)"}
+asked_at: $(timestamp)
+severity: blocking
+synthesized_by: unknown_marker_escalation
+---
+# Question
+
+The loop has now ended $consecutive_failures iterations in a row with NO clean exit
+marker (the worker "stopped after max rounds without calling done()"). This is a
+spiral the worker cannot escape on its own — it keeps doing work but never finishes.
+
+## Context
+
+- Latest iter logs: \`.${PFX}/iterations/iter-$(printf '%03d' $iter)/agent.log\`
+- Recent guardrail lessons: bottom of \`.${PFX}/guardrails.md\`
+- Recent journal entries: bottom of \`.${PFX}/journal.md\`
+
+## Options I considered
+
+1. **Reword/split the task** — it may be too broad for one iter (the worker keeps
+   running out of rounds before it can finish).
+2. **Skip the task** — flip its checkbox to \`[x]\` with a journal note, add a
+   FOLLOW-UP, and proceed.
+3. **Halt the loop** — wake the human if the task is critical and unskippable.
+
+## My default guess (if forced)
+
+Option 1 (reword/split). A worker that never calls done() is almost always being
+asked to do too much per iter; splitting unblocks. Halt only if architectural.
+EOF
+        say "    auto-question written: $synth_q_file. Invoking oracle..."
+        if bash "$SCRIPT_DIR/${PFX}_answer_question.sh" --project-root "$PROJECT_ROOT" --question "$synth_q_file" >> "$LOG_DIR/runner.log" 2>&1; then
+          say "    oracle answered the no-marker question. Immediately retrying (no wasted iter)."
+          consecutive_failures=0
+          json_set "$STATE" "consecutive_failures" "0"
+          qcount="$(json_get "$STATE" questions_raised)"
+          [[ -z "$qcount" || "$qcount" == "null" ]] && qcount=0
+          qcount=$((qcount + 1))
+          json_set "$STATE" "questions_raised" "$qcount"
+          iter=$((iter - 1))
+          continue
+        else
+          warn "    oracle could not resolve the no-marker spiral. Continuing — may pause at $MAX_CONSECUTIVE_FAILURES."
+        fi
+      elif (( consecutive_failures >= MAX_CONSECUTIVE_FAILURES )); then
         warn "Max consecutive failures (unknown markers). Pausing."
         json_set "$STATE" "status" "paused_max_failures"
+        push_notify ralph_halted "iter $iter: $consecutive_failures iters with no exit marker (worker spiral) — loop paused" 2>/dev/null || true
         break
       fi
       ;;
