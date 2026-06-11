@@ -12,13 +12,40 @@ from openhands.app_server.utils.async_utils import call_sync_from_async
 logger = logging.getLogger(__name__)
 
 
-# PocketHands §5.3b — sanitize user_id before using it as a path segment so a
-# crafted user_id can't break out of the namespacing dir.
+# PocketHands §5.3b — VALIDATE but DO NOT TRANSFORM user_id for path construction.
+#
+# CRITICAL FIX for D3.2 (install→refresh persistence gap):
+# The production nested layout uses the RAW colon-form ID as the directory name
+# (e.g. `users/github:224364721/settings.json`). The opt-in router's
+# `_resolve_user_settings_path` resolves to this exact file. Therefore,
+# FileSettingsStore must also construct paths using the RAW ID, NOT a transformed
+# version (the old behavior replaced `/` with `_`, causing a path mismatch).
+#
+# Security: validate that the ID is safe for use as a path segment. Reject
+# dangerous characters that could enable path traversal. Accept GitHub OAuth IDs
+# (`github:\d+`) and simple alphanumeric names.
+#
+# Validation rules:
+# - Must not be empty
+# - Must not contain path separators (`/`, `\`, `..`)
+# - Must not contain shell-escapable characters (`;`, `&`, `|`, `$`, backtick)
+# - Must be printable ASCII
 def _sanitize_user_id(user_id: str | None) -> str | None:
     if not user_id:
         return None
-    cleaned = user_id.replace("/", "_").replace("\\", "_").replace("..", "_")
-    return cleaned or None
+
+    # Reject path traversal and dangerous shell characters
+    if any(char in user_id for char in ('/', '\\', '..', '\x00', ';', '&', '|', '$', '`')):
+        return None
+
+    # Ensure the ID is safe for use as a directory/file name
+    # Allow: alphanumerics, colon (GitHub IDs), underscore, hyphen
+    for char in user_id:
+        if not (char.isalnum() or char in ('-', '_', ':')):
+            return None
+
+    # Return the validated ID as-is (NO transformation)
+    return user_id
 
 
 @dataclass
