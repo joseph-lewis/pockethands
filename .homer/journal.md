@@ -150,3 +150,12 @@
 - **Sentinel**: skipped (not exposed to Homer / disabled by config).
 - **Files changed**: `.homer/tracker.md`, `.homer/journal.md`.
 - **Notes**: Verified `localModelEnabledProvider` gates on non-web iOS/Android and `ModelManagerService.offlineAskAvailable()` instead of returning hardcoded false; `chat_screen.dart::_send()` reads the provider and calls `resolveChatLane`, so a local selected profile can route to `ChatLane.local`.
+
+## iter-033 — 2026-06-12T07:24:00Z
+- **Task**: Confirm `chat_screen.dart::_send()` routes `ChatLane.local` to `LocalAskAgent.ask()` and persists via `LocalChatRepository.appendTurn()`.
+- **Result**: success
+- **Tests**: pass (`commands.test` no-op) plus scoped `flutter analyze` on `chat_screen.dart`, `local_ask_agent.dart`, and `local_chat_repository.dart` clean.
+- **Lint**: pass (`commands.lint` no-op).
+- **Sentinel**: skipped (not exposed to Homer / disabled by config).
+- **Files changed**: `.homer/tracker.md`, `.homer/journal.md`.
+- **Notes**: Verified `_send()` reads `selectedModelProfileProvider` and `localModelEnabledProvider`, calls `resolveChatLane(...)`, and for `ChatLane.local` awaits `_sendLocalTurn(...)` before returning, bypassing the server agent/autopilot path. Verified `_sendLocalTurn()` constructs `LocalAskAgent`, calls `agent.ask(repoKey, text)`, ensures the local conversation row exists, and persists both user and assistant turns through `LocalChatRepository.appendTurn()`.
