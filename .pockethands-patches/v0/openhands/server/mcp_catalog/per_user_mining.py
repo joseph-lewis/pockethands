@@ -49,14 +49,18 @@ overlay edit. The default is the documented ``mempalace mine``.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shlex
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 
 from .per_user_category_c_actions import _container_name, _validated_safe_id
+from .per_user_desired_state import _load_settings_dir
 from .reconciler import DockerRunner, real_docker_runner
+from .settings_paths import resolve_settings_dir
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +116,70 @@ def _mine_command() -> tuple[str, ...]:
             return parts
     return _DEFAULT_MINE_COMMAND
 
+
+def _resolve_user_memory_path(user_safe_id: str) -> Path | None:
+    """Resolve the per-user MemPalace memory path from user settings (AC-1.2).
+
+    Finds the user's settings.json (using the same logic as the reconciler),
+    reads `mcp_opt_ins` to find the `mempalace` entry, and returns its
+    `memory_path` if present. Falls back to the colon-form default path
+    `<openhands_users_root>/github:<id>/memory/` if the entry is absent or
+    memory_path is not set.
+
+    Returns None if the settings file cannot be found or parsed. The caller
+    should skip mining in this case (log a warning).
+    """
+    settings_dir = resolve_settings_dir()
+    try:
+        # Try to find the user's settings.json using the reconciler's loader
+        # which handles both nested (github:id/settings.json) and flat layouts.
+        for raw_id, settings in _load_settings_dir(settings_dir):
+            # Normalize colon-form to dash-form to match user_safe_id
+            normalized = raw_id.replace(':', '-') if ':' in raw_id else raw_id
+            if normalized != user_safe_id:
+                continue
+            
+            # Found the user's settings — look for mempalace opt-in
+            agent_settings = settings.get('agent_settings')
+            if not isinstance(agent_settings, dict):
+                return None
+            
+            opt_ins = agent_settings.get('mcp_opt_ins')
+            if not isinstance(opt_ins, list):
+                return None
+            
+            # Find the mempalace entry and extract memory_path
+            for entry in opt_ins:
+                if isinstance(entry, dict):
+                    if entry.get('name') == 'mempalace':
+                        memory_path = entry.get('memory_path')
+                        if isinstance(memory_path, str):
+                            return Path(memory_path)
+                elif isinstance(entry, str) and entry == 'mempalace':
+                    # Legacy string form — no memory_path available
+                    pass
+            
+            # No mempalace entry or no memory_path — return None to use fallback
+            return None
+    except Exception as exc:  # noqa: BLE001 — no-raise; enumeration may fail
+        logger.warning(
+            'per_user_mining._resolve_user_memory_path: enumeration failed '
+            'for user=%s — %s', user_safe_id, exc,
+        )
+        return None
+
+def _get_age_probe_path(user_safe_id: str) -> Path | None:
+    """Return the path of the freshness sentinel file for a user's MemPalace.
+
+    Given a user_safe_id, resolves the user's memory path and returns the path
+    of the freshness sentinel file (e.g. `<memory_path>/.last_mined`). Returns
+    None if the memory path cannot be resolved or doesn't exist.
+    """
+    memory_path = _resolve_user_memory_path(user_safe_id)
+    if memory_path is None:
+        return None
+    # Return the sentinel file path; the caller can check existence
+    return memory_path / '.last_mined'
 
 def _container_running(
     container: str,
