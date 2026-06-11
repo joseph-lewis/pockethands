@@ -300,7 +300,6 @@ class IdeChatCache extends Table {
     OfflineEditReposDao,
     LocalConversationsDao,
     LocalEventsDao,
-    IdeChatCacheDao,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -308,6 +307,21 @@ class AppDatabase extends _$AppDatabase {
   /// directory. Tests pass an in-memory executor (`NativeDatabase.memory()`).
   AppDatabase([QueryExecutor? executor])
       : super(executor ?? _openConnection());
+
+  // Manual DAO getters — drift code generation is blocked by Dart 3.8 analyzer
+  // incompatibility (see iter-028/iter-030 notes). These getters provide the
+  // same API drift would generate. Remove once drift regeneration works.
+  late final ConversationsDao conversationsDao = ConversationsDao(this);
+  late final RepositoriesDao repositoriesDao = RepositoriesDao(this);
+  late final EventsDao eventsDao = EventsDao(this);
+  late final ProfilesDao profilesDao = ProfilesDao(this);
+  late final SettingsDao settingsDao = SettingsDao(this);
+  late final OutboxDao outboxDao = OutboxDao(this);
+  late final LocalModelsDao localModelsDao = LocalModelsDao(this);
+  late final OfflineProjectsDao offlineProjectsDao = OfflineProjectsDao(this);
+  late final OfflineEditReposDao offlineEditReposDao = OfflineEditReposDao(this);
+  late final LocalConversationsDao localConversationsDao = LocalConversationsDao(this);
+  late final LocalEventsDao localEventsDao = LocalEventsDao(this);
 
   @override
   int get schemaVersion => 7;

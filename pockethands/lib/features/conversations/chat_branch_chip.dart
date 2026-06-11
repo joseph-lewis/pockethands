@@ -29,10 +29,12 @@
 // Network/parse follows the forgiving Notify contract: a failed initial load
 // renders the conservative muted default (auto-push OFF) rather than throwing.
 
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/connectivity/connectivity_controller.dart';
 import '../../core/server/server_config.dart';
 import '../settings/notify/notify_settings_screen.dart';
 import '../settings/notify/notify_settings_service.dart';

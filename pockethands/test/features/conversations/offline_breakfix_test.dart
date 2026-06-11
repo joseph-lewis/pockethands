@@ -4,19 +4,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:openhand_app/core/connectivity/connectivity_controller.dart';
-import 'package:openhand_app/features/conversations/model_badge.dart';
+import 'package:pockethands/core/connectivity/connectivity_controller.dart';
+import 'package:pockethands/features/conversations/model_badge.dart';
 
 // ── Test doubles ─────────────────────────────────────────────────────────────
 
 class _OfflineConnectivityController extends ConnectivityController {
-  _OfflineConnectivityController() {
-    state = const ConnectivityState(isOnline: false);
-  }
-
   @override
-  void init() {
-    // Intentionally empty — do not subscribe to real connectivity events.
+  ConnectivityStatus build() {
+    return ConnectivityStatus.offline;
   }
 }
 
@@ -43,7 +39,7 @@ void main() {
           ProviderScope(
             overrides: [
               connectivityControllerProvider.overrideWith(
-                (ref) => _OfflineConnectivityController(),
+                () => _OfflineConnectivityController(),
               ),
               modelBadgeControllerProvider(convId).overrideWith(
                 (ref) => _EmptyModelBadgeController(),
@@ -71,7 +67,7 @@ void main() {
           ProviderScope(
             overrides: [
               connectivityControllerProvider.overrideWith(
-                (ref) => _OfflineConnectivityController(),
+                () => _OfflineConnectivityController(),
               ),
               modelBadgeControllerProvider(convId).overrideWith(
                 (ref) => _EmptyModelBadgeController(),
@@ -101,7 +97,7 @@ void main() {
           ProviderScope(
             overrides: [
               connectivityControllerProvider.overrideWith(
-                (ref) => _OfflineConnectivityController(),
+                () => _OfflineConnectivityController(),
               ),
               modelBadgeControllerProvider(convId).overrideWith(
                 (ref) => _CachedModelBadgeController(),

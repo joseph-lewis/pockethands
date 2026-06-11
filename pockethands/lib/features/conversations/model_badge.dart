@@ -45,6 +45,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/cache/app_database.dart';
 import '../../core/cache/cache_scope.dart';
+import '../../core/connectivity/connectivity_controller.dart';
 import '../../core/server/server_config.dart';
 import '../local_models/local_chat_providers.dart';
 import '../local_models/local_model_enabled_provider.dart';

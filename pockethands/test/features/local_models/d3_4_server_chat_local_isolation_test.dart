@@ -7,7 +7,7 @@
 //  - Account B cannot read account A's turns (cross-account isolation).
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pockethands/core/database/app_database.dart';
+import 'package:pockethands/core/cache/app_database.dart';
 import 'package:pockethands/features/local_models/local_chat_repository.dart';
 
 void main() {
@@ -36,7 +36,7 @@ void main() {
     // Account A starts and appends turns on the server conversation id.
     await repo.startConversation(
       accountId: accountA,
-      conversationId: serverConvId,
+      id: serverConvId,
       repoKey: 'owner/repo',
       modelId: 'llama3-8b',
     );
@@ -60,19 +60,13 @@ void main() {
     );
 
     // Account A can read its own turns.
-    final eventsA = await repo.hydrateEvents(
-      accountId: accountA,
-      conversationId: serverConvId,
-    );
+    final eventsA = await repo.hydrate(accountA, serverConvId);
     expect(eventsA.length, equals(2));
     expect(eventsA[0].content, equals('Question from A'));
     expect(eventsA[1].content, equals('Answer to A'));
 
     // Account B gets no turns for the same conversation id.
-    final eventsB = await repo.hydrateEvents(
-      accountId: accountB,
-      conversationId: serverConvId,
-    );
+    final eventsB = await repo.hydrate(accountB, serverConvId);
     expect(eventsB, isEmpty,
         reason: 'Account B must not see account A\'s local turns');
   });
