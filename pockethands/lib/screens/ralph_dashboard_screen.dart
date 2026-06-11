@@ -439,7 +439,9 @@ class _StatusCard extends StatelessWidget {
             if (status.lastCommitMsg != null)
               _kv(context, 'Last commit', status.lastCommitMsg!),
             // D3.3: Surface the blocker reason when the loop is halted
-            if (status.blockedReason != null && status.blockedReason!.isNotEmpty)
+            if (status.blockedReason != null &&
+                status.blockedReason!.isNotEmpty &&
+                status.status.contains('blocked'))
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Container(
