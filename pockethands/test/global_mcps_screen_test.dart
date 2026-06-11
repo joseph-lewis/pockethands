@@ -47,7 +47,15 @@ class _FakeAdapter implements HttpClientAdapter {
   final List<_Rule> _rules = <_Rule>[];
 
   void on(String suffix, int statusCode, Object body, {String? method}) {
-    _rules.add(_Rule(suffix, method, _ScriptedReply(statusCode, body)));
+    _rules.add(_Rule(suffix, method, [_ScriptedReply(statusCode, body)]));
+  }
+
+  void onSequence(
+    String suffix,
+    List<_ScriptedReply> replies, {
+    String? method,
+  }) {
+    _rules.add(_Rule(suffix, method, List<_ScriptedReply>.of(replies)));
   }
 
   @override
@@ -70,7 +78,7 @@ class _FakeAdapter implements HttpClientAdapter {
     for (final r in _rules) {
       if (options.uri.path.endsWith(r.suffix) &&
           (r.method == null || r.method == options.method)) {
-        reply = r.reply;
+        reply = r.replies.length > 1 ? r.replies.removeAt(0) : r.replies.first;
         break;
       }
     }
@@ -90,10 +98,10 @@ class _FakeAdapter implements HttpClientAdapter {
 }
 
 class _Rule {
-  _Rule(this.suffix, this.method, this.reply);
+  _Rule(this.suffix, this.method, this.replies);
   final String suffix;
   final String? method;
-  final _ScriptedReply reply;
+  final List<_ScriptedReply> replies;
 }
 
 class _ScriptedReply {
@@ -153,8 +161,7 @@ ProviderScope _harness({
       accountStoreProvider.overrideWithValue(store),
       apiClientProvider.overrideWithValue(_StubApiClient()),
       authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
-      githubOAuthServiceProvider
-          .overrideWithValue(_StubGitHubOAuthService()),
+      githubOAuthServiceProvider.overrideWithValue(_StubGitHubOAuthService()),
       // T-AP2-FL5: the realtime status feed. By default a no-op empty
       // stream (so the production 10s settings-poll timer never fires
       // in a widget test); the FL5 transition test injects a stub
@@ -197,10 +204,7 @@ void main() {
       final service = GlobalMcpsService(dio: _fakeDio(adapter));
       final r = await service.getOptIns(baseUrl: 'https://example.com');
       expect(r, isA<GetMcpOptInsOk>());
-      expect(
-        (r as GetMcpOptInsOk).optedIn,
-        {'sentinel', 'obsidian'},
-      );
+      expect((r as GetMcpOptInsOk).optedIn, {'sentinel', 'obsidian'});
       expect(adapter.requests.single.method, 'GET');
       expect(adapter.requests.single.uri.path, '/api/v1/settings');
     });
@@ -230,10 +234,11 @@ void main() {
       final service = GlobalMcpsService(dio: _fakeDio(adapter));
       final r = await service.getOptIns(baseUrl: 'https://example.com');
       expect(r, isA<GetMcpOptInsOk>());
-      expect(
-        (r as GetMcpOptInsOk).optedIn,
-        {'sentinel', 'playwright', 'obsidian'},
-      );
+      expect((r as GetMcpOptInsOk).optedIn, {
+        'sentinel',
+        'playwright',
+        'obsidian',
+      });
     });
 
     test('tolerates a payload with no mcp_opt_ins at all', () async {
@@ -307,8 +312,7 @@ void main() {
       }
     });
 
-    test('maps a 404 unknown-MCP to Error with the server detail',
-        () async {
+    test('maps a 404 unknown-MCP to Error with the server detail', () async {
       final adapter = _FakeAdapter();
       adapter.on('/mcp_opt_ins/bogus', 404, {'detail': "unknown MCP 'bogus'"});
       final service = GlobalMcpsService(dio: _fakeDio(adapter));
@@ -323,11 +327,15 @@ void main() {
 
   group('kGlobalMcpCatalog', () {
     test('is the Part-2 set + the T-DW1 workflows entry in order', () {
-      expect(
-        kGlobalMcpCatalog.map((e) => e.name).toList(),
-        ['sentinel', 'obsidian', 'mempalace', 'dbmcp', 'playwright',
-            'marionette', 'claude-workflows'],
-      );
+      expect(kGlobalMcpCatalog.map((e) => e.name).toList(), [
+        'sentinel',
+        'obsidian',
+        'mempalace',
+        'dbmcp',
+        'playwright',
+        'marionette',
+        'claude-workflows',
+      ]);
     });
 
     // T-DW1: Dynamic Workflows is a transport-first **stdio** MCP, not a
@@ -342,7 +350,9 @@ void main() {
         'args': ['-y', '@bigsms/claude-workflows', 'mcp'],
       });
       // The docker MCPs carry no stdio command.
-      for (final e in kGlobalMcpCatalog.where((e) => e.name != 'claude-workflows')) {
+      for (final e in kGlobalMcpCatalog.where(
+        (e) => e.name != 'claude-workflows',
+      )) {
         expect(e.isStdio, isFalse, reason: e.name);
         expect(e.stdioEntry, isNull, reason: e.name);
       }
@@ -352,35 +362,33 @@ void main() {
     // usage rule, and Dynamic Workflows (claude-workflows) now does too — its
     // §3.2 Lane-A rule (`rules/claude-workflows.md`). dbmcp does not (its rule
     // only exists once a user opts in per-project — §5.1.1).
-    test('the five general-purpose MCPs + claude-workflows flag a bundled rule',
-        () {
-      final withRule = kGlobalMcpCatalog
-          .where((e) => e.bundledRule)
-          .map((e) => e.name)
-          .toSet();
-      expect(
-        withRule,
-        {
+    test(
+      'the five general-purpose MCPs + claude-workflows flag a bundled rule',
+      () {
+        final withRule = kGlobalMcpCatalog
+            .where((e) => e.bundledRule)
+            .map((e) => e.name)
+            .toSet();
+        expect(withRule, {
           'sentinel',
           'obsidian',
           'mempalace',
           'playwright',
           'marionette',
           'claude-workflows',
-        },
-      );
-      expect(
-        kGlobalMcpCatalog
-            .firstWhere((e) => e.name == 'dbmcp')
-            .bundledRule,
-        isFalse,
-      );
-    });
+        });
+        expect(
+          kGlobalMcpCatalog.firstWhere((e) => e.name == 'dbmcp').bundledRule,
+          isFalse,
+        );
+      },
+    );
   });
 
   group('GlobalMcpsScreen', () {
-    testWidgets('renders all seven catalog entries with Install CTAs',
-        (tester) async {
+    testWidgets('renders all seven catalog entries with Install CTAs', (
+      tester,
+    ) async {
       _setTallViewport(tester);
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
@@ -392,8 +400,11 @@ void main() {
       // T-RC-8: title renamed, intro copy revamped.
       expect(find.text('Recommended MCPs'), findsOneWidget);
       for (final entry in kGlobalMcpCatalog) {
-        expect(find.text(entry.displayName), findsOneWidget,
-            reason: entry.name);
+        expect(
+          find.text(entry.displayName),
+          findsOneWidget,
+          reason: entry.name,
+        );
         // Nothing opted in → every row shows the primary Install CTA.
         expect(
           find.byKey(ValueKey('global-mcp-install-${entry.name}')),
@@ -442,8 +453,9 @@ void main() {
       );
     });
 
-    testWidgets('header copy uses the "on by default" framing (§5.4)',
-        (tester) async {
+    testWidgets('header copy uses the "on by default" framing (§5.4)', (
+      tester,
+    ) async {
       _setTallViewport(tester);
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
@@ -458,8 +470,9 @@ void main() {
       );
     });
 
-    testWidgets('new-user seeded state shows the five ON and dbmcp OFF',
-        (tester) async {
+    testWidgets('new-user seeded state shows the five ON and dbmcp OFF', (
+      tester,
+    ) async {
       _setTallViewport(tester);
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
@@ -503,8 +516,9 @@ void main() {
       );
     });
 
-    testWidgets('reflects the caller opt-ins via Install / Uninstall CTAs',
-        (tester) async {
+    testWidgets('reflects the caller opt-ins via Install / Uninstall CTAs', (
+      tester,
+    ) async {
       _setTallViewport(tester);
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
@@ -530,8 +544,9 @@ void main() {
       );
     });
 
-    testWidgets('401 on load renders the Sign-in required state',
-        (tester) async {
+    testWidgets('401 on load renders the Sign-in required state', (
+      tester,
+    ) async {
       _setTallViewport(tester);
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
@@ -545,7 +560,52 @@ void main() {
       expect(find.byType(OutlinedButton), findsNothing);
     });
 
-    testWidgets('tapping Install POSTs the opt-in route', (tester) async {
+    testWidgets(
+      'tapping Install confirms with settings refresh before Uninstall',
+      (tester) async {
+        _setTallViewport(tester);
+        final store = InMemoryAccountStore();
+        await _seedActiveAccount(store);
+        final adapter = _FakeAdapter();
+        adapter.onSequence('/api/v1/settings', [
+          _ScriptedReply(200, const {}),
+          _ScriptedReply(200, const {
+            'agent_settings': {
+              'mcp_opt_ins': [
+                {'name': 'sentinel', 'status': 'provisioning'},
+              ],
+            },
+          }),
+        ]);
+        adapter.on('/mcp_opt_ins/sentinel', 200, const {}, method: 'POST');
+        await tester.pumpWidget(_harness(store: store, adapter: adapter));
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const ValueKey('global-mcp-install-sentinel')),
+        );
+        await tester.pumpAndSettle();
+
+        final post = adapter.requests.where((r) => r.method == 'POST').toList();
+        expect(post, hasLength(1));
+        expect(post.single.uri.path, '/api/users/me/mcp_opt_ins/sentinel');
+        expect(
+          adapter.requests.where(
+            (r) => r.method == 'GET' && r.uri.path == '/api/v1/settings',
+          ),
+          hasLength(2),
+        );
+
+        expect(
+          find.byKey(const ValueKey('global-mcp-uninstall-sentinel')),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets('non-persisting install shows failed retry and stays Install', (
+      tester,
+    ) async {
       _setTallViewport(tester);
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
@@ -560,15 +620,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final post =
-          adapter.requests.where((r) => r.method == 'POST').toList();
-      expect(post, hasLength(1));
-      expect(post.single.uri.path, '/api/users/me/mcp_opt_ins/sentinel');
-
-      // After a successful install the row flips to the Uninstall CTA.
+      expect(find.textContaining('Install failed — Retry'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('global-mcp-install-sentinel')),
+        findsOneWidget,
+      );
       expect(
         find.byKey(const ValueKey('global-mcp-uninstall-sentinel')),
-        findsOneWidget,
+        findsNothing,
       );
     });
 
@@ -582,9 +641,7 @@ void main() {
       await tester.pumpWidget(_harness(store: store, adapter: adapter));
       await tester.pumpAndSettle();
 
-      await tester.tap(
-        find.byKey(const ValueKey('global-mcp-install-dbmcp')),
-      );
+      await tester.tap(find.byKey(const ValueKey('global-mcp-install-dbmcp')));
       await tester.pumpAndSettle();
 
       // Routed to the DBMCP setup stub; the opt-in endpoint is untouched.
@@ -592,15 +649,19 @@ void main() {
       expect(adapter.requests.where((r) => r.method == 'POST'), isEmpty);
     });
 
-    testWidgets('tapping Uninstall DELETEs the opt-in route after confirm',
-        (tester) async {
+    testWidgets('tapping Uninstall DELETEs the opt-in route after confirm', (
+      tester,
+    ) async {
       _setTallViewport(tester);
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
       final adapter = _FakeAdapter();
-      adapter.on('/api/v1/settings', 200, {
-        'mcp_opt_ins': ['playwright'],
-      });
+      adapter.onSequence('/api/v1/settings', [
+        _ScriptedReply(200, const {
+          'mcp_opt_ins': ['playwright'],
+        }),
+        _ScriptedReply(200, const {}),
+      ]);
       adapter.on('/mcp_opt_ins/playwright', 200, const {}, method: 'DELETE');
       await tester.pumpWidget(_harness(store: store, adapter: adapter));
       await tester.pumpAndSettle();
@@ -616,17 +677,13 @@ void main() {
         find.byKey(const ValueKey('mcp-optout-dialog-playwright')),
         findsOneWidget,
       );
-      expect(
-        adapter.requests.where((r) => r.method == 'DELETE'),
-        isEmpty,
-      );
+      expect(adapter.requests.where((r) => r.method == 'DELETE'), isEmpty);
       await tester.tap(
         find.byKey(const ValueKey('mcp-optout-confirm-playwright')),
       );
       await tester.pumpAndSettle();
 
-      final del =
-          adapter.requests.where((r) => r.method == 'DELETE').toList();
+      final del = adapter.requests.where((r) => r.method == 'DELETE').toList();
       expect(del, hasLength(1));
       expect(del.single.uri.path, '/api/users/me/mcp_opt_ins/playwright');
 
@@ -682,10 +739,7 @@ void main() {
         McpOptInStatus.failed,
       );
       // `archiving` is an in-flight tear-down — painted busy (orange).
-      expect(
-        mcpOptInStatusFromWire('archiving'),
-        McpOptInStatus.provisioning,
-      );
+      expect(mcpOptInStatusFromWire('archiving'), McpOptInStatus.provisioning);
       // A legacy string-form opt-in carries no status → active.
       expect(mcpOptInStatusFromWire(null), McpOptInStatus.active);
       expect(mcpOptInStatusFromWire(''), McpOptInStatus.active);
@@ -695,16 +749,12 @@ void main() {
 
     test('mcpOptInStatusColor is the PRD §6.2 literal mapping', () {
       expect(mcpOptInStatusColor(McpOptInStatus.active), Colors.green);
-      expect(
-        mcpOptInStatusColor(McpOptInStatus.provisioning),
-        Colors.orange,
-      );
+      expect(mcpOptInStatusColor(McpOptInStatus.provisioning), Colors.orange);
       expect(mcpOptInStatusColor(McpOptInStatus.failed), Colors.red);
       expect(mcpOptInStatusColor(McpOptInStatus.off), Colors.grey);
     });
 
-    test('getOptIns surfaces per-MCP status from the object form',
-        () async {
+    test('getOptIns surfaces per-MCP status from the object form', () async {
       final adapter = _FakeAdapter();
       adapter.on('/api/v1/settings', 200, {
         'mcp_opt_ins': [
@@ -735,8 +785,9 @@ void main() {
       return (container.decoration! as BoxDecoration).color;
     }
 
-    testWidgets('initial load paints opted-in / off rows correctly',
-        (tester) async {
+    testWidgets('initial load paints opted-in / off rows correctly', (
+      tester,
+    ) async {
       _setTallViewport(tester);
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
@@ -758,9 +809,9 @@ void main() {
       expect(dotColor(tester, 'playwright'), Colors.grey);
     });
 
-    testWidgets(
-        'realtime events transition the dot across all four states',
-        (tester) async {
+    testWidgets('realtime events transition the dot across all four states', (
+      tester,
+    ) async {
       _setTallViewport(tester);
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
@@ -770,11 +821,9 @@ void main() {
       final events = StreamController<McpOptInStatusEvent>.broadcast();
       addTearDown(events.close);
 
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        statusStream: events.stream,
-      ));
+      await tester.pumpWidget(
+        _harness(store: store, adapter: adapter, statusStream: events.stream),
+      );
       await tester.pumpAndSettle();
 
       // State 1 — off (gray): never opted in → Install CTA showing.
@@ -796,16 +845,12 @@ void main() {
       );
 
       // State 3 — active (green).
-      events.add(
-        const McpOptInStatusEvent('sentinel', McpOptInStatus.active),
-      );
+      events.add(const McpOptInStatusEvent('sentinel', McpOptInStatus.active));
       await tester.pumpAndSettle();
       expect(dotColor(tester, 'sentinel'), Colors.green);
 
       // State 4 — failed (red).
-      events.add(
-        const McpOptInStatusEvent('sentinel', McpOptInStatus.failed),
-      );
+      events.add(const McpOptInStatusEvent('sentinel', McpOptInStatus.failed));
       await tester.pumpAndSettle();
       expect(dotColor(tester, 'sentinel'), Colors.red);
       // A failed MCP is still opted in — the Uninstall CTA stays.
@@ -815,9 +860,7 @@ void main() {
       );
 
       // Back to off (gray) — leaving the opt-in set restores Install.
-      events.add(
-        const McpOptInStatusEvent('sentinel', McpOptInStatus.off),
-      );
+      events.add(const McpOptInStatusEvent('sentinel', McpOptInStatus.off));
       await tester.pumpAndSettle();
       expect(dotColor(tester, 'sentinel'), Colors.grey);
       expect(
@@ -826,8 +869,9 @@ void main() {
       );
     });
 
-    testWidgets('a realtime event for one MCP leaves the others alone',
-        (tester) async {
+    testWidgets('a realtime event for one MCP leaves the others alone', (
+      tester,
+    ) async {
       _setTallViewport(tester);
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
@@ -840,19 +884,15 @@ void main() {
       final events = StreamController<McpOptInStatusEvent>.broadcast();
       addTearDown(events.close);
 
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        statusStream: events.stream,
-      ));
+      await tester.pumpWidget(
+        _harness(store: store, adapter: adapter, statusStream: events.stream),
+      );
       await tester.pumpAndSettle();
 
       expect(dotColor(tester, 'obsidian'), Colors.green);
       expect(dotColor(tester, 'sentinel'), Colors.grey);
 
-      events.add(
-        const McpOptInStatusEvent('sentinel', McpOptInStatus.failed),
-      );
+      events.add(const McpOptInStatusEvent('sentinel', McpOptInStatus.failed));
       await tester.pumpAndSettle();
 
       expect(dotColor(tester, 'sentinel'), Colors.red);

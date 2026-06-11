@@ -47,6 +47,9 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
+from openhands.server.mcp_catalog.per_user_mining import mine_user_now
+from openhands.server.mcp_catalog import settings_paths
+from openhands.app_server.agent_settings_part2 import normalize_agent_settings, opt_ins_as_strings
 
 logger = logging.getLogger(__name__)
 
@@ -459,6 +462,43 @@ def _obsidian_mode() -> str:
     return DEFAULT_OBSIDIAN_MODE
 
 
+def _get_user_opt_ins(user_id: str) -> set[str]:
+    """Read the caller's mcp_opt_ins from their settings file.
+
+    Returns a set of MCP names the user has opted into. Returns empty set on
+    any error (file missing, corrupt, no agent_settings block, etc.) so the
+    endpoint never 500s on this read.
+    """
+    try:
+        settings_dir = settings_paths.resolve_settings_dir()
+        user_safe_id = _mempalace_user_safe_id(user_id)
+        if not user_safe_id:
+            return set()
+        # Reuse the same resolution logic as mcp_opt_ins router
+        settings_path = settings_dir / f'{user_safe_id}.json'
+        if not settings_path.exists():
+            # Try nested layout
+            nested = settings_dir / user_safe_id / 'settings.json'
+            if nested.exists():
+                settings_path = nested
+            else:
+                return set()
+        raw = settings_path.read_text()
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            return set()
+        normalize_agent_settings(data)
+        agent = data.get('agent_settings')
+        if not isinstance(agent, dict):
+            return set()
+        opt_ins = agent.get('mcp_opt_ins')
+        if not isinstance(opt_ins, list):
+            return set()
+        return set(opt_ins_as_strings(opt_ins))
+    except (OSError, json.JSONDecodeError, KeyError):
+        return set()
+
+
 def _gather_obsidian() -> dict[str, Any]:
     """Dispatch on the configured Obsidian mode (PRD §1.3, §3.A.3).
 
@@ -567,7 +607,7 @@ def _classify_mining_warning(age_hours: float) -> str | None:
         return f'stale: last mine {age_hours:.1f} hours ago'
     return (
         f'very stale: last mine {age_hours:.1f} hours ago — '
-        f'it refreshes automatically after your next session'
+        f'check Mac launchd job; it refreshes automatically after your next session'
     )
 
 
@@ -840,10 +880,19 @@ async def knowledge_health(request: Request) -> dict[str, Any]:
     try:
         user_id = await _require_user_id(request)
         now = time.time()
+        
+        # Get the user's opt-ins to determine installed state
+        user_opt_ins = await asyncio.to_thread(_get_user_opt_ins, user_id)
+        
         obsidian, mempalace = await asyncio.gather(
             asyncio.to_thread(_gather_obsidian),
             asyncio.to_thread(_gather_mempalace, now=now, user_id=user_id),
         )
+        
+        # Add installed field to each section based on user's opt-ins
+        obsidian['installed'] = 'obsidian' in user_opt_ins
+        mempalace['installed'] = 'mempalace' in user_opt_ins
+        
         return {
             'schema_version': KNOWLEDGE_HEALTH_RESPONSE_SCHEMA_VERSION,
             'obsidian': obsidian,
@@ -859,6 +908,53 @@ async def knowledge_health(request: Request) -> dict[str, Any]:
             content={
                 'schema_version': KNOWLEDGE_HEALTH_RESPONSE_SCHEMA_VERSION,
                 'error': 'knowledge_health_unavailable',
+                'detail': str(exc),
+            },
+        )
+
+@knowledge_health_router.post('/mine-now')
+async def mine_mempalace_now(request: Request) -> dict[str, Any]:
+    """Trigger an immediate MemPalace mine for the calling user (PRD §1.4).
+
+    User-scoped: the calling user's JWT is validated and their safe_id is
+    extracted; only THAT user's MemPalace container is mined. The call always
+    succeeds (HTTP 200) and returns a structured result (outcome + detail);
+    a failed mine does NOT raise (per `mine_user_now` contract) but returns
+    `outcome=mine_failed` with an error detail string.
+
+    Isolation: user A's JWT can never mine user B's container.
+
+    Returns 200 OK with:
+      {
+        "outcome": "mined" | "invalid_user" | "container_not_running" | "mine_failed" | "docker_unavailable",
+        "user_safe_id": str | None,
+        "container": str | None,
+        "detail": str
+      }
+
+    Returns 401 Unauthorized if JWT is missing/invalid.
+    """
+    try:
+        user_id = await _require_user_id(request)
+        # Normalize colon-form (github:id) to dash-form (github-id) for safe_id
+        user_safe_id = user_id.replace(':', '-') if ':' in user_id else user_id
+
+        result = await asyncio.to_thread(mine_user_now, user_safe_id)
+
+        return {
+            'outcome': result.outcome.value,
+            'user_safe_id': result.user_safe_id,
+            'container': result.container,
+            'detail': result.detail,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - intentional graceful degradation
+        logger.warning('knowledge_health.mine_mempalace_now: error: %s', exc)
+        return JSONResponse(
+            status_code=503,
+            content={
+                'error': 'mine_now_unavailable',
                 'detail': str(exc),
             },
         )

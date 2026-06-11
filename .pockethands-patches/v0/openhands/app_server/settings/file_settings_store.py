@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import dataclass
 
 from openhands.app_server.file_store.files import FileStore
@@ -12,13 +13,76 @@ from openhands.app_server.utils.async_utils import call_sync_from_async
 logger = logging.getLogger(__name__)
 
 
-# PocketHands §5.3b — sanitize user_id before using it as a path segment so a
-# crafted user_id can't break out of the namespacing dir.
+# PocketHands §5.3b — VALIDATE but DO NOT TRANSFORM user_id for path construction.
+#
+# CRITICAL FIX for D3.2 (install→refresh persistence gap):
+# The production nested layout uses the RAW colon-form ID as the directory name
+# (e.g. `users/github:224364721/settings.json`). The opt-in router's
+# `_resolve_user_settings_path` resolves to this exact file. Therefore,
+# FileSettingsStore must also construct paths using the RAW ID, NOT a transformed
+# version (the old behavior replaced `/` with `_`, causing a path mismatch).
+#
+# Security: validate that the ID is safe for use as a path segment. Reject
+# dangerous characters that could enable path traversal. Accept GitHub OAuth IDs
+# (`github:\d+`) and simple alphanumeric names.
+#
+# Validation rules:
+# - Must not be empty
+# - Must not contain path separators (`/`, `\`, `..`)
+# - Must not contain shell-escapable characters (`;`, `&`, `|`, `$`, backtick)
+# - Must be printable ASCII
 def _sanitize_user_id(user_id: str | None) -> str | None:
     if not user_id:
         return None
-    cleaned = user_id.replace("/", "_").replace("\\", "_").replace("..", "_")
-    return cleaned or None
+
+    # Reject path traversal and dangerous shell characters
+    if any(char in user_id for char in ('/', '\\', '..', '\x00', ';', '&', '|', '$', '`')):
+        return None
+
+    # Ensure the ID is safe for use as a directory/file name
+    # Allow: alphanumerics, colon (GitHub IDs), underscore, hyphen
+    for char in user_id:
+        if not (char.isalnum() or char in ('-', '_', ':')):
+            return None
+
+    # Return the validated ID as-is (NO transformation)
+    return user_id
+
+
+def _opt_in_safe_id(user_id: str) -> str:
+    """Mirror mcp_opt_ins.router._sanitize_user_safe_id for flat fallback paths."""
+    return re.sub(r'[^A-Za-z0-9-]', '-', user_id)[:32]
+
+
+def _settings_paths_for_user(user_id: str) -> list[str]:
+    """Candidate settings paths in the same order the opt-in router uses.
+
+    Production resolves to the nested raw-id file. Legacy tests / older installs
+    may still have a flat opt-in-safe file, and very old settings stores used a
+    colon-to-underscore file. `load()` probes these in order, while `store()`
+    writes to the already-resolved `self.path` so a loaded legacy file is not
+    silently forked.
+    """
+    paths = [f"users/{user_id}/settings.json"]
+    opt_in_safe = _opt_in_safe_id(user_id)
+    if opt_in_safe and opt_in_safe != user_id:
+        paths.append(f"users/{opt_in_safe}.json")
+    underscore_safe = user_id.replace(':', '_')
+    if underscore_safe != user_id and underscore_safe != opt_in_safe:
+        paths.append(f"users/{underscore_safe}.json")
+    return paths
+
+
+async def _resolve_existing_settings_path(file_store: FileStore, user_id: str) -> str:
+    """Return the existing settings path for user_id, or the canonical nested path."""
+    candidates = _settings_paths_for_user(user_id)
+    for candidate in candidates:
+        try:
+            await call_sync_from_async(file_store.read, candidate)
+            return candidate
+        except FileNotFoundError:
+            continue
+    return candidates[0]
 
 
 @dataclass
@@ -119,6 +183,9 @@ class FileSettingsStore(SettingsStore):
 
         file_store = get_global_config().file_store
         safe_id = _sanitize_user_id(user_id)
-        path = f"users/{safe_id}/settings.json" if safe_id else "settings.json"
+        path = (
+            await _resolve_existing_settings_path(file_store, safe_id)
+            if safe_id else "settings.json"
+        )
         # raw_user_id (NOT safe_id): the opt-in seeder applies its own sanitiser.
         return FileSettingsStore(file_store, path=path, raw_user_id=user_id)

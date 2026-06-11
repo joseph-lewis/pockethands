@@ -39,13 +39,22 @@ rest of the broadcast).
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 from typing import Any, Optional
 
 from .dispatcher import PushDispatcher
 
 
 logger = logging.getLogger(__name__)
+
+# Debounce for session-end mining: maps (user_id, conversation_id) → time of last
+# debounced mine. Prevents churn if a conversation rapidly retransmits terminal
+# state (e.g. finished → finished). A new terminal state older than
+# _DEBOUNCE_MINE_WINDOW_SEC is eligible for another mine.
+_DEBOUNCE_MINE_WINDOW_SEC = 5.0
+_debounce_session_end_mines: dict[tuple[str, str], float] = {}
 
 
 # --------------------------------------------------------------------------
@@ -171,6 +180,10 @@ async def on_agent_state_change(
 ) -> None:
     """Fire a push when the agent enters one of the three watched states.
 
+    Also fires a best-effort, debounced session-end mine on ``finished`` or
+    ``error`` terminal states (PRD D1.3 / AC-1.3). The mine runs async in the
+    background (fire-and-forget) so it never blocks the session loop.
+
     Signature is dictated by T-FCM-S8 — OpenHands' state-change surfaces
     vary across releases (some pass an event object, some pass
     ``(session, old, new)`` positionally); :func:`register` adapts each
@@ -246,6 +259,14 @@ async def on_agent_state_change(
             "push.hooks: send_for_event raised for kind=%s; suppressing", kind
         )
 
+    # Fire a debounced session-end mine on terminal states (D1.3 / AC-1.3).
+    # This runs async in the background so it never blocks the session loop.
+    if kind in ("finished", "error"):
+        asyncio.create_task(
+            _mine_on_session_end_async(user_id, conversation_id),
+            name=f'mine-session-end-{user_id}-{conversation_id}',
+        )
+
 
 def _extract_user_id(session: Any) -> Optional[str]:
     """Best-effort pull a user id out of the session object."""
@@ -297,6 +318,55 @@ def _is_autopilot_session(session: Any) -> bool:
         except Exception:  # noqa: BLE001 — never let a marker probe break a push
             continue
     return False
+
+async def _mine_on_session_end_async(user_id: str, conversation_id: str) -> None:
+    """Fire a debounced session-end mine for this user (PRD D1.3 / AC-1.3).
+
+    Normalizes the user_id (colon → dash) and calls mine_on_session_end from
+    the per_user_mining module. This runs in the background (fire-and-forget)
+    so it never blocks the session loop. Debouncing prevents churn if a
+    conversation rapidly retransmits terminal state. No-raise: a failed mine
+    must never propagate into the session lifecycle.
+    """
+    try:
+        # Normalize user_id from colon form (e.g. "github:224364721") to dash
+        # form (e.g. "github-224364721") to match safe_id format.
+        user_safe_id = user_id.replace(':', '-') if ':' in user_id else user_id
+
+        # Check debounce: skip if we mined this (user, conversation) recently.
+        key = (user_safe_id, conversation_id)
+        now = time.time()
+        last_mine = _debounce_session_end_mines.get(key)
+        if last_mine is not None and (now - last_mine) < _DEBOUNCE_MINE_WINDOW_SEC:
+            logger.debug(
+                'push.hooks: skipping debounced session-end mine for user=%s '
+                'conversation=%s (mined %0.1f s ago)',
+                user_safe_id, conversation_id, now - last_mine,
+            )
+            return
+
+        # Import here to avoid pulling the mining module on app startup
+        # (it depends on openhands' modules and is only used on session end).
+        from openhands.server.mcp_catalog.per_user_mining import (
+            mine_on_session_end,
+        )
+
+        # Fire the mine (best-effort, no-raise contract).
+        result = mine_on_session_end(user_safe_id)
+        _debounce_session_end_mines[key] = now
+
+        logger.info(
+            'push.hooks: session-end mine fired for user=%s conversation=%s '
+            'outcome=%s',
+            user_safe_id, conversation_id, result.outcome.value,
+        )
+    except Exception:  # noqa: BLE001 — never let a mine failure block session lifecycle
+        logger.warning(
+            'push.hooks: session-end mine raised (suppressing) for user=%s '
+            'conversation=%s',
+            user_id, conversation_id,
+            exc_info=True,
+        )
 
 def _title_and_body_for(
     kind: str, session: Any

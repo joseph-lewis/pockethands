@@ -70,6 +70,9 @@ double? _hoursSinceIso(String iso) {
 
 /// Obsidian chip colour per PRD §5.B.1.
 HealthLevel _chipColorForObsidian(ObsidianHealth h) {
+  // D2.3: Not installed → gray/red, never green
+  if (!h.installed) return HealthLevel.red;
+  
   switch (h.mode) {
     case KnowledgeHealthObsidianMode.localOnly:
       return HealthLevel.green;
@@ -85,6 +88,9 @@ HealthLevel _chipColorForObsidian(ObsidianHealth h) {
 
 /// Trailing chip text for the Obsidian card.
 String _chipLabelForObsidian(ObsidianHealth h) {
+  // D2.3: Not installed → "Not installed"
+  if (!h.installed) return 'Not installed';
+  
   switch (h.mode) {
     case KnowledgeHealthObsidianMode.localOnly:
       return KnowledgeHealthStrings.obsidianLocalOnlyChip;
@@ -99,6 +105,9 @@ String _chipLabelForObsidian(ObsidianHealth h) {
 
 /// MemPalace chip colour per PRD §5.B.2.
 HealthLevel _chipColorForMempalace(MemPalaceHealth h) {
+  // D2.3: Not installed → gray/red, never green
+  if (!h.installed) return HealthLevel.red;
+  
   final schema = h.schemaDetected;
   // v1 response (no schema_detected) → legacy age ladder.
   if (schema == null) return _classifyMempalace(h);
@@ -114,6 +123,9 @@ HealthLevel _chipColorForMempalace(MemPalaceHealth h) {
 
 /// Trailing chip text for the MemPalace card.
 String _chipLabelForMempalace(MemPalaceHealth h) {
+  // D2.3: Not installed → "Not installed"
+  if (!h.installed) return 'Not installed';
+  
   if (h.schemaDetected == 'unknown') {
     return KnowledgeHealthStrings.needsAttentionChip;
   }
@@ -163,6 +175,8 @@ class KnowledgeHealthScreenState {
     this.report,
     this.unauthorized = false,
     this.error,
+    this.isMining = false,
+    this.miningMessage,
   });
 
   /// True while a `GET /knowledge-health` is in flight.
@@ -178,6 +192,12 @@ class KnowledgeHealthScreenState {
   /// Most recent error message (null after a successful refresh).
   final String? error;
 
+  /// True while a "Mine now" request is in flight (D2.4).
+  final bool isMining;
+
+  /// Optional message shown during/after mining (e.g. "Mining…", "MemPalace refreshed").
+  final String? miningMessage;
+
   KnowledgeHealthScreenState copyWith({
     bool? isLoading,
     KnowledgeHealthReport? report,
@@ -185,12 +205,17 @@ class KnowledgeHealthScreenState {
     bool? unauthorized,
     String? error,
     bool clearError = false,
+    bool? isMining,
+    String? miningMessage,
+    bool clearMiningMessage = false,
   }) {
     return KnowledgeHealthScreenState(
       isLoading: isLoading ?? this.isLoading,
       report: clearReport ? null : (report ?? this.report),
       unauthorized: unauthorized ?? this.unauthorized,
       error: clearError ? null : (error ?? this.error),
+      isMining: isMining ?? this.isMining,
+      miningMessage: clearMiningMessage ? null : (miningMessage ?? this.miningMessage),
     );
   }
 }
@@ -225,6 +250,40 @@ class KnowledgeHealthController
         );
       case KnowledgeHealthErr(:final message):
         state = state.copyWith(isLoading: false, error: message);
+    }
+  }
+
+  /// D2.4: Trigger an immediate MemPalace mine for the calling user.
+  /// Shows in-progress message, then refreshes health on success.
+  Future<void> mineNow() async {
+    state = state.copyWith(
+      isMining: true,
+      miningMessage: KnowledgeHealthStrings.miningInProgress,
+    );
+    final service = _ref.read(knowledgeHealthServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.mineNow(baseUrl: baseUrl);
+    if (!mounted) return;
+
+    switch (result) {
+      case MineNowOk():
+        // On success, refresh health to show updated age
+        await refresh();
+        // Then show success message (override any error from refresh)
+        state = state.copyWith(
+          isMining: false,
+          miningMessage: KnowledgeHealthStrings.miningSuccess,
+        );
+        // Clear the mining message after a delay
+        await Future.delayed(const Duration(seconds: 3));
+        if (mounted) {
+          state = state.copyWith(clearMiningMessage: true);
+        }
+      case MineNowErr(:final message):
+        state = state.copyWith(
+          isMining: false,
+          error: message,
+        );
     }
   }
 }
@@ -556,17 +615,24 @@ class _ObsidianCard extends StatelessWidget {
   }
 }
 
-class _MemPalaceCard extends StatelessWidget {
+class _MemPalaceCard extends ConsumerWidget {
   const _MemPalaceCard({required this.health});
   final MemPalaceHealth health;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final level = _chipColorForMempalace(health);
     final isUnknownSchema = health.schemaDetected == 'unknown';
     final lastAdded = _formatRelative(health.lastDrawerAddedIso);
+    final ctrl = ref.read(knowledgeHealthControllerProvider.notifier);
+    final state = ref.watch(knowledgeHealthControllerProvider);
+
+    // D2.4: Show "Mine now" button when MemPalace is installed and stale/very-stale
+    final shouldShowMineNow =
+        health.installed &&
+        (level == HealthLevel.yellow || level == HealthLevel.red);
 
     return Card(
       key: const ValueKey('knowledge-health-mempalace'),
@@ -651,6 +717,48 @@ class _MemPalaceCard extends StatelessWidget {
                       : scheme.tertiary,
                 ),
               ),
+            ],
+            // D2.4: "Mine now" button for stale/very-stale MemPalace
+            if (shouldShowMineNow) ...[
+              const SizedBox(height: 8),
+              FilledButton.icon(
+                key: const ValueKey('knowledge-health-mine-now-button'),
+                icon: state.isMining
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.refresh, size: 18),
+                label: Text(state.isMining
+                    ? KnowledgeHealthStrings.miningInProgress
+                    : KnowledgeHealthStrings.mineNowButton),
+                onPressed: state.isMining
+                    ? null
+                    : () {
+                        ctrl.mineNow();
+                      },
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                ),
+              ),
+              // Show mining success message if available
+              if (state.miningMessage != null && !state.isMining) ...[
+                const SizedBox(height: 6),
+                Text(
+                  state.miningMessage!,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.primary,
+                  ),
+                ),
+              ],
             ],
             const _ManageIntegrationLink(
               valueKey: ValueKey('knowledge-health-mempalace-manage'),

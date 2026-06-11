@@ -410,3 +410,78 @@ def test_mining_loop_survives_a_raising_tick_and_still_cancels(tmp_path, monkeyp
     # The loop kept calling the tick across iterations rather than dying on the
     # first raise.
     assert calls >= 1
+
+
+# ─── D1.1: nested colon-form directory enumeration (production layout fix) ────
+#
+# Production nested dirs are named in colon-form (e.g. github:224364721).
+# _validated_safe_id rejects colons so the old code returned [] for ALL nested
+# users. The fix normalises colon→dash before validation so the mined user-set
+# matches the provisioned user-set on the live box.
+
+
+def test_enumerate_nested_colon_form_dir_returns_safe_id(tmp_path):
+    """AC-1.1: nested dir named 'github:224364721' → safe id 'github-224364721'."""
+    settings_dir = tmp_path / 'users'
+    settings_dir.mkdir()
+    colon_dir = settings_dir / 'github:224364721'
+    colon_dir.mkdir()
+    (colon_dir / 'settings.json').write_text(json.dumps({'agent_settings': {}}))
+
+    ids = loop._enumerate_user_safe_ids(settings_dir=settings_dir)
+
+    assert ids == ['github-224364721']
+    assert all(':' not in sid for sid in ids)
+
+
+def test_enumerate_multiple_nested_colon_form_dirs(tmp_path):
+    """AC-1.1: all 3 colon-form nested dirs (like the live box) are enumerated."""
+    settings_dir = tmp_path / 'users'
+    settings_dir.mkdir()
+    for raw in ('github:224364721', 'github:99887766', 'github:11223344'):
+        d = settings_dir / raw
+        d.mkdir()
+        (d / 'settings.json').write_text(json.dumps({}))
+
+    ids = loop._enumerate_user_safe_ids(settings_dir=settings_dir)
+
+    assert len(ids) == 3
+    assert 'github-224364721' in ids
+    assert 'github-99887766' in ids
+    assert 'github-11223344' in ids
+    assert all(':' not in sid for sid in ids)
+
+
+def test_enumerate_nested_colon_flat_safe_coexist(tmp_path):
+    """AC-1.1: flat safe-id files + nested colon-form dirs enumerate correctly."""
+    settings_dir = tmp_path / 'users'
+    settings_dir.mkdir()
+    # Flat safe-id file (legacy format)
+    (settings_dir / f'{_USER_A}.json').write_text(json.dumps({'user_id': _USER_A}))
+    # Nested colon-form dir (production format)
+    colon_dir = settings_dir / 'github:99887766'
+    colon_dir.mkdir()
+    (colon_dir / 'settings.json').write_text(json.dumps({}))
+
+    ids = loop._enumerate_user_safe_ids(settings_dir=settings_dir)
+
+    assert len(ids) == 2
+    assert _USER_A in ids
+    assert 'github-99887766' in ids
+
+
+def test_enumerate_nested_colon_deduplicated_across_layouts(tmp_path):
+    """AC-1.1: same user in flat safe form + nested colon form → deduped once."""
+    settings_dir = tmp_path / 'users'
+    settings_dir.mkdir()
+    # Flat file with the SAFE form of the id
+    (settings_dir / 'github-224364721.json').write_text(json.dumps({}))
+    # Nested colon form of the same user (colon → same safe id after normalise)
+    colon_dir = settings_dir / 'github:224364721'
+    colon_dir.mkdir()
+    (colon_dir / 'settings.json').write_text(json.dumps({}))
+
+    ids = loop._enumerate_user_safe_ids(settings_dir=settings_dir)
+
+    # Must appear exactly once — no double-mining the same user.
+    assert ids.count('github-224364721') == 1

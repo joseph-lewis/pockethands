@@ -8,11 +8,15 @@ bare host python as well as in the throwaway venv.
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from openhands.server.mcp_catalog.per_user_mining import (
     MineOutcome,
+    _get_age_probe_path,
+    _resolve_user_memory_path,
     mine_on_session_end,
     mine_user_now,
     should_mine_on_idle,
@@ -242,3 +246,99 @@ def test_idle_gate_threshold_is_inclusive_and_tunable():
     assert should_mine_on_idle(
         age_hours=5.9, session_active=False, stale_after_hours=6.0
     ) is False
+
+# ─── AC-1.2: resolve_user_memory_path and get_age_probe_path ────────────────
+
+def test_resolve_user_memory_path_from_settings_with_memory_path(tmp_path, monkeypatch):
+    """AC-1.2-a: resolve memory_path from mcp_opt_ins in settings.json."""
+    # Set up a nested settings dir with user github:12345 and mempalace opt-in
+    settings_dir = tmp_path / 'users'
+    colon_dir = settings_dir / 'github:12345'
+    colon_dir.mkdir(parents=True)
+    
+    settings_data = {
+        'agent_settings': {
+            'mcp_opt_ins': [
+                {'name': 'mempalace', 'memory_path': '/data/users/github:12345/memory'}
+            ]
+        }
+    }
+    (colon_dir / 'settings.json').write_text(json.dumps(settings_data))
+    
+    # Monkeypatch resolve_settings_dir to point to our test dir
+    monkeypatch.setattr(
+        'openhands.server.mcp_catalog.per_user_mining.resolve_settings_dir',
+        lambda: settings_dir
+    )
+    
+    result = _resolve_user_memory_path('github-12345')
+    assert result == Path('/data/users/github:12345/memory')
+
+def test_resolve_user_memory_path_fallback_without_memory_path(tmp_path, monkeypatch):
+    """AC-1.2-b: fallback when mcp_opt_ins has no memory_path or no mempalace entry."""
+    settings_dir = tmp_path / 'users'
+    colon_dir = settings_dir / 'github:99887766'
+    colon_dir.mkdir(parents=True)
+    
+    # Settings with no mempalace opt-in
+    settings_data = {'agent_settings': {'mcp_opt_ins': []}}
+    (colon_dir / 'settings.json').write_text(json.dumps(settings_data))
+    
+    monkeypatch.setattr(
+        'openhands.server.mcp_catalog.per_user_mining.resolve_settings_dir',
+        lambda: settings_dir
+    )
+    
+    # When no mempalace entry, should return None (caller uses fallback path)
+    result = _resolve_user_memory_path('github-99887766')
+    assert result is None
+
+def test_resolve_user_memory_path_missing_settings(tmp_path, monkeypatch):
+    """AC-1.2-d: return None when settings file is missing."""
+    settings_dir = tmp_path / 'users'
+    settings_dir.mkdir(parents=True)
+    
+    monkeypatch.setattr(
+        'openhands.server.mcp_catalog.per_user_mining.resolve_settings_dir',
+        lambda: settings_dir
+    )
+    
+    result = _resolve_user_memory_path('github-12345')
+    assert result is None
+
+def test_get_age_probe_path_returns_sentinel(tmp_path, monkeypatch):
+    """AC-1.2-c/d: get_age_probe_path returns the sentinel file path."""
+    settings_dir = tmp_path / 'users'
+    colon_dir = settings_dir / 'github:12345'
+    colon_dir.mkdir(parents=True)
+    
+    memory_path = '/data/users/github:12345/memory'
+    settings_data = {
+        'agent_settings': {
+            'mcp_opt_ins': [
+                {'name': 'mempalace', 'memory_path': memory_path}
+            ]
+        }
+    }
+    (colon_dir / 'settings.json').write_text(json.dumps(settings_data))
+    
+    monkeypatch.setattr(
+        'openhands.server.mcp_catalog.per_user_mining.resolve_settings_dir',
+        lambda: settings_dir
+    )
+    
+    result = _get_age_probe_path('github-12345')
+    assert result == Path(f'{memory_path}/.last_mined')
+
+def test_get_age_probe_path_returns_none_when_no_memory_path(tmp_path, monkeypatch):
+    """AC-1.2-d: get_age_probe_path returns None when memory path unresolvable."""
+    settings_dir = tmp_path / 'users'
+    settings_dir.mkdir(parents=True)
+    
+    monkeypatch.setattr(
+        'openhands.server.mcp_catalog.per_user_mining.resolve_settings_dir',
+        lambda: settings_dir
+    )
+    
+    result = _get_age_probe_path('github-12345')
+    assert result is None

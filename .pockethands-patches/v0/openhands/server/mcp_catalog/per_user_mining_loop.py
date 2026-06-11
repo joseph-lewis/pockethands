@@ -164,7 +164,11 @@ def _enumerate_user_safe_ids(settings_dir: Path | None = None) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
     for raw_id, _settings in _load_settings_dir(resolved):
-        safe = _validated_safe_id(raw_id)
+        # Production nested dirs are named in colon-form (e.g. "github:224364721");
+        # _validated_safe_id rejects colons, so normalise first (colon → dash).
+        # This matches how mine_user_now derives the container name for these ids.
+        normalized = raw_id.replace(':', '-') if ':' in raw_id else raw_id
+        safe = _validated_safe_id(normalized)
         if safe is None:
             logger.debug(
                 'per_user_mining_loop: skipping non-safe user id %r '

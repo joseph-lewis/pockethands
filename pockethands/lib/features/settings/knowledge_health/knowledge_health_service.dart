@@ -79,6 +79,7 @@ class ObsidianHealth {
     this.lastWriteIso,
     this.backupCount,
     this.newestBackupIso,
+    this.installed = false,
   });
 
   /// Server-reported backend mode (v2). Null when the `mode` key is
@@ -111,6 +112,38 @@ class ObsidianHealth {
   /// Newest entry mtime in the backups dir (ISO-8601, UTC). Null when
   /// there are no backups OR the backups dir is not readable.
   final String? newestBackupIso;
+
+  /// Whether the calling user has this integration opted in (installed).
+  /// Added by the Knowledge Health Fix PRD (D2.1) — the Health card now
+  /// reflects YOUR opt-in state, not just global reachability.
+  final bool installed;
+
+  /// Creates a copy with updated fields.
+  ObsidianHealth copyWith({
+    KnowledgeHealthObsidianMode? mode,
+    bool? reachable,
+    String? summary,
+    String? vaultPath,
+    double? vaultSizeMb,
+    bool? obsidianAppReachable,
+    String? lastWriteIso,
+    int? backupCount,
+    String? newestBackupIso,
+    bool? installed,
+  }) {
+    return ObsidianHealth(
+      mode: mode ?? this.mode,
+      reachable: reachable ?? this.reachable,
+      summary: summary ?? this.summary,
+      vaultPath: vaultPath ?? this.vaultPath,
+      vaultSizeMb: vaultSizeMb ?? this.vaultSizeMb,
+      obsidianAppReachable: obsidianAppReachable ?? this.obsidianAppReachable,
+      lastWriteIso: lastWriteIso ?? this.lastWriteIso,
+      backupCount: backupCount ?? this.backupCount,
+      newestBackupIso: newestBackupIso ?? this.newestBackupIso,
+      installed: installed ?? this.installed,
+    );
+  }
 }
 
 /// MemPalace-side stats reported by the server.
@@ -125,6 +158,7 @@ class MemPalaceHealth {
     this.lastDrawerAddedIso,
     this.lastMineAgeHours,
     this.miningWarning,
+    this.installed = false,
   });
 
   /// v2 schema marker: `'chroma'` | `'legacy'` | `'unknown'`. Null on v1.
@@ -151,6 +185,36 @@ class MemPalaceHealth {
   /// Server-classified message. v2 `warning`, else v1 `mining_warning`.
   /// Null when the palace is fresh.
   final String? miningWarning;
+
+  /// Whether the calling user has this integration opted in (installed).
+  /// Added by the Knowledge Health Fix PRD (D2.1) — the Health card now
+  /// reflects YOUR opt-in state, not just global reachability.
+  final bool installed;
+
+  /// Creates a copy with updated fields.
+  MemPalaceHealth copyWith({
+    String? schemaDetected,
+    int? wingCount,
+    String? palacePath,
+    double? dbSizeMb,
+    int? totalDrawers,
+    String? lastDrawerAddedIso,
+    double? lastMineAgeHours,
+    String? miningWarning,
+    bool? installed,
+  }) {
+    return MemPalaceHealth(
+      schemaDetected: schemaDetected ?? this.schemaDetected,
+      wingCount: wingCount ?? this.wingCount,
+      palacePath: palacePath ?? this.palacePath,
+      dbSizeMb: dbSizeMb ?? this.dbSizeMb,
+      totalDrawers: totalDrawers ?? this.totalDrawers,
+      lastDrawerAddedIso: lastDrawerAddedIso ?? this.lastDrawerAddedIso,
+      lastMineAgeHours: lastMineAgeHours ?? this.lastMineAgeHours,
+      miningWarning: miningWarning ?? this.miningWarning,
+      installed: installed ?? this.installed,
+    );
+  }
 }
 
 /// Combined `GET /api/v1/admin/knowledge-health` response.
@@ -191,6 +255,80 @@ class KnowledgeHealthUnauthorized extends KnowledgeHealthResult {
 
 class KnowledgeHealthErr extends KnowledgeHealthResult {
   const KnowledgeHealthErr(this.message);
+  final String message;
+}
+
+// ─── Mine now result types (D2.4) ─────────────────────────────────────
+
+/// Possible outcomes from the mine-now endpoint (PRD D1.4).
+enum MineNowOutcome {
+  mined,
+  invalidUser,
+  containerNotRunning,
+  mineFailed,
+  dockerUnavailable;
+
+  /// Maps a raw `outcome` wire value to an enum variant. Any non-string or
+  /// unrecognised string → returns the raw value as a string for forward
+  /// compatibility.
+  static MineNowOutcome fromWire(String raw) {
+    switch (raw) {
+      case 'mined':
+        return MineNowOutcome.mined;
+      case 'invalid_user':
+        return MineNowOutcome.invalidUser;
+      case 'container_not_running':
+        return MineNowOutcome.containerNotRunning;
+      case 'mine_failed':
+        return MineNowOutcome.mineFailed;
+      case 'docker_unavailable':
+        return MineNowOutcome.dockerUnavailable;
+      default:
+        // Forward compatible: return the raw value as-is for unknown outcomes
+        // The UI will render it as text rather than crash.
+        throw ArgumentError('Unknown mine-now outcome: $raw');
+    }
+  }
+
+  @override
+  String toString() {
+    switch (this) {
+      case MineNowOutcome.mined:
+        return 'mined';
+      case MineNowOutcome.invalidUser:
+        return 'invalid_user';
+      case MineNowOutcome.containerNotRunning:
+        return 'container_not_running';
+      case MineNowOutcome.mineFailed:
+        return 'mine_failed';
+      case MineNowOutcome.dockerUnavailable:
+        return 'docker_unavailable';
+    }
+  }
+}
+
+sealed class MineNowResult {
+  const MineNowResult();
+}
+
+/// Successful mine-now response (outcome may be 'mined' or an error outcome).
+class MineNowOk extends MineNowResult {
+  const MineNowOk({
+    required this.outcome,
+    this.userSafeId,
+    this.container,
+    this.detail,
+  });
+
+  final MineNowOutcome outcome;
+  final String? userSafeId;
+  final String? container;
+  final String? detail;
+}
+
+/// Network/auth error when calling the mine-now endpoint.
+class MineNowErr extends MineNowResult {
+  const MineNowErr(this.message);
   final String message;
 }
 
@@ -253,6 +391,88 @@ class KnowledgeHealthService {
     }
   }
 
+  /// D2.4: Trigger an immediate MemPalace mine for the calling user.
+  /// Calls the `POST /api/v1/admin/knowledge-health/mine-now` endpoint.
+  ///
+  /// Returns [MineNowResult] with the server's outcome + detail.
+  /// All outcomes (including failures) return as non-200 success; only
+  /// network/auth errors return as [MineNowErr].
+  ///
+  /// Callers should check `result.outcome` and handle:
+  ///   - `MineNowOutcome.mined`: success, the mine completed.
+  ///   - `MineNowOutcome.invalidUser`: the JWT didn't map to a valid user.
+  ///   - `MineNowOutcome.containerNotRunning`: MemPalace container is down.
+  ///   - `MineNowOutcome.mineFailed`: the mine command itself failed.
+  ///   - `MineNowOutcome.dockerUnavailable`: docker is not available on the host.
+  Future<MineNowResult> mineNow({
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) {
+      return const MineNowErr('Server URL is not configured.');
+    }
+    final url = '$normalized/api/v1/admin/knowledge-health/mine-now';
+    try {
+      final response = await _dio.post<dynamic>(
+        url,
+        cancelToken: cancelToken,
+        options: Options(
+          validateStatus: (_) => true,
+          sendTimeout: _sendTimeout,
+          receiveTimeout: const Duration(seconds: 60), // Mining can take time
+        ),
+      );
+      final code = response.statusCode ?? 0;
+      if (code == 401 || code == 403) {
+        return const MineNowErr('Your session expired. Please sign in again.');
+      }
+      if (code == 503) {
+        // Server returned 503 with error/descr
+        final body = response.data;
+        if (body is Map) {
+          final error = body['error'];
+          final detail = body['detail'];
+          if (error == 'mine_now_unavailable') {
+            return MineNowErr(
+              detail ?? 'Mine now feature is unavailable right now.',
+            );
+          }
+        }
+        return const MineNowErr('Mine now feature is unavailable right now.');
+      }
+      if (code < 200 || code >= 300) {
+        return MineNowErr(
+          _extractServerMessage(response.data) ??
+              'Server replied with HTTP $code.',
+        );
+      }
+      final body = response.data;
+      if (body is! Map) {
+        return const MineNowErr('Bad response shape from server.');
+      }
+      // Parse outcome field
+      final outcomeRaw = body['outcome'];
+      if (outcomeRaw is! String) {
+        return const MineNowErr('Bad response: missing outcome field.');
+      }
+      final outcome = MineNowOutcome.fromWire(outcomeRaw);
+      return MineNowOk(
+        outcome: outcome,
+        userSafeId: _str(body['user_safe_id']),
+        container: _str(body['container']),
+        detail: _str(body['detail']),
+      );
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) {
+        return const MineNowErr('Request cancelled.');
+      }
+      return MineNowErr(_humanize(e));
+    } catch (e) {
+      return MineNowErr(e.toString());
+    }
+  }
+
   // ─── Parse helpers ────────────────────────────────────────────────
 
   /// Test hook for the pure parser (T-KH-F2 — "v1 parses without
@@ -294,6 +514,8 @@ class KnowledgeHealthService {
       lastWriteIso: _str(raw['last_write_iso']),
       backupCount: _intOrNull(raw['backup_count']),
       newestBackupIso: _str(raw['newest_backup_iso']),
+      // D2.3: v1 response (no installed field) defaults to true for backward compatibility
+      installed: raw.containsKey('installed') ? _boolOrNull(raw['installed']) ?? false : true,
     );
   }
 
@@ -314,6 +536,8 @@ class KnowledgeHealthService {
           _doubleOrNull(raw['last_mine_age_hours']),
       // v2 renamed mining_warning→warning.
       miningWarning: _str(raw['warning']) ?? _str(raw['mining_warning']),
+      // D2.3: v1 response (no installed field) defaults to true for backward compatibility
+      installed: raw.containsKey('installed') ? _boolOrNull(raw['installed']) ?? false : true,
     );
   }
 

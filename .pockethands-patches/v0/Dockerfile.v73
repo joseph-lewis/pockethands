@@ -1,0 +1,49 @@
+# PocketHands overlay image v73 — Knowledge Health + MCP install persistence fixes
+#
+# Build context = /home/claude/openhands-build/current (the vNN-stage flow).
+# Staged sources live under .pockethands-patches/v0/v73-stage/ mirroring the
+# in-image tree.
+#
+#   cd /home/claude/openhands-build/current
+#   TMPDC=$(mktemp -d); echo '{}' > "$TMPDC/config.json"
+#   DOCKER_CONFIG="$TMPDC" docker build -f .pockethands-patches/v0/Dockerfile.v73 \
+#     -t pockethands-openhands:e3d9abf-patches-v73 .
+
+FROM pockethands-openhands:e3d9abf-patches-v72
+
+COPY .pockethands-patches/v0/v73-stage/openhands/app_server/settings/file_settings_store.py \
+     /app/openhands/app_server/settings/file_settings_store.py
+COPY .pockethands-patches/v0/v73-stage/openhands/app_server/settings/file_settings_store.py \
+     /app/.pockethands-patches/v0/openhands/app_server/settings/file_settings_store.py
+
+COPY .pockethands-patches/v0/v73-stage/openhands/server/knowledge_health/router.py \
+     /app/openhands/server/knowledge_health/router.py
+COPY .pockethands-patches/v0/v73-stage/openhands/server/knowledge_health/router.py \
+     /app/.pockethands-patches/v0/openhands/server/knowledge_health/router.py
+
+COPY .pockethands-patches/v0/v73-stage/openhands/server/mcp_catalog/per_user_mining.py \
+     /app/openhands/server/mcp_catalog/per_user_mining.py
+COPY .pockethands-patches/v0/v73-stage/openhands/server/mcp_catalog/per_user_mining.py \
+     /app/.pockethands-patches/v0/openhands/server/mcp_catalog/per_user_mining.py
+
+COPY .pockethands-patches/v0/v73-stage/openhands/server/mcp_catalog/per_user_mining_loop.py \
+     /app/openhands/server/mcp_catalog/per_user_mining_loop.py
+COPY .pockethands-patches/v0/v73-stage/openhands/server/mcp_catalog/per_user_mining_loop.py \
+     /app/.pockethands-patches/v0/openhands/server/mcp_catalog/per_user_mining_loop.py
+
+COPY .pockethands-patches/v0/v73-stage/openhands/server/push/hooks.py \
+     /app/openhands/server/push/hooks.py
+COPY .pockethands-patches/v0/v73-stage/openhands/server/push/hooks.py \
+     /app/.pockethands-patches/v0/openhands/server/push/hooks.py
+
+RUN find /app/openhands/app_server/settings /app/openhands/server/knowledge_health \
+         /app/openhands/server/mcp_catalog /app/openhands/server/push \
+      -maxdepth 1 -name '__pycache__' -type d -prune -exec rm -rf {} + || true
+
+COPY .pockethands-patches/v0/v73-stage/smoke_check_v73.py /tmp/smoke_check_v73.py
+RUN python3 /tmp/smoke_check_v73.py
+
+LABEL pockethands.deploy.version="e3d9abf-patches-v73"
+LABEL pockethands.deploy.date="2026-06-11"
+LABEL pockethands.deploy.batch="knowledge health install-state, mine-now, automine enumeration, and MCP opt-in persistence fixes"
+LABEL version="e3d9abf-patches-v73"
