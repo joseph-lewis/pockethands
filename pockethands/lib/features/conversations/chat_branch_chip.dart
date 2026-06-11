@@ -128,6 +128,25 @@ class _ChatBranchChipState extends ConsumerState<ChatBranchChip> {
   }
 
   Future<void> _onTap() async {
+    // D5.2b: When offline, show a graceful "no network" message instead of the
+    // branch list (which requires a server round-trip to fetch).
+    if (ref.read(connectivityControllerProvider).isOffline) {
+      unawaited(showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        builder: (ctx) => const Padding(
+          padding: EdgeInsets.all(24),
+          child: Row(
+            children: [
+              Icon(Icons.wifi_off_outlined),
+              SizedBox(width: 12),
+              Text('Connect to pick a branch'),
+            ],
+          ),
+        ),
+      ));
+      return;
+    }
     // Issue 9: tapping the branch chip ALWAYS opens the branch picker — it lists
     // every branch the server can see for this repo and lets the user switch.
     // (Previously, when auto-push was OFF the chip deep-linked to Notify

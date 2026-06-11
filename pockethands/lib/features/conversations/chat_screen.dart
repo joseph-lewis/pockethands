@@ -953,6 +953,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// dependency (the first send still recovers via "Restart & continue").
   Future<void> _maybeWarmExistingChat() async {
     if (!mounted) return;
+    // D5.2 (offline break-fix): warming spins up a server-side sandbox, which
+    // is pointless and noisy when the device has no network path. Skip warmup
+    // entirely when offline — recovery-on-send still kicks warmup once the user
+    // is back online and actually sends.
+    if (ref.read(connectivityControllerProvider).isOffline) {
+      debugPrint('[ChatScreen] warm-on-open: offline — skipping warmup for '
+          '${widget.conversationId}');
+      return;
+    }
     final ChatRepoIdentity? identity;
     try {
       identity = await ref

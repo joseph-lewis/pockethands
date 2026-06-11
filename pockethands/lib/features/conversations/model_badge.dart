@@ -359,9 +359,21 @@ class ModelBadge extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(modelBadgeControllerProvider(conversationId));
+    final connectivity = ref.watch(connectivityControllerProvider);
+    final isOnline = connectivity.isOnline;
     final scheme = Theme.of(context).colorScheme;
     final isLocal = s.currentProfile?.kind == ProfileKind.local;
-    final label = s.currentProfileName ?? 'Model';
+    // D5.2a: when offline and no profile cached, show last-used name or "(offline)".
+    final String label;
+    if (s.currentProfileName != null) {
+      label = s.currentProfileName!;
+    } else if (!isOnline) {
+      label = '(offline)';
+    } else {
+      label = 'Model';
+    }
+    // Disable sheet open when offline and no profiles cached yet.
+    final bool canOpenSheet = isOnline || s.profiles.isNotEmpty;
     // Local lane reads with the success-ish tertiary tone + 🟢 glyph so the
     // on-device lane is visually distinct from a ☁️ cloud profile.
     final bg = isLocal ? scheme.tertiaryContainer : scheme.secondaryContainer;
@@ -384,8 +396,8 @@ class ModelBadge extends ConsumerWidget {
           style: TextStyle(color: fg),
         ),
         backgroundColor: bg,
-        tooltip: 'Switch model for this chat',
-        onPressed: () => _openSheet(context, ref),
+        tooltip: canOpenSheet ? 'Switch model for this chat' : 'Offline',
+        onPressed: canOpenSheet ? () => _openSheet(context, ref) : null,
       ),
     );
   }
