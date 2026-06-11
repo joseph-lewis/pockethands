@@ -208,8 +208,10 @@ class IdeChatsService {
   final Dio _dio;
 
   /// `GET /api/v1/ide-chats` — list the caller's synced IDE chats.
+  /// Optionally filter by `repo_key` (e.g. to show chats for a specific project).
   Future<IdeChatsListResult> listChats({
     required String baseUrl,
+    String? repoKey,
     CancelToken? cancelToken,
   }) async {
     final normalized = ApiClient.normalizeBaseUrl(baseUrl);
@@ -217,8 +219,11 @@ class IdeChatsService {
       return const IdeChatsListError('Server URL is not configured.');
     }
     try {
+      final url = repoKey == null || repoKey.isEmpty
+          ? '$normalized/api/v1/ide-chats'
+          : '$normalized/api/v1/ide-chats?repo_key=$repoKey';
       final response = await _dio.get<dynamic>(
-        '$normalized/api/v1/ide-chats',
+        url,
         cancelToken: cancelToken,
         options: Options(
           validateStatus: (_) => true,
@@ -406,6 +411,25 @@ final homeSyncedIdeChatsProvider =
   (ref, baseUrl) async {
     final result =
         await ref.watch(ideChatsServiceProvider).listChats(baseUrl: baseUrl);
+    return switch (result) {
+      IdeChatsListOk(:final chats) => chats,
+      _ => const <IdeChatSummary>[],
+    };
+  },
+);
+
+/// Project-detail provider: synced IDE chats filtered by repo_key.
+/// Used by ProjectDetailScreen to show "Synced IDE chats" section.
+///
+/// Keyed by `(baseUrl, repoKey)`. Fails safe (empty list) on any error.
+/// Per-user isolation enforced server-side via JWT.
+final projectSyncedIdeChatsProvider = FutureProvider.autoDispose
+    .family<List<IdeChatSummary>, ({String baseUrl, String repoKey})>(
+  (ref, params) async {
+    final result = await ref.watch(ideChatsServiceProvider).listChats(
+          baseUrl: params.baseUrl,
+          repoKey: params.repoKey,
+        );
     return switch (result) {
       IdeChatsListOk(:final chats) => chats,
       _ => const <IdeChatSummary>[],

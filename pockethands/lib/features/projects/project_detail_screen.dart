@@ -32,6 +32,9 @@ import '../../core/server/server_config.dart';
 import '../apk_install/install_app_bar_action.dart';
 import '../conversations/chat_screen.dart';
 import '../conversations/new_chat/new_chat_screen.dart';
+import '../conversations/repo_identity.dart';
+import '../ide_chats/external_ide_chat_screen.dart';
+import '../ide_chats/ide_chats_service.dart';
 import '../local_models/offline_toggle_tile.dart';
 import '../settings/project_settings/project_settings_screen.dart';
 import 'app_conversation.dart';
@@ -161,8 +164,19 @@ class ProjectDetailScreen extends ConsumerWidget {
   }
 
   Widget _renderOk(List<AppConversation> items) {
-    if (items.isEmpty) return const _ChatsEmpty();
-    return _ChatsList(items: items, fullName: fullName);
+    // Compute the repo_key for filtering IDE chats.
+    final repoIdentity = deriveRepoIdentityFromSelected(
+      selectedRepository: fullName,
+      gitProvider: gitProvider,
+    );
+    final repoKey = repoIdentity?.repoKey;
+
+    if (items.isEmpty && repoKey == null) return const _ChatsEmpty();
+    return _ChatsAndSyncedIdeChats(
+      items: items,
+      fullName: fullName,
+      repoKey: repoKey,
+    );
   }
 }
 
@@ -196,8 +210,12 @@ List<AppConversation> filterChatsForProject(
   ];
 }
 
-class _ChatsList extends ConsumerWidget {
-  const _ChatsList({required this.items, required this.fullName});
+class _ChatsAndSyncedIdeChats extends ConsumerWidget {
+  const _ChatsAndSyncedIdeChats({
+    required this.items,
+    required this.fullName,
+    this.repoKey,
+  });
   final List<AppConversation> items;
 
   /// `owner/repo` — threaded through so the per-row "Delete chat" menu
@@ -205,38 +223,58 @@ class _ChatsList extends ConsumerWidget {
   /// and invalidate it after a successful delete.
   final String fullName;
 
+  /// Repo key for filtering synced IDE chats. null when repo not resolvable.
+  final String? repoKey;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final now = ref.watch(projectDetailNowProvider).call();
-    return ListView.separated(
-      // Always-scrollable so RefreshIndicator engages even for short
-      // lists (mirrors ProjectListScreen).
+    final baseUrl = ref.watch(serverConfigProvider).baseUrl;
+
+    // Build the app conversations list.
+    final appChatsList = items.isEmpty
+        ? const SizedBox.shrink()
+        : ListView.separated(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemBuilder: (context, i) {
+              final conv = items[i];
+              return ListTile(
+                key: ValueKey('chat-row-${conv.id}'),
+                leading: _StatusDot(status: conv.status),
+                title: Text(
+                  conv.title,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: _ChatRowSubtitle(conv: conv, now: now),
+                trailing: _ProjectChatRowMenu(conv: conv, fullName: fullName),
+                onTap: () {
+                  GoRouter.of(context).pushNamed(
+                    ChatScreen.routeName,
+                    pathParameters: {'id': conv.id},
+                  );
+                },
+              );
+            },
+            separatorBuilder: (_, _) => const Divider(height: 1),
+            itemCount: items.length,
+          );
+
+    // Build synced IDE chats section if repo_key is available.
+    final syncedChatsSection = repoKey == null
+        ? const SizedBox.shrink()
+        : _SyncedIdeChatsList(
+            baseUrl: baseUrl,
+            repoKey: repoKey!,
+          );
+
+    return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      itemBuilder: (context, i) {
-        final conv = items[i];
-        return ListTile(
-          key: ValueKey('chat-row-${conv.id}'),
-          leading: _StatusDot(status: conv.status),
-          title: Text(
-            conv.title,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-          subtitle: _ChatRowSubtitle(conv: conv, now: now),
-          trailing: _ProjectChatRowMenu(conv: conv, fullName: fullName),
-          onTap: () {
-            // Navigate to the ChatScreen — the conversation id is
-            // opaque so we can use it directly as the path parameter
-            // (ChatScreen.routePath is `/conversations/:id`).
-            GoRouter.of(context).pushNamed(
-              ChatScreen.routeName,
-              pathParameters: {'id': conv.id},
-            );
-          },
-        );
-      },
-      separatorBuilder: (_, _) => const Divider(height: 1),
-      itemCount: items.length,
+      children: [
+        appChatsList,
+        syncedChatsSection,
+      ],
     );
   }
 }
@@ -463,6 +501,79 @@ String _relativeTime(DateTime when, DateTime now) {
   final m = when.month.toString().padLeft(2, '0');
   final d = when.day.toString().padLeft(2, '0');
   return '$y-$m-$d';
+}
+
+/// Synced IDE chats section for a project (filtered by repo_key).
+/// Renders nothing (empty) when there are no synced chats for this repo,
+/// or when the fetch fails/is unauthorized (fail-safe, non-blocking).
+class _SyncedIdeChatsList extends ConsumerWidget {
+  const _SyncedIdeChatsList({
+    required this.baseUrl,
+    required this.repoKey,
+  });
+
+  final String baseUrl;
+  final String repoKey;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final async = ref.watch(
+      projectSyncedIdeChatsProvider((baseUrl: baseUrl, repoKey: repoKey)),
+    );
+
+    return async.when(
+      loading: () => const SizedBox.shrink(),
+      error: (_, _) => const SizedBox.shrink(),
+      data: (chats) {
+        if (chats.isEmpty) return const SizedBox.shrink();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Text(
+                'Synced IDE chats',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            ),
+            ListView.separated(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemBuilder: (context, i) {
+                final chat = chats[i];
+                return ListTile(
+                  key: Key('synced-ide-chat-row-${chat.externalChatId}'),
+                  leading: const Icon(Icons.forum_outlined),
+                  title: Text(
+                    chat.title?.trim().isNotEmpty == true
+                        ? chat.title!
+                        : 'IDE chat',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text(
+                    chat.messageCount > 0
+                        ? '${chat.messageCount} message${chat.messageCount == 1 ? '' : 's'}'
+                        : 'No messages',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    GoRouter.of(context).pushNamed(
+                      ExternalIdeChatScreen.routeName,
+                      pathParameters: {'id': chat.externalChatId},
+                    );
+                  },
+                );
+              },
+              separatorBuilder: (_, _) => const Divider(height: 1),
+              itemCount: chats.length,
+            ),
+          ],
+        );
+      },
+    );
+  }
 }
 
 class _ChatsLoading extends StatelessWidget {
