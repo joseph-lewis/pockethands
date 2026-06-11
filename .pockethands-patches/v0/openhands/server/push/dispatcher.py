@@ -318,26 +318,59 @@ def _source_label(source: Optional[str]) -> Optional[str]:
         return None
     return _fallback_source_label(source)
 
+# Max display length for a project / chat name folded into the title or body.
+# Mirrors the Flutter client's ``kNotificationNameMaxLen`` so the background
+# (OS-drawn) and foreground (client-drawn) truncation are byte-identical.
+_NOTIFICATION_NAME_MAX_LEN = 40
+
+
+def _truncate_notification_name(name: Optional[str]) -> Optional[str]:
+    """Trim + cap a project / chat name, appending ``…`` when truncated.
+
+    Mirrors the Flutter client's ``truncateNotificationName``. Returns ``None``
+    for a blank/whitespace name so an empty segment never folds into the
+    title/body.
+    """
+    if not name:
+        return None
+    n = name.strip()
+    if not n:
+        return None
+    if len(n) <= _NOTIFICATION_NAME_MAX_LEN:
+        return n
+    # Reserve one char for the ellipsis so the result length equals the cap.
+    return n[: _NOTIFICATION_NAME_MAX_LEN - 1] + "\u2026"
+
+
 def _decorated_title(
     kind: str,
     title: str,
     *,
     source: Optional[str] = None,
     autopilot: bool = False,
+    project: Optional[str] = None,
 ) -> str:
-    """Build the OS-rendered tray title: ``<emoji> <label> · Autopilot — <title>``.
+    """Build the OS-rendered tray title: ``<emoji> <label> · <project> · Autopilot — <title>``.
 
     Mirrors the Flutter client's ``decorateNotificationTitle`` so the
     background (OS-drawn) and foreground (client-drawn) titles are identical.
-    Order: status emoji → source label → Autopilot flag → em-dash → raw title.
-    Any empty segment is omitted. Idempotent on the emoji (won't double it if a
+    Order: status emoji → source label → project → Autopilot flag → em-dash →
+    raw title. Any empty segment is omitted. The project segment is suppressed
+    for autopilot pushes (which already carry a loop-tool label in the title),
+    exactly like the client. Idempotent on the emoji (won't double it if a
     caller pre-decorated). Unknown ``kind`` falls through without an emoji.
     """
     emoji = _STATUS_EMOJI.get(kind)
     label = _source_label(source)
+    # Mirror the client: project is folded into the title for IDE/funnel pushes
+    # (Cursor/Claude/GoCode), but NOT for autopilot pushes (Ralph/Homer), whose
+    # title already reads "<tool> · Autopilot — …".
+    project_label = None if autopilot else _truncate_notification_name(project)
     prefix_parts: list[str] = []
     if label:
         prefix_parts.append(label)
+    if project_label:
+        prefix_parts.append(project_label)
     if autopilot:
         prefix_parts.append("Autopilot")
     prefix = " · ".join(prefix_parts)
@@ -362,6 +395,31 @@ def _decorated_title(
     if not base:
         return emoji_s
     return f"{emoji_s} {base}".strip() if emoji_s else base
+
+def _decorated_body(
+    raw_body: Optional[str],
+    *,
+    project: Optional[str] = None,
+    chat: Optional[str] = None,
+) -> Optional[str]:
+    """Fold project (+ optional chat/PRD-title) into the OS-rendered body.
+
+    Mirrors the Flutter client's ``decorateNotificationBody`` so a BACKGROUNDED
+    phone shows ``<project> · <body>`` or ``<project> › <chat> · <body>``,
+    matching the foreground client render. When both project and chat are
+    absent the raw body is returned unchanged (legacy pushes unaffected).
+    """
+    base = raw_body.strip() if raw_body and raw_body.strip() else None
+    proj = _truncate_notification_name(project)
+    conv = _truncate_notification_name(chat)
+    context_parts = [p for p in (proj, conv) if p]
+    if not context_parts:
+        return base
+    context = " \u203a ".join(context_parts)
+    if base is None:
+        return context
+    return f"{context} \u00b7 {base}"
+
 
 def _emoji_prefixed_title(kind: str, title: str) -> str:
     """Back-compat shim: emoji-only decoration (no source label).
@@ -625,11 +683,20 @@ def build_payload(
             # raw data.title above stays undecorated for the client's own path.
             src = (data_extra or {}).get("source")
             autopilot = (data_extra or {}).get("autopilot") == "true"
+            project = (data_extra or {}).get("project")
             notification["title"] = _decorated_title(
-                kind, title, source=src, autopilot=autopilot
+                kind, title, source=src, autopilot=autopilot, project=project
             )
         if body is not None:
-            notification["body"] = body
+            # Decorate the OS-rendered body the same way the Flutter client does
+            # on the foreground path (decorateNotificationBody): fold the project
+            # (and chat/PRD-title when present) in front of the copy so a
+            # backgrounded phone push names WHICH project/chat finished.
+            chat = (data_extra or {}).get("chat")
+            project = (data_extra or {}).get("project")
+            notification["body"] = _decorated_body(
+                body, project=project, chat=chat
+            ) or body
         message["notification"] = notification
 
         # Branded "rising bubble" sound (Custom Global Notification Sound PRD

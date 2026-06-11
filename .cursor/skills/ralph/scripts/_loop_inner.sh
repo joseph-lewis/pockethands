@@ -91,7 +91,12 @@ push_notify_local() {
   case "$event" in
     ralph_completed) kind="loop_completed"; title="Autopilot finished" ;;
     ralph_halted)    kind="loop_halted";    title="Autopilot paused — needs you" ;;
-    ralph_question)  kind="loop_halted";    title="Autopilot has a question" ;;
+    # ralph_question is intentionally NOT pushed: an oracle-answerable question
+    # is auto-resolved with no human action, so it must stay silent. A question
+    # the human truly has to answer is re-emitted as ralph_halted (which DOES
+    # push) from the user-blocking branch. Mapping it to loop_halted here was the
+    # bug that pushed "Autopilot has a question" for every oracle-answerable Q.
+    ralph_question)  return 0 ;;
     ralph_waiting)   kind="loop_halted";    title="Autopilot waiting (will auto-resume)" ;;
     *)               return 0 ;;  # ralph_advanced + anything else: no local push
   esac
@@ -1738,7 +1743,13 @@ EOF
       fi
       ;;
     ${PFX_UC}_QUESTION)
-      push_notify ralph_question "iter $iter raised a question (needs a human or oracle)" 2>/dev/null || true
+      # NOTE: no notification is fired here. A raised question is classified
+      # below into one of: testing-deferral (auto-advance, silent), oracle-
+      # answerable (auto-answered, silent), or genuinely user-blocking. Only the
+      # last case warrants a phone push — so the push now lives in the
+      # user-blocking halt branch below (a human truly has to act). This avoids
+      # the prior behaviour where EVERY question (including ones the oracle was
+      # about to auto-answer) pushed "Autopilot has a question" to the phone.
       # Increment questions counter, run the oracle, then continue the loop.
       qcount="$(json_get "$STATE" questions_raised)"
       [[ -z "$qcount" || "$qcount" == "null" ]] && qcount=0
@@ -1823,6 +1834,12 @@ EOF
         warn "  ⏸ iter $iter raised a USER-BLOCKING question. Halting loop."
         warn "     Question: $newest_pending_q"
         warn "     Resolve the blocker, then restart with: bash ~/.cursor/skills/${PFX}/scripts/${PFX}_run.sh --unlimited"
+        # ONLY now do we push to the phone: the oracle cannot resolve this and a
+        # human must act. ralph_halted is push-worthy (server gate + local map),
+        # so this is the single notification the user gets for a question.
+        _q_summary="$(grep -E '^question:' "$newest_pending_q" 2>/dev/null | head -1 | sed 's/^question:[[:space:]]*//' | cut -c1-140 || true)"
+        [[ -z "$_q_summary" ]] && _q_summary="iter $iter needs your input to continue"
+        push_notify ralph_halted "$_q_summary" 2>/dev/null || true
         json_set "$STATE" "status" "awaiting_human"
         json_set "$STATE" "blocked_on_question" "\"$newest_pending_q\""
         break

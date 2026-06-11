@@ -442,12 +442,22 @@ src = insert_after(
     "paused_max_failures -> ralph_halted",
 )
 
-# (d) question raised. Anchor: the ${PFX_UC}_QUESTION case arm.
+# (d) question raised. We deliberately do NOT push on every question — an
+# oracle-answerable question is auto-resolved with no human action and must stay
+# silent. Only a genuinely user-blocking question (the loop halts awaiting a
+# human) warrants a phone push, so we inject a ralph_halted push INTO the
+# user-blocking halt branch instead. Anchor: the awaiting_human status write in
+# that branch. (Pre-2026-06-12 this injected an unconditional ralph_question
+# push at the case-arm top, which pushed "Autopilot has a question" for every
+# oracle-answerable question — the bug this fixes.)
 src = insert_after(
     src,
-    '    ${PFX_UC}_QUESTION)\n',
-    '      push_notify ralph_question "iter $iter raised a question (needs a human or oracle)" 2>/dev/null || true\n',
-    "QUESTION -> ralph_question",
+    '        json_set "$STATE" "status" "awaiting_human"\n'
+    '        json_set "$STATE" "blocked_on_question" "\\"$newest_pending_q\\""\n',
+    '        _q_summary="$(grep -E \'^question:\' "$newest_pending_q" 2>/dev/null | head -1 | sed \'s/^question:[[:space:]]*//\' | cut -c1-140 || true)"\n'
+    '        [[ -z "$_q_summary" ]] && _q_summary="iter $iter needs your input to continue"\n'
+    '        push_notify ralph_halted "$_q_summary" 2>/dev/null || true\n',
+    "QUESTION user-blocking -> ralph_halted",
 )
 
 # ---------------------------------------------------------------------------

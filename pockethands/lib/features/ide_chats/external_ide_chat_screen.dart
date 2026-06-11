@@ -16,6 +16,7 @@ import '../projects/git_repositories_service.dart';
 import '../projects/repository.dart';
 import '../settings/linked_providers/linked_providers_controller.dart';
 import 'continue_in_gocode.dart';
+import 'ide_chats_list_screen.dart';
 import 'ide_chats_service.dart';
 
 class ExternalIdeChatScreen extends ConsumerStatefulWidget {
@@ -247,10 +248,20 @@ class _ExternalIdeChatScreenState extends ConsumerState<ExternalIdeChatScreen> {
     String sourceLabel,
   ) {
     if (result is IdeChatDetailNotFound) {
+      // The deep-link points at a synced chat that isn't in your library. The
+      // usual cause is timing: the notification fired before the companion
+      // `@trygocode/sync` finished uploading this turn (or sync is off / not
+      // installed for that machine). Rather than dead-end, offer a Retry (works
+      // once the upload lands) and a path to the full synced-chat list.
       return _Centered(
-        icon: Icons.search_off,
-        title: 'Chat not found',
-        body: 'This synced chat is no longer available.',
+        icon: Icons.cloud_off,
+        title: 'Chat hasn\u2019t synced yet',
+        body: 'This chat isn\u2019t in your synced library yet. It may still be '
+            'uploading from your computer, or sync isn\u2019t enabled for that '
+            'machine. Tap Retry in a moment, or browse your synced chats.',
+        onRetry: _load,
+        secondaryLabel: 'View synced chats',
+        onSecondary: () => context.goNamed(IdeChatsListScreen.routeName),
       );
     }
     if (result is IdeChatDetailError) {
@@ -945,12 +956,16 @@ class _Centered extends StatelessWidget {
     required this.title,
     required this.body,
     this.onRetry,
+    this.secondaryLabel,
+    this.onSecondary,
   });
 
   final IconData icon;
   final String title;
   final String body;
   final VoidCallback? onRetry;
+  final String? secondaryLabel;
+  final VoidCallback? onSecondary;
 
   @override
   Widget build(BuildContext context) {
@@ -973,6 +988,10 @@ class _Centered extends StatelessWidget {
             if (onRetry != null) ...[
               const SizedBox(height: 16),
               FilledButton.tonal(onPressed: onRetry, child: const Text('Retry')),
+            ],
+            if (onSecondary != null && secondaryLabel != null) ...[
+              const SizedBox(height: 8),
+              TextButton(onPressed: onSecondary, child: Text(secondaryLabel!)),
             ],
           ],
         ),
