@@ -4596,6 +4596,480 @@ class LocalEventsCompanion extends UpdateCompanion<LocalEvent> {
   }
 }
 
+class $InstalledTargetsTable extends InstalledTargets
+    with TableInfo<$InstalledTargetsTable, InstalledTarget> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $InstalledTargetsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _accountIdMeta =
+      const VerificationMeta('accountId');
+  @override
+  late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
+      'account_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _repoFullNameMeta =
+      const VerificationMeta('repoFullName');
+  @override
+  late final GeneratedColumn<String> repoFullName = GeneratedColumn<String>(
+      'repo_full_name', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _targetMeta = const VerificationMeta('target');
+  @override
+  late final GeneratedColumn<String> target = GeneratedColumn<String>(
+      'target', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _slugMeta = const VerificationMeta('slug');
+  @override
+  late final GeneratedColumn<String> slug = GeneratedColumn<String>(
+      'slug', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _urlMeta = const VerificationMeta('url');
+  @override
+  late final GeneratedColumn<String> url = GeneratedColumn<String>(
+      'url', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _packageIdMeta =
+      const VerificationMeta('packageId');
+  @override
+  late final GeneratedColumn<String> packageId = GeneratedColumn<String>(
+      'package_id', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _lastDeployedAtMeta =
+      const VerificationMeta('lastDeployedAt');
+  @override
+  late final GeneratedColumn<DateTime> lastDeployedAt =
+      GeneratedColumn<DateTime>('last_deployed_at', aliasedName, true,
+          type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  static const VerificationMeta _expiresAtMeta =
+      const VerificationMeta('expiresAt');
+  @override
+  late final GeneratedColumn<DateTime> expiresAt = GeneratedColumn<DateTime>(
+      'expires_at', aliasedName, true,
+      type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+      'status', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('live'));
+  @override
+  List<GeneratedColumn> get $columns => [
+        accountId,
+        repoFullName,
+        target,
+        slug,
+        url,
+        packageId,
+        lastDeployedAt,
+        expiresAt,
+        status
+      ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'installed_targets';
+  @override
+  VerificationContext validateIntegrity(Insertable<InstalledTarget> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('account_id')) {
+      context.handle(_accountIdMeta,
+          accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta));
+    } else if (isInserting) {
+      context.missing(_accountIdMeta);
+    }
+    if (data.containsKey('repo_full_name')) {
+      context.handle(
+          _repoFullNameMeta,
+          repoFullName.isAcceptableOrUnknown(
+              data['repo_full_name']!, _repoFullNameMeta));
+    } else if (isInserting) {
+      context.missing(_repoFullNameMeta);
+    }
+    if (data.containsKey('target')) {
+      context.handle(_targetMeta,
+          target.isAcceptableOrUnknown(data['target']!, _targetMeta));
+    } else if (isInserting) {
+      context.missing(_targetMeta);
+    }
+    if (data.containsKey('slug')) {
+      context.handle(
+          _slugMeta, slug.isAcceptableOrUnknown(data['slug']!, _slugMeta));
+    }
+    if (data.containsKey('url')) {
+      context.handle(
+          _urlMeta, url.isAcceptableOrUnknown(data['url']!, _urlMeta));
+    }
+    if (data.containsKey('package_id')) {
+      context.handle(_packageIdMeta,
+          packageId.isAcceptableOrUnknown(data['package_id']!, _packageIdMeta));
+    }
+    if (data.containsKey('last_deployed_at')) {
+      context.handle(
+          _lastDeployedAtMeta,
+          lastDeployedAt.isAcceptableOrUnknown(
+              data['last_deployed_at']!, _lastDeployedAtMeta));
+    }
+    if (data.containsKey('expires_at')) {
+      context.handle(_expiresAtMeta,
+          expiresAt.isAcceptableOrUnknown(data['expires_at']!, _expiresAtMeta));
+    }
+    if (data.containsKey('status')) {
+      context.handle(_statusMeta,
+          status.isAcceptableOrUnknown(data['status']!, _statusMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {accountId, repoFullName, target};
+  @override
+  InstalledTarget map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return InstalledTarget(
+      accountId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}account_id'])!,
+      repoFullName: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}repo_full_name'])!,
+      target: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}target'])!,
+      slug: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}slug']),
+      url: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}url']),
+      packageId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}package_id']),
+      lastDeployedAt: attachedDatabase.typeMapping.read(
+          DriftSqlType.dateTime, data['${effectivePrefix}last_deployed_at']),
+      expiresAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}expires_at']),
+      status: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}status'])!,
+    );
+  }
+
+  @override
+  $InstalledTargetsTable createAlias(String alias) {
+    return $InstalledTargetsTable(attachedDatabase, alias);
+  }
+}
+
+class InstalledTarget extends DataClass implements Insertable<InstalledTarget> {
+  final String accountId;
+  final String repoFullName;
+  final String target;
+  final String? slug;
+  final String? url;
+  final String? packageId;
+  final DateTime? lastDeployedAt;
+  final DateTime? expiresAt;
+  final String status;
+  const InstalledTarget(
+      {required this.accountId,
+      required this.repoFullName,
+      required this.target,
+      this.slug,
+      this.url,
+      this.packageId,
+      this.lastDeployedAt,
+      this.expiresAt,
+      required this.status});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['account_id'] = Variable<String>(accountId);
+    map['repo_full_name'] = Variable<String>(repoFullName);
+    map['target'] = Variable<String>(target);
+    if (!nullToAbsent || slug != null) {
+      map['slug'] = Variable<String>(slug);
+    }
+    if (!nullToAbsent || url != null) {
+      map['url'] = Variable<String>(url);
+    }
+    if (!nullToAbsent || packageId != null) {
+      map['package_id'] = Variable<String>(packageId);
+    }
+    if (!nullToAbsent || lastDeployedAt != null) {
+      map['last_deployed_at'] = Variable<DateTime>(lastDeployedAt);
+    }
+    if (!nullToAbsent || expiresAt != null) {
+      map['expires_at'] = Variable<DateTime>(expiresAt);
+    }
+    map['status'] = Variable<String>(status);
+    return map;
+  }
+
+  InstalledTargetsCompanion toCompanion(bool nullToAbsent) {
+    return InstalledTargetsCompanion(
+      accountId: Value(accountId),
+      repoFullName: Value(repoFullName),
+      target: Value(target),
+      slug: slug == null && nullToAbsent ? const Value.absent() : Value(slug),
+      url: url == null && nullToAbsent ? const Value.absent() : Value(url),
+      packageId: packageId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(packageId),
+      lastDeployedAt: lastDeployedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastDeployedAt),
+      expiresAt: expiresAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(expiresAt),
+      status: Value(status),
+    );
+  }
+
+  factory InstalledTarget.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return InstalledTarget(
+      accountId: serializer.fromJson<String>(json['accountId']),
+      repoFullName: serializer.fromJson<String>(json['repoFullName']),
+      target: serializer.fromJson<String>(json['target']),
+      slug: serializer.fromJson<String?>(json['slug']),
+      url: serializer.fromJson<String?>(json['url']),
+      packageId: serializer.fromJson<String?>(json['packageId']),
+      lastDeployedAt: serializer.fromJson<DateTime?>(json['lastDeployedAt']),
+      expiresAt: serializer.fromJson<DateTime?>(json['expiresAt']),
+      status: serializer.fromJson<String>(json['status']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'accountId': serializer.toJson<String>(accountId),
+      'repoFullName': serializer.toJson<String>(repoFullName),
+      'target': serializer.toJson<String>(target),
+      'slug': serializer.toJson<String?>(slug),
+      'url': serializer.toJson<String?>(url),
+      'packageId': serializer.toJson<String?>(packageId),
+      'lastDeployedAt': serializer.toJson<DateTime?>(lastDeployedAt),
+      'expiresAt': serializer.toJson<DateTime?>(expiresAt),
+      'status': serializer.toJson<String>(status),
+    };
+  }
+
+  InstalledTarget copyWith(
+          {String? accountId,
+          String? repoFullName,
+          String? target,
+          Value<String?> slug = const Value.absent(),
+          Value<String?> url = const Value.absent(),
+          Value<String?> packageId = const Value.absent(),
+          Value<DateTime?> lastDeployedAt = const Value.absent(),
+          Value<DateTime?> expiresAt = const Value.absent(),
+          String? status}) =>
+      InstalledTarget(
+        accountId: accountId ?? this.accountId,
+        repoFullName: repoFullName ?? this.repoFullName,
+        target: target ?? this.target,
+        slug: slug.present ? slug.value : this.slug,
+        url: url.present ? url.value : this.url,
+        packageId: packageId.present ? packageId.value : this.packageId,
+        lastDeployedAt:
+            lastDeployedAt.present ? lastDeployedAt.value : this.lastDeployedAt,
+        expiresAt: expiresAt.present ? expiresAt.value : this.expiresAt,
+        status: status ?? this.status,
+      );
+  InstalledTarget copyWithCompanion(InstalledTargetsCompanion data) {
+    return InstalledTarget(
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
+      repoFullName: data.repoFullName.present
+          ? data.repoFullName.value
+          : this.repoFullName,
+      target: data.target.present ? data.target.value : this.target,
+      slug: data.slug.present ? data.slug.value : this.slug,
+      url: data.url.present ? data.url.value : this.url,
+      packageId: data.packageId.present ? data.packageId.value : this.packageId,
+      lastDeployedAt: data.lastDeployedAt.present
+          ? data.lastDeployedAt.value
+          : this.lastDeployedAt,
+      expiresAt: data.expiresAt.present ? data.expiresAt.value : this.expiresAt,
+      status: data.status.present ? data.status.value : this.status,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('InstalledTarget(')
+          ..write('accountId: $accountId, ')
+          ..write('repoFullName: $repoFullName, ')
+          ..write('target: $target, ')
+          ..write('slug: $slug, ')
+          ..write('url: $url, ')
+          ..write('packageId: $packageId, ')
+          ..write('lastDeployedAt: $lastDeployedAt, ')
+          ..write('expiresAt: $expiresAt, ')
+          ..write('status: $status')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(accountId, repoFullName, target, slug, url,
+      packageId, lastDeployedAt, expiresAt, status);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is InstalledTarget &&
+          other.accountId == this.accountId &&
+          other.repoFullName == this.repoFullName &&
+          other.target == this.target &&
+          other.slug == this.slug &&
+          other.url == this.url &&
+          other.packageId == this.packageId &&
+          other.lastDeployedAt == this.lastDeployedAt &&
+          other.expiresAt == this.expiresAt &&
+          other.status == this.status);
+}
+
+class InstalledTargetsCompanion extends UpdateCompanion<InstalledTarget> {
+  final Value<String> accountId;
+  final Value<String> repoFullName;
+  final Value<String> target;
+  final Value<String?> slug;
+  final Value<String?> url;
+  final Value<String?> packageId;
+  final Value<DateTime?> lastDeployedAt;
+  final Value<DateTime?> expiresAt;
+  final Value<String> status;
+  final Value<int> rowid;
+  const InstalledTargetsCompanion({
+    this.accountId = const Value.absent(),
+    this.repoFullName = const Value.absent(),
+    this.target = const Value.absent(),
+    this.slug = const Value.absent(),
+    this.url = const Value.absent(),
+    this.packageId = const Value.absent(),
+    this.lastDeployedAt = const Value.absent(),
+    this.expiresAt = const Value.absent(),
+    this.status = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  InstalledTargetsCompanion.insert({
+    required String accountId,
+    required String repoFullName,
+    required String target,
+    this.slug = const Value.absent(),
+    this.url = const Value.absent(),
+    this.packageId = const Value.absent(),
+    this.lastDeployedAt = const Value.absent(),
+    this.expiresAt = const Value.absent(),
+    this.status = const Value.absent(),
+    this.rowid = const Value.absent(),
+  })  : accountId = Value(accountId),
+        repoFullName = Value(repoFullName),
+        target = Value(target);
+  static Insertable<InstalledTarget> custom({
+    Expression<String>? accountId,
+    Expression<String>? repoFullName,
+    Expression<String>? target,
+    Expression<String>? slug,
+    Expression<String>? url,
+    Expression<String>? packageId,
+    Expression<DateTime>? lastDeployedAt,
+    Expression<DateTime>? expiresAt,
+    Expression<String>? status,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (accountId != null) 'account_id': accountId,
+      if (repoFullName != null) 'repo_full_name': repoFullName,
+      if (target != null) 'target': target,
+      if (slug != null) 'slug': slug,
+      if (url != null) 'url': url,
+      if (packageId != null) 'package_id': packageId,
+      if (lastDeployedAt != null) 'last_deployed_at': lastDeployedAt,
+      if (expiresAt != null) 'expires_at': expiresAt,
+      if (status != null) 'status': status,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  InstalledTargetsCompanion copyWith(
+      {Value<String>? accountId,
+      Value<String>? repoFullName,
+      Value<String>? target,
+      Value<String?>? slug,
+      Value<String?>? url,
+      Value<String?>? packageId,
+      Value<DateTime?>? lastDeployedAt,
+      Value<DateTime?>? expiresAt,
+      Value<String>? status,
+      Value<int>? rowid}) {
+    return InstalledTargetsCompanion(
+      accountId: accountId ?? this.accountId,
+      repoFullName: repoFullName ?? this.repoFullName,
+      target: target ?? this.target,
+      slug: slug ?? this.slug,
+      url: url ?? this.url,
+      packageId: packageId ?? this.packageId,
+      lastDeployedAt: lastDeployedAt ?? this.lastDeployedAt,
+      expiresAt: expiresAt ?? this.expiresAt,
+      status: status ?? this.status,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (accountId.present) {
+      map['account_id'] = Variable<String>(accountId.value);
+    }
+    if (repoFullName.present) {
+      map['repo_full_name'] = Variable<String>(repoFullName.value);
+    }
+    if (target.present) {
+      map['target'] = Variable<String>(target.value);
+    }
+    if (slug.present) {
+      map['slug'] = Variable<String>(slug.value);
+    }
+    if (url.present) {
+      map['url'] = Variable<String>(url.value);
+    }
+    if (packageId.present) {
+      map['package_id'] = Variable<String>(packageId.value);
+    }
+    if (lastDeployedAt.present) {
+      map['last_deployed_at'] = Variable<DateTime>(lastDeployedAt.value);
+    }
+    if (expiresAt.present) {
+      map['expires_at'] = Variable<DateTime>(expiresAt.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('InstalledTargetsCompanion(')
+          ..write('accountId: $accountId, ')
+          ..write('repoFullName: $repoFullName, ')
+          ..write('target: $target, ')
+          ..write('slug: $slug, ')
+          ..write('url: $url, ')
+          ..write('packageId: $packageId, ')
+          ..write('lastDeployedAt: $lastDeployedAt, ')
+          ..write('expiresAt: $expiresAt, ')
+          ..write('status: $status, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -4618,6 +5092,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $LocalConversationsTable localConversations =
       $LocalConversationsTable(this);
   late final $LocalEventsTable localEvents = $LocalEventsTable(this);
+  late final $InstalledTargetsTable installedTargets =
+      $InstalledTargetsTable(this);
   late final ConversationsDao conversationsDao =
       ConversationsDao(this as AppDatabase);
   late final RepositoriesDao repositoriesDao =
@@ -4636,6 +5112,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       LocalConversationsDao(this as AppDatabase);
   late final LocalEventsDao localEventsDao =
       LocalEventsDao(this as AppDatabase);
+  late final InstalledTargetsDao installedTargetsDao =
+      InstalledTargetsDao(this as AppDatabase);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -4653,7 +5131,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         offlineProjects,
         offlineEditRepos,
         localConversations,
-        localEvents
+        localEvents,
+        installedTargets
       ];
 }
 
@@ -7115,6 +7594,243 @@ typedef $$LocalEventsTableProcessedTableManager = ProcessedTableManager<
     (LocalEvent, BaseReferences<_$AppDatabase, $LocalEventsTable, LocalEvent>),
     LocalEvent,
     PrefetchHooks Function()>;
+typedef $$InstalledTargetsTableCreateCompanionBuilder
+    = InstalledTargetsCompanion Function({
+  required String accountId,
+  required String repoFullName,
+  required String target,
+  Value<String?> slug,
+  Value<String?> url,
+  Value<String?> packageId,
+  Value<DateTime?> lastDeployedAt,
+  Value<DateTime?> expiresAt,
+  Value<String> status,
+  Value<int> rowid,
+});
+typedef $$InstalledTargetsTableUpdateCompanionBuilder
+    = InstalledTargetsCompanion Function({
+  Value<String> accountId,
+  Value<String> repoFullName,
+  Value<String> target,
+  Value<String?> slug,
+  Value<String?> url,
+  Value<String?> packageId,
+  Value<DateTime?> lastDeployedAt,
+  Value<DateTime?> expiresAt,
+  Value<String> status,
+  Value<int> rowid,
+});
+
+class $$InstalledTargetsTableFilterComposer
+    extends Composer<_$AppDatabase, $InstalledTargetsTable> {
+  $$InstalledTargetsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get accountId => $composableBuilder(
+      column: $table.accountId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get repoFullName => $composableBuilder(
+      column: $table.repoFullName, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get target => $composableBuilder(
+      column: $table.target, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get slug => $composableBuilder(
+      column: $table.slug, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get url => $composableBuilder(
+      column: $table.url, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get packageId => $composableBuilder(
+      column: $table.packageId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get lastDeployedAt => $composableBuilder(
+      column: $table.lastDeployedAt,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get expiresAt => $composableBuilder(
+      column: $table.expiresAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get status => $composableBuilder(
+      column: $table.status, builder: (column) => ColumnFilters(column));
+}
+
+class $$InstalledTargetsTableOrderingComposer
+    extends Composer<_$AppDatabase, $InstalledTargetsTable> {
+  $$InstalledTargetsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get accountId => $composableBuilder(
+      column: $table.accountId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get repoFullName => $composableBuilder(
+      column: $table.repoFullName,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get target => $composableBuilder(
+      column: $table.target, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get slug => $composableBuilder(
+      column: $table.slug, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get url => $composableBuilder(
+      column: $table.url, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get packageId => $composableBuilder(
+      column: $table.packageId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get lastDeployedAt => $composableBuilder(
+      column: $table.lastDeployedAt,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get expiresAt => $composableBuilder(
+      column: $table.expiresAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get status => $composableBuilder(
+      column: $table.status, builder: (column) => ColumnOrderings(column));
+}
+
+class $$InstalledTargetsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $InstalledTargetsTable> {
+  $$InstalledTargetsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
+
+  GeneratedColumn<String> get repoFullName => $composableBuilder(
+      column: $table.repoFullName, builder: (column) => column);
+
+  GeneratedColumn<String> get target =>
+      $composableBuilder(column: $table.target, builder: (column) => column);
+
+  GeneratedColumn<String> get slug =>
+      $composableBuilder(column: $table.slug, builder: (column) => column);
+
+  GeneratedColumn<String> get url =>
+      $composableBuilder(column: $table.url, builder: (column) => column);
+
+  GeneratedColumn<String> get packageId =>
+      $composableBuilder(column: $table.packageId, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get lastDeployedAt => $composableBuilder(
+      column: $table.lastDeployedAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get expiresAt =>
+      $composableBuilder(column: $table.expiresAt, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+}
+
+class $$InstalledTargetsTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $InstalledTargetsTable,
+    InstalledTarget,
+    $$InstalledTargetsTableFilterComposer,
+    $$InstalledTargetsTableOrderingComposer,
+    $$InstalledTargetsTableAnnotationComposer,
+    $$InstalledTargetsTableCreateCompanionBuilder,
+    $$InstalledTargetsTableUpdateCompanionBuilder,
+    (
+      InstalledTarget,
+      BaseReferences<_$AppDatabase, $InstalledTargetsTable, InstalledTarget>
+    ),
+    InstalledTarget,
+    PrefetchHooks Function()> {
+  $$InstalledTargetsTableTableManager(
+      _$AppDatabase db, $InstalledTargetsTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$InstalledTargetsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$InstalledTargetsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$InstalledTargetsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> accountId = const Value.absent(),
+            Value<String> repoFullName = const Value.absent(),
+            Value<String> target = const Value.absent(),
+            Value<String?> slug = const Value.absent(),
+            Value<String?> url = const Value.absent(),
+            Value<String?> packageId = const Value.absent(),
+            Value<DateTime?> lastDeployedAt = const Value.absent(),
+            Value<DateTime?> expiresAt = const Value.absent(),
+            Value<String> status = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              InstalledTargetsCompanion(
+            accountId: accountId,
+            repoFullName: repoFullName,
+            target: target,
+            slug: slug,
+            url: url,
+            packageId: packageId,
+            lastDeployedAt: lastDeployedAt,
+            expiresAt: expiresAt,
+            status: status,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String accountId,
+            required String repoFullName,
+            required String target,
+            Value<String?> slug = const Value.absent(),
+            Value<String?> url = const Value.absent(),
+            Value<String?> packageId = const Value.absent(),
+            Value<DateTime?> lastDeployedAt = const Value.absent(),
+            Value<DateTime?> expiresAt = const Value.absent(),
+            Value<String> status = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              InstalledTargetsCompanion.insert(
+            accountId: accountId,
+            repoFullName: repoFullName,
+            target: target,
+            slug: slug,
+            url: url,
+            packageId: packageId,
+            lastDeployedAt: lastDeployedAt,
+            expiresAt: expiresAt,
+            status: status,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$InstalledTargetsTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $InstalledTargetsTable,
+    InstalledTarget,
+    $$InstalledTargetsTableFilterComposer,
+    $$InstalledTargetsTableOrderingComposer,
+    $$InstalledTargetsTableAnnotationComposer,
+    $$InstalledTargetsTableCreateCompanionBuilder,
+    $$InstalledTargetsTableUpdateCompanionBuilder,
+    (
+      InstalledTarget,
+      BaseReferences<_$AppDatabase, $InstalledTargetsTable, InstalledTarget>
+    ),
+    InstalledTarget,
+    PrefetchHooks Function()>;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -7145,6 +7861,8 @@ class $AppDatabaseManager {
       $$LocalConversationsTableTableManager(_db, _db.localConversations);
   $$LocalEventsTableTableManager get localEvents =>
       $$LocalEventsTableTableManager(_db, _db.localEvents);
+  $$InstalledTargetsTableTableManager get installedTargets =>
+      $$InstalledTargetsTableTableManager(_db, _db.installedTargets);
 }
 
 mixin _$ConversationsDaoMixin on DatabaseAccessor<AppDatabase> {
@@ -7185,4 +7903,8 @@ mixin _$LocalConversationsDaoMixin on DatabaseAccessor<AppDatabase> {
 }
 mixin _$LocalEventsDaoMixin on DatabaseAccessor<AppDatabase> {
   $LocalEventsTable get localEvents => attachedDatabase.localEvents;
+}
+mixin _$InstalledTargetsDaoMixin on DatabaseAccessor<AppDatabase> {
+  $InstalledTargetsTable get installedTargets =>
+      attachedDatabase.installedTargets;
 }

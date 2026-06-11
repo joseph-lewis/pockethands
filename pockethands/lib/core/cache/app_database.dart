@@ -253,6 +253,33 @@ class LocalEvents extends Table {
   Set<Column> get primaryKey => {accountId, conversationId, eventId};
 }
 
+/// Install/Deploy Overhaul PRD §2.A1 `installed_targets` — on-device cache of
+/// web/APK deploy/install state so Open/Install buttons show instantly on revisit.
+/// ACCOUNT-SCOPED: PK is composite `(account_id, repo_full_name, target)` so two
+/// users never see each other's deploy state (AGENTS.md rule 3). `target` is
+/// 'web' or 'apk' — a user can have both for the same repo. `status` tracks
+/// the deployment lifecycle: `live` (deployed and accessible), `expired`
+/// (deploy no longer exists, e.g., server-side teardown), or `building`
+/// (in-flight). `last_deployed_at` records the successful deploy timestamp;
+/// `expires_at` can be set for time-limited deployments. `slug` (web) and
+/// `url` (public URL) enable instant "Open" button rendering. `package_id`
+/// (apk) holds the server-assigned package identifier.
+class InstalledTargets extends Table {
+  TextColumn get accountId => text()();
+  TextColumn get repoFullName => text()();
+  TextColumn get target => text()();
+  TextColumn get slug => text().nullable()();
+  TextColumn get url => text().nullable()();
+  TextColumn get packageId => text().nullable()();
+  DateTimeColumn get lastDeployedAt => dateTime().nullable()();
+  DateTimeColumn get expiresAt => dateTime().nullable()();
+  TextColumn get status =>
+      text().withDefault(const Constant('live'))(); // 'live' | 'expired' | 'building'
+
+  @override
+  Set<Column> get primaryKey => {accountId, repoFullName, target};
+}
+
 @DriftDatabase(
   tables: [
     CacheMeta,
@@ -268,6 +295,7 @@ class LocalEvents extends Table {
     OfflineEditRepos,
     LocalConversations,
     LocalEvents,
+    InstalledTargets,
   ],
   daos: [
     ConversationsDao,
@@ -281,6 +309,7 @@ class LocalEvents extends Table {
     OfflineEditReposDao,
     LocalConversationsDao,
     LocalEventsDao,
+    InstalledTargetsDao,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -290,7 +319,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -350,6 +379,16 @@ class AppDatabase extends _$AppDatabase {
               'ON offline_edit_repos (account_id)',
             );
           }
+          // v7 (Install/Deploy Overhaul PRD §2.A1) adds the account-scoped
+          // `installed_targets` deploy/install-state cache. Account-scoped reads
+          // ⇒ an `account_id` index (idempotent).
+          if (from < 7) {
+            await m.createTable(installedTargets);
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_installed_targets_account '
+              'ON installed_targets (account_id)',
+            );
+          }
         },
       );
 
@@ -391,6 +430,10 @@ class AppDatabase extends _$AppDatabase {
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_local_events_account_conv_seq '
       'ON local_events (account_id, conversation_id, seq)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_installed_targets_account '
+      'ON installed_targets (account_id)',
     );
   }
 
@@ -858,4 +901,110 @@ class LocalEventsDao extends DatabaseAccessor<AppDatabase>
 
   Future<int> deleteForAccount(String accountId) =>
       (delete(localEvents)..where((t) => t.accountId.equals(accountId))).go();
+}
+
+/// Install/Deploy-state cache DAO (Install/Deploy Overhaul PRD §2.A1).
+/// ACCOUNT-SCOPED: every read/delete is `WHERE account_id = ?` (AGENTS.md rule 3)
+/// so account A never sees account B's deploy/install state. The install/deploy
+/// surface writes through [upsert] on a successful deploy/build and reads via
+/// [getForRepo]/[watchForRepo] to render the Open/Install button INSTANTLY on
+/// revisit, then silently revalidates. [getLive] returns only non-expired rows
+/// so an [expire]d deploy never renders a live Open button.
+@DriftAccessor(tables: [InstalledTargets])
+class InstalledTargetsDao extends DatabaseAccessor<AppDatabase>
+    with _$InstalledTargetsDaoMixin {
+  InstalledTargetsDao(super.db);
+
+  Future<void> upsert(InstalledTargetsCompanion row) =>
+      into(installedTargets).insertOnConflictUpdate(row);
+
+  /// All install/deploy rows for [accountId] (account-fenced).
+  Future<List<InstalledTarget>> getForAccount(String accountId) =>
+      (select(installedTargets)..where((t) => t.accountId.equals(accountId)))
+          .get();
+
+  /// All install/deploy rows for one repo, account-fenced (web + apk).
+  Future<List<InstalledTarget>> getForRepo(
+    String accountId,
+    String repoFullName,
+  ) =>
+      (select(installedTargets)
+            ..where((t) =>
+                t.accountId.equals(accountId) &
+                t.repoFullName.equals(repoFullName)))
+          .get();
+
+  /// Reactive variant so the install/deploy button reflects deploy completion /
+  /// expiry without a manual refresh (A2 hydrates from this).
+  Stream<List<InstalledTarget>> watchForRepo(
+    String accountId,
+    String repoFullName,
+  ) =>
+      (select(installedTargets)
+            ..where((t) =>
+                t.accountId.equals(accountId) &
+                t.repoFullName.equals(repoFullName)))
+          .watch();
+
+  /// One (repo, target) row, account-fenced. `null` if not installed/deployed.
+  Future<InstalledTarget?> getByTarget(
+    String accountId,
+    String repoFullName,
+    String target,
+  ) =>
+      (select(installedTargets)
+            ..where((t) =>
+                t.accountId.equals(accountId) &
+                t.repoFullName.equals(repoFullName) &
+                t.target.equals(target)))
+          .getSingleOrNull();
+
+  /// A live (status='live' AND not past `expires_at`) row for one (repo,
+  /// target), or `null`. Drives the "show Open instantly" decision — an expired
+  /// or torn-down deploy must NOT render a live Open button (A2 revalidate flips
+  /// it back to Install).
+  Future<InstalledTarget?> getLive(
+    String accountId,
+    String repoFullName,
+    String target, {
+    DateTime? now,
+  }) async {
+    final row = await getByTarget(accountId, repoFullName, target);
+    if (row == null) return null;
+    if (row.status != 'live') return null;
+    final expiry = row.expiresAt;
+    if (expiry != null && !expiry.isAfter(now ?? DateTime.now())) return null;
+    return row;
+  }
+
+  /// Mark one (repo, target) as expired (server teardown / revalidate miss) so a
+  /// later read renders Install, not Open. Account-fenced.
+  Future<int> expire(
+    String accountId,
+    String repoFullName,
+    String target,
+  ) =>
+      (update(installedTargets)
+            ..where((t) =>
+                t.accountId.equals(accountId) &
+                t.repoFullName.equals(repoFullName) &
+                t.target.equals(target)))
+          .write(const InstalledTargetsCompanion(status: Value('expired')));
+
+  /// Remove one (repo, target) row, account-fenced.
+  Future<int> remove(
+    String accountId,
+    String repoFullName,
+    String target,
+  ) =>
+      (delete(installedTargets)
+            ..where((t) =>
+                t.accountId.equals(accountId) &
+                t.repoFullName.equals(repoFullName) &
+                t.target.equals(target)))
+          .go();
+
+  Future<int> deleteForAccount(String accountId) =>
+      (delete(installedTargets)..where((t) => t.accountId.equals(accountId)))
+          .go();
 }
