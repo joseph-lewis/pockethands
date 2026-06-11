@@ -43,6 +43,7 @@
 //     leave the screen.
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -51,10 +52,16 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/cache/cache_scope.dart';
 import '../../core/connectivity/connectivity_controller.dart';
+import 'package:path_provider/path_provider.dart';
 import '../local_models/chat_routing.dart';
+import '../local_models/llama_cpp_inference_engine.dart';
+import '../local_models/local_ask_agent.dart';
 import '../local_models/local_chat_providers.dart';
 import '../local_models/local_chat_repository.dart';
 import '../local_models/local_model_enabled_provider.dart';
+import '../local_models/model_manager_service.dart';
+import '../local_models/read_only_tools.dart';
+import 'profiles_service.dart';
 import '../../core/server/server_config.dart';
 import '../../services/autopilot_classifier_api.dart';
 import '../../services/clipboard_image_service.dart';
@@ -2415,18 +2422,12 @@ class _ComposerState extends ConsumerState<Composer> {
       return;
     }
 
-    // D2.2: local-lane routing guard. If the user selected a local model, route
-    // this send to the local lane (no server POST). Full LocalAskAgent wiring
-    // is D3.1; for D2.2 we just skip the server send-service + show a placeholder.
+    // D3.1: local-lane routing. If the user selected a local model, route to
+    // LocalAskAgent + LocalChatRepository — no server POST.
     final selProfile = ref.read(selectedModelProfileProvider(widget.conversationId));
     final localOn = await ref.read(localModelEnabledProvider.future);
     if (mounted && resolveChatLane(selProfile, localModelEnabled: localOn) == ChatLane.local) {
-      // D2.2 minimal guard: prevent server POST. D3.1 will wire LocalAskAgent here.
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(
-          content: Text('Local model selected — full on-device inference wiring coming in D3.1.'),
-        ),
-      );
+      await _sendLocalTurn(composerText, selProfile!);
       return;
     }
 
@@ -2452,6 +2453,64 @@ class _ComposerState extends ConsumerState<Composer> {
         // resolves it.
         setState(() => _pendingSuggestionReason = reason);
     }
+  }
+
+  /// D3.1: Run a local-lane turn via [LocalAskAgent] and persist both turns.
+  Future<void> _sendLocalTurn(String text, LlmProfile profile) async {
+    if (!mounted) return;
+    final accountId = ref.read(cacheScopeProvider);
+    if (accountId == null) return; // no account — bail silently
+
+    final modelId = profile.localModelId;
+    if (modelId == null) return; // no local model id — bail
+    final conversationId = widget.conversationId;
+
+    // Resolve repoKey from the conversation's persisted metadata.
+    final repo = ref.read(localChatRepositoryProvider);
+    final localId = LocalChatRepository.ensureLocalId(conversationId);
+    final dao = ref.read(localConversationsDaoProvider);
+    final conv = await dao.getById(accountId, localId);
+    final repoKey = conv?.repoKey ?? conversationId;
+
+    // Build the offline root path (must exist before ReadOnlyToolRegistry ctor).
+    final appSupport = await getApplicationSupportDirectory();
+    final rootPath = '${appSupport.path}/offline/$accountId/$repoKey';
+    await Directory(rootPath).create(recursive: true);
+
+    // Construct the engine host-safely (returns unavailable off device).
+    final manager = await ref.read(modelManagerServiceProvider.future);
+    final engine = LlamaCppInferenceEngine(
+      modelPath: manager.ggufFileFor(modelId).path,
+      localModelEnabled: true,
+    );
+
+    // Run the agent.
+    final tools = ReadOnlyToolRegistry(rootPath);
+    final agent = LocalAskAgent(engine: engine, tools: tools);
+    final result = await agent.ask(repoKey, text);
+
+    // Persist user and assistant turns.
+    final now = DateTime.now();
+    final userSeq = now.millisecondsSinceEpoch;
+    // The repository mints UUIDs internally via its _uuid field.
+    await repo.appendTurn(
+      accountId: accountId,
+      conversationId: conversationId,
+      eventId: '',  // The repository will mint a UUID.
+      seq: userSeq,
+      role: 'user',
+      content: text,
+    );
+    await repo.appendTurn(
+      accountId: accountId,
+      conversationId: conversationId,
+      eventId: '',  // The repository will mint a UUID.
+      seq: userSeq + 1,
+      role: 'assistant',
+      content: result.answer,
+    );
+
+    if (mounted) setState(() {});
   }
 
   /// Runs the §3 hybrid auto-router for [message] and returns the resolved

@@ -139,6 +139,11 @@ class ModelManagerService {
   File _finalFile(String id) => File('${_modelsDir.path}/$id.gguf');
   File _partFile(String id) => File('${_modelsDir.path}/$id.gguf.part');
 
+  /// Public accessor for a downloaded model's on-device GGUF file (D3.1).
+  /// Host-safe: builds a path only — no native call. Callers in the local
+  /// lane pass this to `LlamaCppInferenceEngine(modelPath: ...)`.
+  File ggufFileFor(String id) => _finalFile(id);
+
   ModelDownloadState stateOf(String id) =>
       _states[id] ??
       ModelDownloadState(modelId: id, status: ModelDownloadStatus.available);
