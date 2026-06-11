@@ -79,6 +79,7 @@ class ObsidianHealth {
     this.lastWriteIso,
     this.backupCount,
     this.newestBackupIso,
+    this.installed = false,
   });
 
   /// Server-reported backend mode (v2). Null when the `mode` key is
@@ -111,6 +112,38 @@ class ObsidianHealth {
   /// Newest entry mtime in the backups dir (ISO-8601, UTC). Null when
   /// there are no backups OR the backups dir is not readable.
   final String? newestBackupIso;
+
+  /// Whether the calling user has this integration opted in (installed).
+  /// Added by the Knowledge Health Fix PRD (D2.1) — the Health card now
+  /// reflects YOUR opt-in state, not just global reachability.
+  final bool installed;
+
+  /// Creates a copy with updated fields.
+  ObsidianHealth copyWith({
+    KnowledgeHealthObsidianMode? mode,
+    bool? reachable,
+    String? summary,
+    String? vaultPath,
+    double? vaultSizeMb,
+    bool? obsidianAppReachable,
+    String? lastWriteIso,
+    int? backupCount,
+    String? newestBackupIso,
+    bool? installed,
+  }) {
+    return ObsidianHealth(
+      mode: mode ?? this.mode,
+      reachable: reachable ?? this.reachable,
+      summary: summary ?? this.summary,
+      vaultPath: vaultPath ?? this.vaultPath,
+      vaultSizeMb: vaultSizeMb ?? this.vaultSizeMb,
+      obsidianAppReachable: obsidianAppReachable ?? this.obsidianAppReachable,
+      lastWriteIso: lastWriteIso ?? this.lastWriteIso,
+      backupCount: backupCount ?? this.backupCount,
+      newestBackupIso: newestBackupIso ?? this.newestBackupIso,
+      installed: installed ?? this.installed,
+    );
+  }
 }
 
 /// MemPalace-side stats reported by the server.
@@ -125,6 +158,7 @@ class MemPalaceHealth {
     this.lastDrawerAddedIso,
     this.lastMineAgeHours,
     this.miningWarning,
+    this.installed = false,
   });
 
   /// v2 schema marker: `'chroma'` | `'legacy'` | `'unknown'`. Null on v1.
@@ -151,6 +185,36 @@ class MemPalaceHealth {
   /// Server-classified message. v2 `warning`, else v1 `mining_warning`.
   /// Null when the palace is fresh.
   final String? miningWarning;
+
+  /// Whether the calling user has this integration opted in (installed).
+  /// Added by the Knowledge Health Fix PRD (D2.1) — the Health card now
+  /// reflects YOUR opt-in state, not just global reachability.
+  final bool installed;
+
+  /// Creates a copy with updated fields.
+  MemPalaceHealth copyWith({
+    String? schemaDetected,
+    int? wingCount,
+    String? palacePath,
+    double? dbSizeMb,
+    int? totalDrawers,
+    String? lastDrawerAddedIso,
+    double? lastMineAgeHours,
+    String? miningWarning,
+    bool? installed,
+  }) {
+    return MemPalaceHealth(
+      schemaDetected: schemaDetected ?? this.schemaDetected,
+      wingCount: wingCount ?? this.wingCount,
+      palacePath: palacePath ?? this.palacePath,
+      dbSizeMb: dbSizeMb ?? this.dbSizeMb,
+      totalDrawers: totalDrawers ?? this.totalDrawers,
+      lastDrawerAddedIso: lastDrawerAddedIso ?? this.lastDrawerAddedIso,
+      lastMineAgeHours: lastMineAgeHours ?? this.lastMineAgeHours,
+      miningWarning: miningWarning ?? this.miningWarning,
+      installed: installed ?? this.installed,
+    );
+  }
 }
 
 /// Combined `GET /api/v1/admin/knowledge-health` response.
@@ -294,6 +358,8 @@ class KnowledgeHealthService {
       lastWriteIso: _str(raw['last_write_iso']),
       backupCount: _intOrNull(raw['backup_count']),
       newestBackupIso: _str(raw['newest_backup_iso']),
+      // D2.3: v1 response (no installed field) defaults to true for backward compatibility
+      installed: raw.containsKey('installed') ? _boolOrNull(raw['installed']) ?? false : true,
     );
   }
 
@@ -314,6 +380,8 @@ class KnowledgeHealthService {
           _doubleOrNull(raw['last_mine_age_hours']),
       // v2 renamed mining_warning→warning.
       miningWarning: _str(raw['warning']) ?? _str(raw['mining_warning']),
+      // D2.3: v1 response (no installed field) defaults to true for backward compatibility
+      installed: raw.containsKey('installed') ? _boolOrNull(raw['installed']) ?? false : true,
     );
   }
 

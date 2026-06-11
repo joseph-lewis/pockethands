@@ -70,6 +70,9 @@ double? _hoursSinceIso(String iso) {
 
 /// Obsidian chip colour per PRD §5.B.1.
 HealthLevel _chipColorForObsidian(ObsidianHealth h) {
+  // D2.3: Not installed → gray/red, never green
+  if (!h.installed) return HealthLevel.red;
+  
   switch (h.mode) {
     case KnowledgeHealthObsidianMode.localOnly:
       return HealthLevel.green;
@@ -85,6 +88,9 @@ HealthLevel _chipColorForObsidian(ObsidianHealth h) {
 
 /// Trailing chip text for the Obsidian card.
 String _chipLabelForObsidian(ObsidianHealth h) {
+  // D2.3: Not installed → "Not installed"
+  if (!h.installed) return 'Not installed';
+  
   switch (h.mode) {
     case KnowledgeHealthObsidianMode.localOnly:
       return KnowledgeHealthStrings.obsidianLocalOnlyChip;
@@ -99,6 +105,9 @@ String _chipLabelForObsidian(ObsidianHealth h) {
 
 /// MemPalace chip colour per PRD §5.B.2.
 HealthLevel _chipColorForMempalace(MemPalaceHealth h) {
+  // D2.3: Not installed → gray/red, never green
+  if (!h.installed) return HealthLevel.red;
+  
   final schema = h.schemaDetected;
   // v1 response (no schema_detected) → legacy age ladder.
   if (schema == null) return _classifyMempalace(h);
@@ -114,6 +123,9 @@ HealthLevel _chipColorForMempalace(MemPalaceHealth h) {
 
 /// Trailing chip text for the MemPalace card.
 String _chipLabelForMempalace(MemPalaceHealth h) {
+  // D2.3: Not installed → "Not installed"
+  if (!h.installed) return 'Not installed';
+  
   if (h.schemaDetected == 'unknown') {
     return KnowledgeHealthStrings.needsAttentionChip;
   }

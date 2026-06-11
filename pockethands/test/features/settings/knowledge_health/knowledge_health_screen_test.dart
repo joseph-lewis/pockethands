@@ -175,6 +175,7 @@ KnowledgeHealthReport _minimalReport() =>
       'checked_iso': '2026-05-27T09:00:00Z',
       'obsidian': {
         'mode': 'local_only',
+      'installed': true,
         'reachable': true,
         'summary': 'Obsidian vault lives on your Mac.',
       },
@@ -203,6 +204,7 @@ void main() {
       'checked_iso': '2026-05-27T09:00:00Z',
       'obsidian': {
         'mode': 'local_only',
+      'installed': true,
         'reachable': true,
         'summary': 'Your private knowledge vault is isolated to your account.',
         'vault_path': null,
@@ -273,11 +275,13 @@ void main() {
       'checked_iso': '2026-05-27T09:00:00Z',
       'obsidian': {
         'mode': 'local_only',
+      'installed': true,
         'reachable': true,
         'summary': 'Obsidian vault lives on your Mac.',
       },
       'mempalace': {
         'schema_detected': 'unknown',
+        'installed': true,
         'db_size_mb': 0.0,
         'drawer_count': 0,
         'warning': 'no MemPalace DB found at '
@@ -305,6 +309,7 @@ void main() {
       'checked_iso': '2026-05-27T09:00:00Z',
       'obsidian': {
         'mode': 'local_only',
+      'installed': true,
         'reachable': true,
         'summary': 'Obsidian vault lives on your Mac.',
       },
