@@ -1946,6 +1946,193 @@ class RalphActiveLoop {
       'RalphActiveLoop($projectId, ide=${ide ?? '-'}, status=$status)';
 }
 
+// ─── /tokens ────────────────────────────────────────────────────────
+
+/// One row of per-model/role token usage (from `GET /api/v1/ralph/tokens`).
+@immutable
+class RalphTokenRow {
+  const RalphTokenRow({
+    required this.model,
+    required this.role,
+    required this.calls,
+    this.tokens,
+    this.tokensUnknownCount = 0,
+    this.walltimeSeconds = 0,
+  });
+
+  /// Model identifier (e.g. `'glm-4.6'`, `'cp/claude-sonnet-4-6'`).
+  final String model;
+
+  /// Role: `'worker'`, `'oracle'`, `'oracle_prime'`, etc.
+  final String role;
+
+  /// Number of API calls made with this model+role.
+  final int calls;
+
+  /// Total tokens consumed (null when the model is subscription-based and
+  /// token counts are unknown — e.g. Anthropic via PTY bridge).
+  final int? tokens;
+
+  /// Count of API calls made with this model+role where tokens were unknown
+  /// (subscription models). When present, implies some rows have null tokens.
+  final int tokensUnknownCount;
+
+  /// Total wall-clock time (seconds) spent in calls with this model+role.
+  final int walltimeSeconds;
+
+  /// True when this row's tokens are unknown (subscription model).
+  bool get tokensUnknown => tokens == null;
+
+  static RalphTokenRow? fromJson(Object? raw) {
+    final m = _map(raw);
+    if (m == null) return null;
+    final model = _str(m['model']);
+    if (model == null) return null;
+    return RalphTokenRow(
+      model: model,
+      role: _strOr(m['role'], ''),
+      calls: _intOr(m['calls'], 0),
+      tokens: _intOrNull(m['tokens']),
+      tokensUnknownCount: _intOr(m['tokens_unknown_count'], 0),
+      walltimeSeconds: _intOr(m['walltime_seconds'], 0),
+    );
+  }
+
+  static List<RalphTokenRow> listFromJson(Object? raw) => _list(raw)
+      .map(RalphTokenRow.fromJson)
+      .whereType<RalphTokenRow>()
+      .toList(growable: false);
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'model': model,
+        'role': role,
+        'calls': calls,
+        if (tokens != null) 'tokens': tokens,
+        'tokens_unknown_count': tokensUnknownCount,
+        'walltime_seconds': walltimeSeconds,
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is RalphTokenRow &&
+      other.model == model &&
+      other.role == role &&
+      other.calls == calls &&
+      other.tokens == tokens &&
+      other.tokensUnknownCount == tokensUnknownCount &&
+      other.walltimeSeconds == walltimeSeconds;
+
+  @override
+  int get hashCode => Object.hash(
+      model, role, calls, tokens, tokensUnknownCount, walltimeSeconds);
+
+  @override
+  String toString() =>
+      'RalphTokenRow($model, $role, calls=$calls, tokens=$tokens)';
+}
+
+/// Overall token usage summary (from `GET /api/v1/ralph/tokens`).
+@immutable
+class RalphTokenOverall {
+  const RalphTokenOverall({
+    required this.calls,
+    this.tokens,
+    this.walltimeSeconds = 0,
+  });
+
+  /// Total number of API calls across all models/roles.
+  final int calls;
+
+  /// Total tokens consumed (null when ANY row has unknown tokens, indicating
+  /// subscription models are in the mix). Prefer [tokens] ?? 0 + a fallback
+  /// display of "[n calls]" when null.
+  final int? tokens;
+
+  /// Total wall-clock time (seconds) across all calls.
+  final int walltimeSeconds;
+
+  /// True when this overall has null tokens (subscription models present).
+  bool get tokensUnknown => tokens == null;
+
+  factory RalphTokenOverall.fromJson(Object? raw) {
+    final m = _map(raw) ?? const <String, dynamic>{};
+    return RalphTokenOverall(
+      calls: _intOr(m['calls'], 0),
+      tokens: _intOrNull(m['tokens']),
+      walltimeSeconds: _intOr(m['walltime_seconds'], 0),
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'calls': calls,
+        if (tokens != null) 'tokens': tokens,
+        'walltime_seconds': walltimeSeconds,
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is RalphTokenOverall &&
+      other.calls == calls &&
+      other.tokens == tokens &&
+      other.walltimeSeconds == walltimeSeconds;
+
+  @override
+  int get hashCode => Object.hash(calls, tokens, walltimeSeconds);
+
+  @override
+  String toString() => 'RalphTokenOverall(calls=$calls, tokens=$tokens)';
+}
+
+/// Decoded `GET /api/v1/ralph/tokens` response — token usage by model/role.
+@immutable
+class RalphTokenUsage {
+  const RalphTokenUsage({
+    required this.loopId,
+    required this.overall,
+    this.byModelRole = const <RalphTokenRow>[],
+  });
+
+  final String loopId;
+  final RalphTokenOverall overall;
+  final List<RalphTokenRow> byModelRole;
+
+  /// Count of rows with null tokens (subscription models).
+  int get tokensUnknownCount => byModelRole
+      .where((row) => row.tokens == null)
+      .fold<int>(0, (sum, row) => sum + row.tokensUnknownCount);
+
+  factory RalphTokenUsage.fromJson(Object? raw) {
+    final m = _map(raw) ?? const <String, dynamic>{};
+    return RalphTokenUsage(
+      loopId: _strOr(m['loop_id'], ''),
+      overall: RalphTokenOverall.fromJson(m['overall']),
+      byModelRole: RalphTokenRow.listFromJson(m['by_model_role']),
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'loop_id': loopId,
+        'overall': overall.toJson(),
+        'by_model_role':
+            byModelRole.map((r) => r.toJson()).toList(growable: false),
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is RalphTokenUsage &&
+      other.loopId == loopId &&
+      other.overall == overall &&
+      listEquals(other.byModelRole, byModelRole);
+
+  @override
+  int get hashCode =>
+      Object.hash(loopId, overall, Object.hashAll(byModelRole));
+
+  @override
+  String toString() =>
+      'RalphTokenUsage($loopId, overall=${overall.calls} calls)';
+}
+
 // ─── The client ─────────────────────────────────────────────────────
 
 /// Typed client for the server-side Ralph API. One method per REST
@@ -2208,6 +2395,19 @@ class RalphApi {
   Future<List<RalphActiveLoop>> active({required String baseUrl}) async {
     final data = await _get('$_prefix/active', baseUrl);
     return RalphActiveLoop.listFromJson(data);
+  }
+
+  /// `GET /ralph/tokens` — token usage by model/role (worker/oracle/oracle_prime).
+  /// Per-user scoped. Returns overall totals + per-model/role rows. Tokens may
+  /// be null for subscription models (e.g. Anthropic via PTY bridge); fallback
+  /// to calls + walltime as the "who did the work" signal when tokens are unknown.
+  Future<RalphTokenUsage> tokens({
+    required String baseUrl,
+    required String projectId,
+  }) async {
+    final data = await _get('$_prefix/tokens', baseUrl,
+        query: <String, dynamic>{'project_id': projectId});
+    return RalphTokenUsage.fromJson(data);
   }
 
   // ── SSE parsing ───────────────────────────────────────────────────
