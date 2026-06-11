@@ -29,6 +29,7 @@ import 'package:pockethands/features/settings/system_prompt/settings_service.dar
 class _FakeService extends KnowledgeHealthService {
   _FakeService(this._result) : super(dio: Dio());
   final KnowledgeHealthResult _result;
+  MineNowResult? mineNowResult;
 
   @override
   Future<KnowledgeHealthResult> fetch({
@@ -37,6 +38,18 @@ class _FakeService extends KnowledgeHealthService {
     bool forceRefresh = false,
   }) async =>
       _result;
+
+  @override
+  Future<MineNowResult> mineNow({
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async =>
+      mineNowResult ?? const MineNowOk(
+        outcome: MineNowOutcome.mined,
+        userSafeId: 'github-test',
+        container: 'oh-mcp-mempalace-github-test',
+        detail: 'Mine completed',
+      );
 }
 
 /// Thin fake for the Memory toggle card (T17) — the card now renders on the
@@ -426,5 +439,145 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Knowledge Store Health'), findsNothing);
     expect(find.byKey(const ValueKey('open-knowledge-health')), findsOneWidget);
+  });
+
+  testWidgets('D2.4: "Mine now" button appears when MemPalace is stale and installed',
+      (tester) async {
+    final report = KnowledgeHealthService.parseReportForTest(<String, dynamic>{
+      'schema_version': 2,
+      'checked_iso': '2026-05-27T09:00:00Z',
+      'obsidian': {
+        'mode': 'local_only',
+        'installed': true,
+        'reachable': true,
+        'summary': 'Obsidian vault lives on your Mac.',
+      },
+      'mempalace': {
+        'schema_detected': 'chroma',
+        'installed': true,
+        'drawer_count': 100,
+        'age_hours': 40.0, // Stale (36-168h)
+        'last_added_iso': '2026-05-25T17:00:00Z',
+      },
+    });
+
+    await _pumpScreen(tester, report);
+
+    expect(find.byKey(const ValueKey('knowledge-health-mine-now-button')),
+        findsOneWidget);
+    expect(find.text(KnowledgeHealthStrings.mineNowButton), findsOneWidget);
+  });
+
+  testWidgets('D2.4: "Mine now" button appears when MemPalace is very stale and installed',
+      (tester) async {
+    final report = KnowledgeHealthService.parseReportForTest(<String, dynamic>{
+      'schema_version': 2,
+      'checked_iso': '2026-05-27T09:00:00Z',
+      'obsidian': {
+        'mode': 'local_only',
+        'installed': true,
+        'reachable': true,
+        'summary': 'Obsidian vault lives on your Mac.',
+      },
+      'mempalace': {
+        'schema_detected': 'chroma',
+        'installed': true,
+        'drawer_count': 50,
+        'age_hours': 200.0, // Very stale (>168h)
+        'last_added_iso': '2026-05-19T17:00:00Z',
+      },
+    });
+
+    await _pumpScreen(tester, report);
+
+    expect(find.byKey(const ValueKey('knowledge-health-mine-now-button')),
+        findsOneWidget);
+    expect(find.text(KnowledgeHealthStrings.mineNowButton), findsOneWidget);
+  });
+
+  testWidgets('D2.4: "Mine now" button does NOT appear when MemPalace is fresh',
+      (tester) async {
+    final report = KnowledgeHealthService.parseReportForTest(<String, dynamic>{
+      'schema_version': 2,
+      'checked_iso': '2026-05-27T09:00:00Z',
+      'obsidian': {
+        'mode': 'local_only',
+        'installed': true,
+        'reachable': true,
+        'summary': 'Obsidian vault lives on your Mac.',
+      },
+      'mempalace': {
+        'schema_detected': 'chroma',
+        'installed': true,
+        'drawer_count': 200,
+        'age_hours': 10.0, // Fresh (<36h)
+        'last_added_iso': '2026-05-26T23:00:00Z',
+      },
+    });
+
+    await _pumpScreen(tester, report);
+
+    expect(find.byKey(const ValueKey('knowledge-health-mine-now-button')),
+        findsNothing);
+  });
+
+  testWidgets('D2.4: "Mine now" button does NOT appear when MemPalace is not installed',
+      (tester) async {
+    final report = KnowledgeHealthService.parseReportForTest(<String, dynamic>{
+      'schema_version': 2,
+      'checked_iso': '2026-05-27T09:00:00Z',
+      'obsidian': {
+        'mode': 'local_only',
+        'installed': true,
+        'reachable': true,
+        'summary': 'Obsidian vault lives on your Mac.',
+      },
+      'mempalace': {
+        'schema_detected': 'chroma',
+        'installed': false, // Not installed
+        'drawer_count': 0,
+        'age_hours': 200.0,
+      },
+    });
+
+    await _pumpScreen(tester, report);
+
+    expect(find.byKey(const ValueKey('knowledge-health-mine-now-button')),
+        findsNothing);
+  });
+
+  testWidgets('D2.4: "Mine now" button is tappable when stale and installed',
+      (tester) async {
+    final report = KnowledgeHealthService.parseReportForTest(<String, dynamic>{
+      'schema_version': 2,
+      'checked_iso': '2026-05-27T09:00:00Z',
+      'obsidian': {
+        'mode': 'local_only',
+        'installed': true,
+        'reachable': true,
+        'summary': 'Obsidian vault lives on your Mac.',
+      },
+      'mempalace': {
+        'schema_detected': 'chroma',
+        'installed': true,
+        'drawer_count': 50,
+        'age_hours': 200.0,
+        'last_added_iso': '2026-05-19T17:00:00Z',
+      },
+    });
+
+    await _pumpScreen(tester, report);
+
+    // Verify the "Mine now" button is present and tappable
+    final buttonFinder = find.byKey(const ValueKey('knowledge-health-mine-now-button'));
+    expect(buttonFinder, findsOneWidget);
+
+    // Scroll to the button before tapping (it may be off-screen)
+    await tester.ensureVisible(buttonFinder);
+    await tester.pump();
+
+    // Verify the button is enabled (not null onPressed)
+    final button = tester.widget<FilledButton>(buttonFinder);
+    expect(button.onPressed, isNotNull);
   });
 }

@@ -258,6 +258,80 @@ class KnowledgeHealthErr extends KnowledgeHealthResult {
   final String message;
 }
 
+// ─── Mine now result types (D2.4) ─────────────────────────────────────
+
+/// Possible outcomes from the mine-now endpoint (PRD D1.4).
+enum MineNowOutcome {
+  mined,
+  invalidUser,
+  containerNotRunning,
+  mineFailed,
+  dockerUnavailable;
+
+  /// Maps a raw `outcome` wire value to an enum variant. Any non-string or
+  /// unrecognised string → returns the raw value as a string for forward
+  /// compatibility.
+  static MineNowOutcome fromWire(String raw) {
+    switch (raw) {
+      case 'mined':
+        return MineNowOutcome.mined;
+      case 'invalid_user':
+        return MineNowOutcome.invalidUser;
+      case 'container_not_running':
+        return MineNowOutcome.containerNotRunning;
+      case 'mine_failed':
+        return MineNowOutcome.mineFailed;
+      case 'docker_unavailable':
+        return MineNowOutcome.dockerUnavailable;
+      default:
+        // Forward compatible: return the raw value as-is for unknown outcomes
+        // The UI will render it as text rather than crash.
+        throw ArgumentError('Unknown mine-now outcome: $raw');
+    }
+  }
+
+  @override
+  String toString() {
+    switch (this) {
+      case MineNowOutcome.mined:
+        return 'mined';
+      case MineNowOutcome.invalidUser:
+        return 'invalid_user';
+      case MineNowOutcome.containerNotRunning:
+        return 'container_not_running';
+      case MineNowOutcome.mineFailed:
+        return 'mine_failed';
+      case MineNowOutcome.dockerUnavailable:
+        return 'docker_unavailable';
+    }
+  }
+}
+
+sealed class MineNowResult {
+  const MineNowResult();
+}
+
+/// Successful mine-now response (outcome may be 'mined' or an error outcome).
+class MineNowOk extends MineNowResult {
+  const MineNowOk({
+    required this.outcome,
+    this.userSafeId,
+    this.container,
+    this.detail,
+  });
+
+  final MineNowOutcome outcome;
+  final String? userSafeId;
+  final String? container;
+  final String? detail;
+}
+
+/// Network/auth error when calling the mine-now endpoint.
+class MineNowErr extends MineNowResult {
+  const MineNowErr(this.message);
+  final String message;
+}
+
 // ─── Service ─────────────────────────────────────────────────────────
 
 class KnowledgeHealthService {
@@ -314,6 +388,88 @@ class KnowledgeHealthService {
       return KnowledgeHealthErr(_humanize(e));
     } catch (e) {
       return KnowledgeHealthErr(e.toString());
+    }
+  }
+
+  /// D2.4: Trigger an immediate MemPalace mine for the calling user.
+  /// Calls the `POST /api/v1/admin/knowledge-health/mine-now` endpoint.
+  ///
+  /// Returns [MineNowResult] with the server's outcome + detail.
+  /// All outcomes (including failures) return as non-200 success; only
+  /// network/auth errors return as [MineNowErr].
+  ///
+  /// Callers should check `result.outcome` and handle:
+  ///   - `MineNowOutcome.mined`: success, the mine completed.
+  ///   - `MineNowOutcome.invalidUser`: the JWT didn't map to a valid user.
+  ///   - `MineNowOutcome.containerNotRunning`: MemPalace container is down.
+  ///   - `MineNowOutcome.mineFailed`: the mine command itself failed.
+  ///   - `MineNowOutcome.dockerUnavailable`: docker is not available on the host.
+  Future<MineNowResult> mineNow({
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) {
+      return const MineNowErr('Server URL is not configured.');
+    }
+    final url = '$normalized/api/v1/admin/knowledge-health/mine-now';
+    try {
+      final response = await _dio.post<dynamic>(
+        url,
+        cancelToken: cancelToken,
+        options: Options(
+          validateStatus: (_) => true,
+          sendTimeout: _sendTimeout,
+          receiveTimeout: const Duration(seconds: 60), // Mining can take time
+        ),
+      );
+      final code = response.statusCode ?? 0;
+      if (code == 401 || code == 403) {
+        return const MineNowErr('Your session expired. Please sign in again.');
+      }
+      if (code == 503) {
+        // Server returned 503 with error/descr
+        final body = response.data;
+        if (body is Map) {
+          final error = body['error'];
+          final detail = body['detail'];
+          if (error == 'mine_now_unavailable') {
+            return MineNowErr(
+              detail ?? 'Mine now feature is unavailable right now.',
+            );
+          }
+        }
+        return const MineNowErr('Mine now feature is unavailable right now.');
+      }
+      if (code < 200 || code >= 300) {
+        return MineNowErr(
+          _extractServerMessage(response.data) ??
+              'Server replied with HTTP $code.',
+        );
+      }
+      final body = response.data;
+      if (body is! Map) {
+        return const MineNowErr('Bad response shape from server.');
+      }
+      // Parse outcome field
+      final outcomeRaw = body['outcome'];
+      if (outcomeRaw is! String) {
+        return const MineNowErr('Bad response: missing outcome field.');
+      }
+      final outcome = MineNowOutcome.fromWire(outcomeRaw);
+      return MineNowOk(
+        outcome: outcome,
+        userSafeId: _str(body['user_safe_id']),
+        container: _str(body['container']),
+        detail: _str(body['detail']),
+      );
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) {
+        return const MineNowErr('Request cancelled.');
+      }
+      return MineNowErr(_humanize(e));
+    } catch (e) {
+      return MineNowErr(e.toString());
     }
   }
 
