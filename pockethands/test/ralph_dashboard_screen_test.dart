@@ -102,6 +102,7 @@ Map<String, dynamic> _statusJson({
   bool queueHalted = false,
   String? queueHaltReason,
   List<Map<String, dynamic>> pendingQuestions = const <Map<String, dynamic>>[],
+  String? blockedReason,
 }) =>
     <String, dynamic>{
       'loop_id': 'openhandapp-20260520-031234',
@@ -122,6 +123,7 @@ Map<String, dynamic> _statusJson({
       'current_iter_elapsed_sec': 2734,
       'current_iter_extensions_used': 1,
       'current_iter_hang_budget_sec': 3000,
+      'blocked_reason': blockedReason,
       'queue_halted': queueHalted,
       'queue_halt_reason': ?queueHaltReason,
       'queue_pending_count': queuePendingCount,
@@ -423,5 +425,62 @@ void main() {
     // Last commit (last_commit_msg row label + value).
     expect(find.text('Last commit'), findsOneWidget);
     expect(find.text('Add JWT refresh endpoint'), findsOneWidget);
+  });
+
+  // D3.3: blockedReason surface — red banner shows when set, hides when null
+  testWidgets('D3.3: blockedReason renders in red banner when set',
+      (tester) async {
+    await _pumpDashboard(
+      tester,
+      statusJson: _statusJson(
+        status: 'blocked',
+        blockedReason: 'Failed to connect to database after 3 retries',
+      ),
+    );
+
+    // The "Blocked" header appears
+    expect(find.text('Blocked'), findsOneWidget);
+    // The reason text appears
+    expect(find.text('Failed to connect to database after 3 retries'),
+        findsOneWidget);
+  });
+
+  testWidgets('D3.3: blockedReason banner is hidden when null or empty',
+      (tester) async {
+    await _pumpDashboard(
+      tester,
+      statusJson: _statusJson(
+        status: 'blocked',
+        blockedReason: null,
+      ),
+    );
+
+    // No "Blocked" header when reason is null
+    expect(find.text('Blocked'), findsNothing);
+
+    // Also hide when empty string
+    await _pumpDashboard(
+      tester,
+      statusJson: _statusJson(
+        status: 'blocked',
+        blockedReason: '',
+      ),
+    );
+    expect(find.text('Blocked'), findsNothing);
+  });
+
+  testWidgets('D3.3: blockedReason banner does NOT show for non-blocked status',
+      (tester) async {
+    // Even if blockedReason is present, only show for 'blocked' status
+    await _pumpDashboard(
+      tester,
+      statusJson: _statusJson(
+        status: 'running',
+        blockedReason: 'Some unrelated reason',
+      ),
+    );
+
+    // "Blocked" header should not appear when status is not 'blocked'
+    expect(find.text('Blocked'), findsNothing);
   });
 }

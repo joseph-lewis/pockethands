@@ -693,6 +693,12 @@ const String kChatRouteName = 'chat';
 /// sync.
 const String kRalphDashboardRouteName = 'ralph-dashboard';
 
+/// Mirror of `RalphProgressScreen.routeName` kept here for the same
+/// cycle-avoidance reason. The deep-link router may route some push kinds
+/// to the progress report screen. A guard test asserts the two strings
+/// stay in sync.
+const String kRalphProgressRouteName = 'ralph-progress';
+
 /// Mirror of the `'home'` route name (see `app.dart`). External IDE /
 /// funnel notifications (`loop_*` kinds, or any non-`gocode` source)
 /// have a SYNTHETIC `gocode-notify-<uuid>` conversation id with no real
@@ -867,6 +873,18 @@ class _PushNotificationListenerState
       // background refresh will pick it up anyway.
     }
 
+    // DELIVERABLE 3: ralph_completed / ralph_advanced route to the
+    // monitoring page (dashboard) so the user sees the loop analytics.
+    if (push.kind == PushNotificationKind.ralphCompleted ||
+        push.kind == PushNotificationKind.ralphAdvanced) {
+      _deepLinkPush(
+        router,
+        kRalphDashboardRouteName,
+        pathParameters: {'projectId': push.conversationId},
+      );
+      return;
+    }
+
     // `ralph_halted` routes to the Ralph dashboard for the loop (the
     // user needs the queue/stop/PRD affordances, not the chat). The
     // dashboard is a different screen from the chat, so PRD §9
@@ -881,14 +899,51 @@ class _PushNotificationListenerState
       return;
     }
 
-    // EXTERNAL IDE / funnel notification (Cursor / Claude Code / OpenCode
-    // / a `loop_*` kind on the user's computer). Its `conversationId` is a
-    // synthetic `gocode-notify-<uuid>` with NO real in-app chat behind it,
-    // so routing to the chat screen would 500 ("Couldn't load messages —
-    // HTTP 500"). Route HOME instead — the detailed body already says what
-    // happened, and we have no reliable `owner/repo` to open a specific
-    // project (the funnel `project` is a bare folder name). This is the
-    // fix for the phantom-chat 500 the user hit tapping a test push.
+    // `ralph_question` routes to the conversation where the inline
+    // QuestionCard renders (Phase 5). The roof banner (Deliverable 4)
+    // will be present so the user can jump to analytics if desired.
+    if (push.kind == PushNotificationKind.ralphQuestion) {
+      final foregrounded = ref.read(foregroundedConversationIdProvider);
+      if (foregrounded == push.conversationId) {
+        // Already viewing this conversation; suppress.
+        return;
+      }
+      _deepLinkPush(
+        router,
+        kChatRouteName,
+        pathParameters: {'id': push.conversationId},
+      );
+      return;
+    }
+
+    // DELIVERABLE 5: loop_completed / loop_halted (external / local loops)
+    // route to the local-loop summary page if available; fall back to the
+    // project. These are NOT Ralph dashboard — they're external agent loops
+    // that have a best-effort summary snapshot on the server.
+    if (push.kind == PushNotificationKind.loopCompleted ||
+        push.kind == PushNotificationKind.loopHalted) {
+      // FUTURE: when LocalLoopSummaryScreen lands, route here:
+      //   _deepLinkPush(router, kLocalLoopSummaryRouteName,
+      //       pathParameters: {'repoKey': push.project ?? ''});
+      // For now, fall back to the project if available, else Home.
+      if (push.project != null && push.project!.isNotEmpty) {
+        _deepLinkPush(
+          router,
+          'project',
+          pathParameters: {'name': push.project!},
+        );
+        return;
+      }
+      router.goNamed(kHomeRouteName);
+      return;
+    }
+
+    // EXTERNAL IDE / funnel notification (Cursor / Claude Code / OpenCode).
+    // Its `conversationId` is a synthetic `gocode-notify-<uuid>` with NO
+    // real in-app chat behind it, so routing to the chat screen would 500
+    // ("Couldn't load messages — HTTP 500"). Route HOME instead — the
+    // detailed body already says what happened. This is the fix for the
+    // phantom-chat 500 the user hit tapping a test push.
     if (push.isExternalIde) {
       // FUTURE_PRD_IDE_CHAT_LINK — if the IDE notification carries a linked
       // synced-transcript id (the optional @trygocode/sync companion is
@@ -909,19 +964,13 @@ class _PushNotificationListenerState
     }
 
     // All other kinds — chat `finished` / `error` / `awaiting_input`
-    // (unchanged), ralph `question` / `completed` / `advanced`, the
-    // GoCode-funnel `loop_completed` / `loop_halted` (external coding-agent
-    // loops with a synthetic conversation id — no Ralph dashboard to route
-    // to, so they take the default path), and the auto-push
-    // `git_conflict` (PRD §4) — open the conversation.
-    // `ralph_question`'s pending-question card renders inline there
-    // (Phase 5); `ralph_completed` lands the user on the finished run.
-    // `git_conflict` opens the chat where the `GitConflictBannerHost`
-    // (already mounted in `ChatScreen`) fetches the persisted conflict
-    // record and surfaces the Acknowledge / AI-Solve banner — so simply
-    // routing to the conversation is all that's needed. Foreground
-    // suppression still applies: if the user is already in that exact
-    // chat the banner is already on screen, so there's nothing to route.
+    // (unchanged) and the auto-push `git_conflict` (PRD §4) — open the
+    // conversation. `git_conflict` opens the chat where the
+    // `GitConflictBannerHost` (already mounted in `ChatScreen`) fetches the
+    // persisted conflict record and surfaces the Acknowledge / AI-Solve
+    // banner — so simply routing to the conversation is all that's needed.
+    // Foreground suppression still applies: if the user is already in that
+    // exact chat the banner is already on screen, so there's nothing to route.
     // SYNTHETIC-ID GUARD (2026-06-04): the server's "Send test push" probe
     // (`pockethands-fcm-test-<uuid>`) and legacy funnel pushes
     // (`gocode-notify-<uuid>` with no `source`) have NO real chat behind

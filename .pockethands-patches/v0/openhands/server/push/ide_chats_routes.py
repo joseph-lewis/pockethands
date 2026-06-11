@@ -132,6 +132,11 @@ class UploadRequest(BaseModel):
     status: SyncStatusLit = "finished"
     messages: list[TranscriptMessageModel] = Field(default_factory=list)
     autopilot: bool = Field(default=False, description="True when session originated from an autonomous loop (Ralph/Homer).")
+    repo_key: Optional[str] = Field(default=None, max_length=64, description="16-hex stable key or local:<basename>")
+    repo_label: Optional[str] = Field(default=None, max_length=512, description="Friendly owner/repo or basename")
+    git_provider: Optional[str] = Field(default=None, max_length=32, description="'github' | 'gitlab' | null")
+    branch: Optional[str] = Field(default=None, max_length=255, description="Branch name from git rev-parse --abbrev-ref HEAD")
+    synced: Optional[bool] = Field(default=None, description="True when derived from an origin remote")
 
 
 class UploadResponse(BaseModel):
@@ -164,6 +169,9 @@ class IdeChatSummary(BaseModel):
     message_count: int
     updated_at: Optional[datetime] = None
     autopilot: bool = False
+    repo_key: Optional[str] = None
+    repo_label: Optional[str] = None
+    branch: Optional[str] = None
 
 
 class IdeChatDetail(BaseModel):
@@ -180,6 +188,11 @@ class IdeChatDetail(BaseModel):
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
     autopilot: bool = False
+    repo_key: Optional[str] = None
+    repo_label: Optional[str] = None
+    git_provider: Optional[str] = None
+    branch: Optional[str] = None
+    synced: Optional[bool] = None
 
 
 def _utcnow() -> datetime:
@@ -280,14 +293,18 @@ async def upload_transcript(
 
 @ide_chats_router.get("", response_model=list[IdeChatSummary])
 async def list_ide_chats(
+    repo_key: Optional[str] = None,
+    repo_label: Optional[str] = None,
     user_id: str = Depends(_require_user_id),
     session_factory: sessionmaker[Session] = Depends(get_session_factory),
 ) -> list[IdeChatSummary]:
     """List the caller's synced IDE chats, newest first (JWT authed, app).
 
+    Supports optional repo_key/repo_label filters for listing chats under a specific project.
+
     # TODO(paywall): non-entitled users should get an upsell instead post-beta.
     """
-    rows = await asyncio.to_thread(_list_transcripts, session_factory, user_id)
+    rows = await asyncio.to_thread(_list_transcripts, session_factory, user_id, repo_key, repo_label)
     return [
         IdeChatSummary(
             external_chat_id=r_id,
@@ -298,8 +315,11 @@ async def list_ide_chats(
             message_count=r_count,
             updated_at=_as_aware(r_updated),
             autopilot=r_autopilot,
+            repo_key=r_repo_key,
+            repo_label=r_repo_label,
+            branch=r_branch,
         )
-        for (r_id, r_source, r_project, r_title, r_status, r_count, r_updated, r_autopilot) in rows
+        for (r_id, r_source, r_project, r_title, r_status, r_count, r_updated, r_autopilot, r_repo_key, r_repo_label, r_branch) in rows
     ]
 
 
@@ -401,6 +421,11 @@ def _upsert_transcript(
         row.status = body.status
         row.messages_json = messages_json
         row.autopilot = body.autopilot
+        row.repo_key = body.repo_key
+        row.repo_label = body.repo_label
+        row.git_provider = body.git_provider
+        row.branch = body.branch
+        row.synced = body.synced
         row.updated_at = now
 
     try:
@@ -422,6 +447,11 @@ def _upsert_transcript(
                             status=body.status,
                             messages_json=messages_json,
                             autopilot=body.autopilot,
+                            repo_key=body.repo_key,
+                            repo_label=body.repo_label,
+                            git_provider=body.git_provider,
+                            branch=body.branch,
+                            synced=body.synced,
                             created_at=now,
                             updated_at=now,
                         )
@@ -455,14 +485,17 @@ def _loads_messages(raw: Optional[str]) -> list[dict[str, Any]]:
 
 
 def _list_transcripts(
-    session_factory: sessionmaker[Session], user_id: str
-) -> list[tuple[str, str, Optional[str], Optional[str], str, int, Optional[datetime], bool]]:
+    session_factory: sessionmaker[Session], user_id: str, repo_key: Optional[str] = None, repo_label: Optional[str] = None
+) -> list[tuple[str, str, Optional[str], Optional[str], str, int, Optional[datetime], bool, Optional[str], Optional[str], Optional[str]]]:
     with session_factory() as session:
-        rows = session.scalars(
-            select(ExternalTranscript).where(
-                ExternalTranscript.user_id == user_id
-            )
-        ).all()
+        query = select(ExternalTranscript).where(
+            ExternalTranscript.user_id == user_id
+        )
+        if repo_key:
+            query = query.where(ExternalTranscript.repo_key == repo_key)
+        if repo_label:
+            query = query.where(ExternalTranscript.repo_label == repo_label)
+        rows = session.scalars(query).all()
     out = []
     for r in rows:
         out.append(
@@ -475,6 +508,9 @@ def _list_transcripts(
                 len(_loads_messages(r.messages_json)),
                 _as_aware(r.updated_at),
                 r.autopilot,
+                r.repo_key,
+                r.repo_label,
+                r.branch,
             )
         )
     # Newest first.
@@ -506,6 +542,11 @@ def _read_transcript(
             created_at=_as_aware(row.created_at),
             updated_at=_as_aware(row.updated_at),
             autopilot=row.autopilot,
+            repo_key=row.repo_key,
+            repo_label=row.repo_label,
+            git_provider=row.git_provider,
+            branch=row.branch,
+            synced=row.synced,
         )
 
 

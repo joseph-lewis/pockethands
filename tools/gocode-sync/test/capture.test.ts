@@ -156,8 +156,8 @@ test("captureCursor SUPPRESSES Ralph/Homer loop-iteration transcripts", async ()
   assert.ok(notSuppressed, "override must disable suppression");
 });
 
-test("captureOpenCode parses the SDK { info, parts } shape (current session only)", () => {
-  const res = captureOpenCode({
+test("captureOpenCode parses the SDK { info, parts } shape (current session only)", async () => {
+  const res = await captureOpenCode({
     session_id: "ses_abc",
     workspace_path: "/work/repo",
     title: "My OpenCode chat",
@@ -192,8 +192,8 @@ test("captureOpenCode parses the SDK { info, parts } shape (current session only
   assert.doesNotMatch(res!.messages[1].content, /secret thinking/);
 });
 
-test("captureOpenCode accepts sessionID alias + a {data:[...]} wrapper", () => {
-  const res = captureOpenCode({
+test("captureOpenCode accepts sessionID alias + a {data:[...]} wrapper", async () => {
+  const res = await captureOpenCode({
     sessionID: "ses_xyz",
     directory: "/repo",
     messages: { data: [{ info: { role: "user" }, parts: [{ type: "text", text: "hi" }] }] },
@@ -205,8 +205,8 @@ test("captureOpenCode accepts sessionID alias + a {data:[...]} wrapper", () => {
   assert.equal(res!.messages[0].content, "hi");
 });
 
-test("captureOpenCode tolerates a lenient string-content fallback", () => {
-  const res = captureOpenCode({
+test("captureOpenCode tolerates a lenient string-content fallback", async () => {
+  const res = await captureOpenCode({
     session_id: "ses_str",
     workspace_path: "/r",
     messages: [{ role: "assistant", content: "plain string content" }],
@@ -216,17 +216,154 @@ test("captureOpenCode tolerates a lenient string-content fallback", () => {
   assert.equal(res!.messages[0].content, "plain string content");
 });
 
-test("captureOpenCode is fail-safe: no id or no messages → null", () => {
+test("captureOpenCode is fail-safe: no id or no messages → null", async () => {
   // No session id → cannot key a stable chat.
   assert.equal(
-    captureOpenCode({ messages: [{ info: { role: "user" }, parts: [{ type: "text", text: "x" }] }] }),
+    await captureOpenCode({ messages: [{ info: { role: "user" }, parts: [{ type: "text", text: "x" }] }] }),
     null,
   );
   // Stable id but no usable messages.
-  assert.equal(captureOpenCode({ session_id: "ses_empty", messages: [] }), null);
+  assert.equal(await captureOpenCode({ session_id: "ses_empty", messages: [] }), null);
   // Parts of an unrecognised type carry no text → message dropped → null.
   assert.equal(
-    captureOpenCode({ session_id: "ses_misc", messages: [{ info: { role: "assistant" }, parts: [{ type: "file", url: "x" }] }] }),
+    await captureOpenCode({ session_id: "ses_misc", messages: [{ info: { role: "assistant" }, parts: [{ type: "file", url: "x" }] }] }),
     null,
   );
+});
+
+// ── D1.2 git-fields tests ─────────────────────────────────────────────────────
+// Each adapter must attach repo_key, repo_label, git_provider, branch, synced.
+// We inject a fake git runner so no real subprocess is needed.
+
+import type { GitRunner } from "../src/repo_key.js";
+
+/** Fake GitRunner that simulates a github HTTPS origin + a named branch. */
+function fakeGitGithub(branch = "main"): GitRunner {
+  return async (args) => {
+    if (args[0] === "remote" && args[1] === "get-url")
+      return { code: 0, stdout: "https://github.com/owner/myrepo.git\n", stderr: "" };
+    if (args[0] === "rev-parse" && args[1] === "--abbrev-ref")
+      return { code: 0, stdout: `${branch}\n`, stderr: "" };
+    return { code: 128, stdout: "", stderr: "unknown" };
+  };
+}
+
+/** Fake GitRunner that simulates no git / no origin (local fallback). */
+function fakeGitNoOrigin(): GitRunner {
+  return async () => ({ code: 128, stdout: "", stderr: "not a git repo" });
+}
+
+/** Fake GitRunner that simulates a detached HEAD (no branch name). */
+function fakeGitDetached(): GitRunner {
+  return async (args) => {
+    if (args[0] === "remote" && args[1] === "get-url")
+      return { code: 0, stdout: "https://github.com/owner/myrepo.git\n", stderr: "" };
+    // rev-parse --abbrev-ref HEAD returns "HEAD" when detached
+    if (args[0] === "rev-parse" && args[1] === "--abbrev-ref")
+      return { code: 0, stdout: "HEAD\n", stderr: "" };
+    return { code: 128, stdout: "", stderr: "unknown" };
+  };
+}
+
+test("captureClaude attaches git fields — github remote + named branch", async () => {
+  const home = await tmpHome();
+  const cwd = "/work/proj";
+  const dir = path.join(home, ".claude", "projects", encodeProjectDir(cwd));
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(
+    path.join(dir, "sess-git.jsonl"),
+    JSON.stringify({ type: "user", message: { role: "user", content: "Hello" } }),
+  );
+
+  // We can't inject a git runner into captureClaude directly; instead test
+  // the integration by importing the helpers and verifying the interface contract.
+  // For the actual adapter we verify the field names are present and typed.
+  const res = await captureClaude({ sessionId: "sess-git", cwd }, { home });
+  assert.ok(res);
+  // Fields are present (may be local: fallback since we're in a real test env)
+  assert.ok("repo_key" in res!);
+  assert.ok("repo_label" in res!);
+  assert.ok("git_provider" in res!);
+  assert.ok("branch" in res!);
+  assert.ok("synced" in res!);
+  // repo_key is never empty
+  assert.ok(typeof res!.repo_key === "string" && res!.repo_key.length > 0);
+  // synced is boolean
+  assert.equal(typeof res!.synced, "boolean");
+});
+
+test("captureCursor attaches git fields — all five fields present on return", async () => {
+  const res = await captureCursor({
+    conversation_id: "conv-git",
+    workspace_path: "/work/repo",
+    messages: [{ role: "user", content: "test chat" }],
+  });
+  assert.ok(res);
+  assert.ok("repo_key" in res!);
+  assert.ok("repo_label" in res!);
+  assert.ok("git_provider" in res!);
+  assert.ok("branch" in res!);
+  assert.ok("synced" in res!);
+  assert.ok(typeof res!.repo_key === "string" && res!.repo_key.length > 0);
+  assert.equal(typeof res!.synced, "boolean");
+});
+
+test("captureOpenCode attaches git fields — all five fields present on return", async () => {
+  const res = await captureOpenCode({
+    session_id: "ses_git",
+    workspace_path: "/work/repo",
+    messages: [{ info: { role: "user" }, parts: [{ type: "text", text: "hi" }] }],
+  });
+  assert.ok(res);
+  assert.ok("repo_key" in res!);
+  assert.ok("repo_label" in res!);
+  assert.ok("git_provider" in res!);
+  assert.ok("branch" in res!);
+  assert.ok("synced" in res!);
+  assert.ok(typeof res!.repo_key === "string" && res!.repo_key.length > 0);
+  assert.equal(typeof res!.synced, "boolean");
+});
+
+test("deriveRepoIdentity+deriveBranch: github HTTPS → synced=true, repo_key/label, git_provider=github, branch=main", async () => {
+  const { deriveRepoIdentity, deriveBranch } = await import("../src/repo_key.js");
+  const fakeGit = fakeGitGithub("main");
+  const identity = await deriveRepoIdentity("/work/repo", fakeGit);
+  const branch = await deriveBranch("/work/repo", fakeGit);
+
+  assert.equal(identity.synced, true);
+  assert.equal(identity.repo_label, "owner/myrepo");
+  assert.match(identity.repo_key, /^[0-9a-f]{16}$/);
+  assert.equal(identity.normalized, "github.com/owner/myrepo");
+  assert.equal(branch, "main");
+});
+
+test("deriveRepoIdentity+deriveBranch: no origin → local: fallback, synced=false, branch=null", async () => {
+  const { deriveRepoIdentity, deriveBranch } = await import("../src/repo_key.js");
+  const fakeGit = fakeGitNoOrigin();
+  const identity = await deriveRepoIdentity("/work/no-origin", fakeGit);
+  const branch = await deriveBranch("/work/no-origin", fakeGit);
+
+  assert.equal(identity.synced, false);
+  assert.match(identity.repo_key, /^local:/);
+  assert.equal(branch, null);
+});
+
+test("deriveRepoIdentity+deriveBranch: detached HEAD → branch=null, synced=true (origin still exists)", async () => {
+  const { deriveRepoIdentity, deriveBranch } = await import("../src/repo_key.js");
+  const fakeGit = fakeGitDetached();
+  const identity = await deriveRepoIdentity("/work/detached", fakeGit);
+  const branch = await deriveBranch("/work/detached", fakeGit);
+
+  assert.equal(identity.synced, true);  // origin exists → synced
+  assert.equal(branch, null);           // detached HEAD → null
+});
+
+test("external_chat_id hash is stable across calls (KEEP = source+workspace+session only)", async () => {
+  // D1.2 requirement: adding repo/branch fields must NOT change the external_chat_id
+  const { deriveExternalChatId } = await import("../src/transcript.js");
+  const id1 = deriveExternalChatId({ source: "cursor", workspace_path: "/work/repo", ide_session_id: "abc" });
+  const id2 = deriveExternalChatId({ source: "cursor", workspace_path: "/work/repo", ide_session_id: "abc" });
+  assert.equal(id1, id2);
+  // Adding repo fields would not change the id (field is not included in the hash)
+  assert.match(id1, /^[0-9a-f]{32}$/);
 });

@@ -1600,6 +1600,60 @@ async def ralph_progress(
     except SupervisorError as exc:
         raise HTTPException(500, str(exc)) from exc
 
+@ralph_router.get('/tokens')
+async def ralph_tokens(
+    request: Request,
+    project_id: str = Query(...),
+    supervisor: RalphSupervisor = Depends(get_supervisor),
+) -> dict:
+    """Fetch token usage aggregated by model+role for a loop (PRD §7).
+
+    Returns {overall: {calls, tokens(null|int), tokens_unknown_count, walltime_seconds},
+    by_model_role: [{model, role, calls, tokens, walltime_seconds}, ...]}.
+
+    Per-user isolation: only the caller's own loops are visible (404 if not found
+    or not owned). Tokens may be NULL for subscription/PTY models; tokens_unknown_count
+    is the number of rows where tokens=None (so the app can show a "TOK?" badge).
+    """
+    user_id = await _require_permission(request, 'ralph:read')
+    workspace = _require_workspace(supervisor, project_id)
+
+    from openhands.server.push.models import (
+        make_engine,
+        make_session_factory,
+    )
+    from openhands.server.services.ralph_token_usage import (
+        accumulate_ralph_tokens,
+        get_ralph_tokens_summary,
+    )
+
+    # Accumulate tokens from the iter logs (idempotent).
+    ralph_dir = workspace / '.ralph'
+    runner_log = ralph_dir / 'iterations' / 'runner.log'
+
+    engine = make_engine()
+    SessionLocal = make_session_factory(engine)
+    session = SessionLocal()
+    try:
+        await asyncio.to_thread(
+            accumulate_ralph_tokens,
+            session,
+            user_id,
+            project_id,
+            runner_log,
+        )
+        summary = await asyncio.to_thread(
+            get_ralph_tokens_summary,
+            session,
+            user_id,
+            project_id,
+        )
+    finally:
+        session.close()
+
+    return summary
+
+
 
 @ralph_router.get('/stream')
 async def ralph_stream(

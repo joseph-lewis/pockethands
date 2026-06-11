@@ -55,6 +55,9 @@ class IdeChatSummary {
     this.title,
     this.updatedAt,
     this.autopilot = false,
+    this.repoKey,
+    this.repoLabel,
+    this.branch,
   });
 
   final String externalChatId;
@@ -65,6 +68,9 @@ class IdeChatSummary {
   final String? title;
   final DateTime? updatedAt;
   final bool autopilot;
+  final String? repoKey;
+  final String? repoLabel;
+  final String? branch;
 
   factory IdeChatSummary.fromJson(Map<String, dynamic> json) {
     DateTime? parse(Object? v) =>
@@ -78,6 +84,9 @@ class IdeChatSummary {
       title: json['title'] as String?,
       updatedAt: parse(json['updated_at']),
       autopilot: (json['autopilot'] as bool?) ?? false,
+      repoKey: json['repo_key'] as String?,
+      repoLabel: json['repo_label'] as String?,
+      branch: json['branch'] as String?,
     );
   }
 }
@@ -95,6 +104,11 @@ class IdeChatDetail {
     this.workspacePath,
     this.updatedAt,
     this.autopilot = false,
+    this.repoKey,
+    this.repoLabel,
+    this.gitProvider,
+    this.branch,
+    this.synced,
   });
 
   final String externalChatId;
@@ -106,6 +120,22 @@ class IdeChatDetail {
   final String? workspacePath;
   final DateTime? updatedAt;
   final bool autopilot;
+  final String? repoKey;
+  final String? repoLabel;
+  final String? gitProvider;
+  final String? branch;
+  final bool? synced;
+
+  /// Whether this chat can auto-resolve its repo in the "Continue in GoCode" flow.
+  ///
+  /// Returns true only when:
+  /// - `synced` is true (derived from a real `origin` remote), AND
+  /// - `repoLabel` is non-empty (the friendly owner/repo name).
+  ///
+  /// When true, the Continue flow can skip the repo picker and directly
+  /// match against the user's linked repos.
+  bool get canAutoResolveRepo =>
+      synced == true && (repoLabel?.isNotEmpty ?? false);
 
   factory IdeChatDetail.fromJson(Map<String, dynamic> json) {
     DateTime? parse(Object? v) =>
@@ -125,6 +155,11 @@ class IdeChatDetail {
       workspacePath: json['workspace_path'] as String?,
       updatedAt: parse(json['updated_at']),
       autopilot: (json['autopilot'] as bool?) ?? false,
+      repoKey: json['repo_key'] as String?,
+      repoLabel: json['repo_label'] as String?,
+      gitProvider: json['git_provider'] as String?,
+      branch: json['branch'] as String?,
+      synced: json['synced'] as bool?,
     );
   }
 }
@@ -173,8 +208,10 @@ class IdeChatsService {
   final Dio _dio;
 
   /// `GET /api/v1/ide-chats` — list the caller's synced IDE chats.
+  /// Optionally filter by `repo_key` (e.g. to show chats for a specific project).
   Future<IdeChatsListResult> listChats({
     required String baseUrl,
+    String? repoKey,
     CancelToken? cancelToken,
   }) async {
     final normalized = ApiClient.normalizeBaseUrl(baseUrl);
@@ -182,8 +219,11 @@ class IdeChatsService {
       return const IdeChatsListError('Server URL is not configured.');
     }
     try {
+      final url = repoKey == null || repoKey.isEmpty
+          ? '$normalized/api/v1/ide-chats'
+          : '$normalized/api/v1/ide-chats?repo_key=$repoKey';
       final response = await _dio.get<dynamic>(
-        '$normalized/api/v1/ide-chats',
+        url,
         cancelToken: cancelToken,
         options: Options(
           validateStatus: (_) => true,
@@ -371,6 +411,25 @@ final homeSyncedIdeChatsProvider =
   (ref, baseUrl) async {
     final result =
         await ref.watch(ideChatsServiceProvider).listChats(baseUrl: baseUrl);
+    return switch (result) {
+      IdeChatsListOk(:final chats) => chats,
+      _ => const <IdeChatSummary>[],
+    };
+  },
+);
+
+/// Project-detail provider: synced IDE chats filtered by repo_key.
+/// Used by ProjectDetailScreen to show "Synced IDE chats" section.
+///
+/// Keyed by `(baseUrl, repoKey)`. Fails safe (empty list) on any error.
+/// Per-user isolation enforced server-side via JWT.
+final projectSyncedIdeChatsProvider = FutureProvider.autoDispose
+    .family<List<IdeChatSummary>, ({String baseUrl, String repoKey})>(
+  (ref, params) async {
+    final result = await ref.watch(ideChatsServiceProvider).listChats(
+          baseUrl: params.baseUrl,
+          repoKey: params.repoKey,
+        );
     return switch (result) {
       IdeChatsListOk(:final chats) => chats,
       _ => const <IdeChatSummary>[],

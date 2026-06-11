@@ -116,6 +116,10 @@ class _ExternalIdeChatScreenState extends ConsumerState<ExternalIdeChatScreen> {
   /// [pendingIdeSeedProvider], then navigates to the new-chat flow which boots a
   /// real sandbox and lets the user edit/send. The new agent receives the full
   /// transcript as its opening context, so it can pick up where they left off.
+  ///
+  /// PRD §3.1 (D2.1): If the chat already knows its repo (canAutoResolveRepo
+  /// is true), attempts to auto-resolve it against the user's linked repos and
+  /// skips the picker. Falls back to the picker if resolution fails.
   Future<void> _continueInGoCode(
     BuildContext context,
     IdeChatDetail detail,
@@ -124,12 +128,24 @@ class _ExternalIdeChatScreenState extends ConsumerState<ExternalIdeChatScreen> {
     // Capture the router BEFORE the await so we never touch a possibly-defunct
     // BuildContext across the async gap (analyzer-clean + correct).
     final router = GoRouter.of(context);
-    final repo = await showModalBottomSheet<Repository>(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => const _RepoPickerSheet(),
-    );
-    if (repo == null || !mounted) return;
+    
+    Repository? repo;
+    String? hint;
+
+    // PRD §3.1 (D2.1): Try to auto-resolve if the chat knows its repo.
+    if (detail.canAutoResolveRepo && detail.repoLabel != null) {
+      repo = await _tryAutoResolveRepo(detail.repoLabel!, detail.gitProvider);
+      // If auto-resolution failed, prepare a hint for the picker.
+      if (repo == null) {
+        hint = 'From ${detail.repoLabel} — not in your GoCode repos; pick one to continue';
+      }
+    }
+
+    // If not auto-resolved, show the picker (existing behavior).
+    if (repo == null) {
+      repo = await _showRepoPicker(hint);
+      if (repo == null) return;
+    }
 
     final seed = buildIdeSeedMessage(
       sourceLabel: sourceLabel,
@@ -146,7 +162,82 @@ class _ExternalIdeChatScreenState extends ConsumerState<ExternalIdeChatScreen> {
       queryParameters: {
         'repo': repo.fullName,
         'gitProvider': repo.gitProvider,
+        if (detail.branch != null && detail.branch!.isNotEmpty)
+          'branch': detail.branch!,
       },
+    );
+  }
+
+  /// Try to auto-resolve a repo label + provider against the user's linked repos.
+  /// Returns the matching [Repository] if found, or null if no match.
+  /// Tries exact match first (owner/repo + provider), then searches by label.
+  Future<Repository?> _tryAutoResolveRepo(String repoLabel, String? gitProvider) async {
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    
+    // Determine which providers are linked. linkedProvidersControllerProvider is
+    // async — await its .future so we get the resolved list (reading it
+    // synchronously can catch it mid-load and yield an empty list, which would
+    // wrongly skip auto-resolution and fall back to the picker).
+    final linkedProviders = (await ref.read(linkedProvidersControllerProvider.future))
+        .map((p) => p.kind)
+        .toList();
+
+    if (linkedProviders.isEmpty) return null;
+
+    // If the chat specified a git provider, try that first.
+    if (gitProvider != null && linkedProviders.contains(gitProvider)) {
+      final result = await ref.read(
+        gitRepositoriesSearchProvider(
+          GitRepositoriesQuery(
+            baseUrl: baseUrl,
+            query: repoLabel,
+            provider: gitProvider,
+          ),
+        ).future,
+      );
+      final matching = _findRepoByLabel(result, repoLabel);
+      if (matching != null) return matching;
+    }
+
+    // Fall back to searching all linked providers.
+    for (final provider in linkedProviders) {
+      if (provider == gitProvider) continue; // Already tried
+      final result = await ref.read(
+        gitRepositoriesSearchProvider(
+          GitRepositoriesQuery(
+            baseUrl: baseUrl,
+            query: repoLabel,
+            provider: provider,
+          ),
+        ).future,
+      );
+      final matching = _findRepoByLabel(result, repoLabel);
+      if (matching != null) return matching;
+    }
+
+    return null;
+  }
+
+  /// Find a repository by label (owner/repo) in a list result.
+  Repository? _findRepoByLabel(GitRepositoriesResult result, String repoLabel) {
+    if (result is! GitRepositoriesOk) return null;
+    // Exact match: fullName == repoLabel
+    try {
+      return result.items.firstWhere((r) => r.fullName == repoLabel);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /// Show the manual repo picker bottom sheet. The [mounted] check sits
+  /// immediately before the [context] use with NO await between them, so the
+  /// State's context is provably valid (satisfies use_build_context_synchronously).
+  Future<Repository?> _showRepoPicker(String? hint) async {
+    if (!mounted) return null;
+    return showModalBottomSheet<Repository>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _RepoPickerSheet(hint: hint),
     );
   }
 
@@ -694,7 +785,9 @@ class _IdeChatMarkdown extends StatelessWidget {
 /// dismissed). Reuses the same `/git/repositories/search` provider the
 /// project list uses.
 class _RepoPickerSheet extends ConsumerStatefulWidget {
-  const _RepoPickerSheet();
+  const _RepoPickerSheet({this.hint});
+
+  final String? hint;
 
   @override
   ConsumerState<_RepoPickerSheet> createState() => _RepoPickerSheetState();
@@ -762,11 +855,24 @@ class _RepoPickerSheetState extends ConsumerState<_RepoPickerSheet> {
             Text('Continue in which project?',
                 style: theme.textTheme.titleMedium),
             const SizedBox(height: 4),
-            Text(
-              'Pick the repo to run this chat against. The imported transcript '
-              'is added as context for the agent.',
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Pick the repo to run this chat against. The imported transcript '
+                  'is added as context for the agent.',
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                ),
+                if (widget.hint != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    widget.hint!,
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  ),
+                ],
+              ],
             ),
             const SizedBox(height: 12),
             TextField(

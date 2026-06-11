@@ -63,6 +63,7 @@ import '../../services/push_notification_service.dart';
 import '../../services/slash_command_handler.dart';
 import '../../services/structured_questions.dart';
 import '../../screens/ralph_stream_screen.dart';
+import '../../widgets/ralph_status_tile.dart';
 import 'mic_button_controller.dart';
 import '../settings/dynamic_workflow_defaults_screen.dart';
 import '../settings/project_settings/project_settings_screen.dart';
@@ -72,6 +73,7 @@ import 'answer_round_service.dart';
 import 'at_autocomplete_controller.dart';
 import 'autopilot_appbar_action.dart';
 import 'autopilot_loop_active.dart';
+import 'autopilot_roof_banner.dart';
 import 'autopilot_routing.dart';
 import 'autopilot_suggestion_chip.dart';
 import 'chat_branch_chip.dart';
@@ -1221,19 +1223,27 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       // composer at the bottom. We don't show the composer when the
       // session is unauthorized — sending while signed-out would just
       // 401 again and the user is about to be bounced to /onboarding.
-      body: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            // Status pill — thin strip directly under the app bar
-            // showing the agent's current state (PRD §7.4 "Status
-            // strip"). Driven by the latest `agent_state_change`
-            // event in the polled stream; collapses to zero height
-            // when idle so a quiet chat doesn't carry a banner.
-            StatusPill(
-              key: const ValueKey('chat-status-pill'),
-              status: s.agentStatus,
-            ),
+      body: Column(
+        children: [
+          // PRD §5.1 (D4.1): sticky roof banner pinned under the AppBar,
+          // showing Autopilot loop status, mini progress bar, iter/branch.
+          // Only visible when a loop is active for this conversation.
+          if (loopActive)
+            _RoofBannerWrapper(conversationId: widget.conversationId),
+          Expanded(
+            child: SafeArea(
+              top: false,
+              child: Column(
+                children: [
+                  // Status pill — thin strip directly under the app bar
+                  // showing the agent's current state (PRD §7.4 "Status
+                  // strip"). Driven by the latest `agent_state_change`
+                  // event in the polled stream; collapses to zero height
+                  // when idle so a quiet chat doesn't carry a banner.
+                  StatusPill(
+                    key: const ValueKey('chat-status-pill'),
+                    status: s.agentStatus,
+                  ),
             // PRD §2.2 (deliverable 2 polish): a "pending question" indicator
             // that appears while a question round is unanswered and clears once
             // the user answers (the optimistic answer bubble flips
@@ -1293,8 +1303,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ),
             if (!s.unauthorized)
               Composer(conversationId: conversationId),
-          ],
-        ),
+                  ],
+                ),
+              ),
+            ),
+        ],
       ),
     );
     return loopActive
@@ -4233,6 +4246,69 @@ class _MessageListState extends ConsumerState<_MessageList> {
       return true;
     }
     return false;
+  }
+}
+
+/// Helper widget that polls for Autopilot loop status and passes it to
+/// the AutopilotRoofBanner. Manages its own polling so the roof banner
+/// can reuse the same status data as the composer strip. Visible only
+/// when a loop is active (gate is in ChatScreen.build).
+class _RoofBannerWrapper extends ConsumerStatefulWidget {
+  const _RoofBannerWrapper({required this.conversationId});
+
+  final String conversationId;
+
+  @override
+  ConsumerState<_RoofBannerWrapper> createState() => _RoofBannerWrapperState();
+}
+
+class _RoofBannerWrapperState extends ConsumerState<_RoofBannerWrapper> {
+  Timer? _timer;
+  RalphStatus? _status;
+
+  @override
+  void initState() {
+    super.initState();
+    // Poll at the same cadence as RalphComposerStatusStrip (typically 5s).
+    final interval = ref.read(ralphStatusTilePollIntervalProvider);
+    _timer = Timer.periodic(interval, (_) => unawaited(_poll()));
+    unawaited(_poll());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _timer = null;
+    super.dispose();
+  }
+
+  Future<void> _poll() async {
+    if (!mounted) return;
+    final api = ref.read(ralphApiProvider);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    try {
+      final s = await api.status(
+        baseUrl: baseUrl,
+        projectId: widget.conversationId,
+      );
+      if (!mounted) return;
+      setState(() => _status = s);
+    } on RalphApiException catch (e) {
+      if (!mounted) return;
+      // A 404 is authoritative: no loop for this conversation. Keep transient
+      // errors so the banner doesn't flicker.
+      if (e.statusCode == 404) {
+        setState(() => _status = null);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AutopilotRoofBanner(
+      conversationId: widget.conversationId,
+      loopStatus: _status,
+    );
   }
 }
 

@@ -29,6 +29,7 @@ import {
   type TranscriptMessage,
 } from "../transcript.js";
 import { sanitizeContent, deriveTitleFromMessages } from "../sanitize.js";
+import { deriveRepoIdentity, deriveBranch } from "../repo_key.js";
 
 /** The (best-effort) shape of Cursor's stop-hook stdin payload we consume. */
 export interface CursorHookPayload {
@@ -55,6 +56,20 @@ function firstString(...vals: Array<unknown>): string | undefined {
     if (typeof v === "string" && v.trim() !== "") return v;
   }
   return undefined;
+}
+
+/**
+ * Derive git_provider from a normalized remote host. Conservative: null when
+ * not github.com or gitlab.com.
+ */
+function gitProviderFromNormalized(normalized: string): "github" | "gitlab" | null {
+  if (!normalized) return null;
+  const host = normalized.split("/")[0];
+  if (host === "github.com") return "github";
+  if (host === "gitlab.com") return "gitlab";
+  // Self-hosted gitlab (any <host>.gitlab.com or explicit gitlab host)
+  if (host.endsWith(".gitlab.com")) return "gitlab";
+  return null;
 }
 
 // ── Loop-origin suppression (2026-06-10) ───────────────────────────────────────
@@ -231,11 +246,22 @@ export async function captureCursor(
   // "IDE chat". Final "<IDE> · <project>" fallback lives in the app UI.
   const title = firstString(payload.title) ?? deriveTitleFromMessages(messages);
 
+  // Git fields: best-effort repo identity + branch (PRD §2.1, §2.2).
+  const resolvedWorkspace = path.resolve(workspace);
+  const gitIdentity = await deriveRepoIdentity(resolvedWorkspace);
+  const branch = await deriveBranch(resolvedWorkspace);
+  const gitProvider = gitProviderFromNormalized(gitIdentity.normalized);
+
   return {
     source: "cursor",
     ide_session_id: sessionId,
-    workspace_path: path.resolve(workspace),
+    workspace_path: resolvedWorkspace,
     title,
     messages,
+    repo_key: gitIdentity.repo_key,
+    repo_label: gitIdentity.repo_label,
+    git_provider: gitProvider,
+    branch,
+    synced: gitIdentity.synced,
   };
 }

@@ -932,4 +932,197 @@ void main() {
       );
     });
   });
+
+  group('RalphTokenUsage model', () {
+    test('RalphTokenRow parses and round-trips', () {
+      final a = RalphTokenRow.fromJson(<String, dynamic>{
+        'model': 'glm-4.6',
+        'role': 'worker',
+        'calls': 42,
+        'tokens': 125840,
+        'tokens_unknown_count': 0,
+        'walltime_seconds': 843,
+      })!;
+      expect(a.model, 'glm-4.6');
+      expect(a.role, 'worker');
+      expect(a.calls, 42);
+      expect(a.tokens, 125840);
+      expect(a.tokensUnknown, isFalse);
+      expect(a.tokensUnknownCount, 0);
+      expect(a.walltimeSeconds, 843);
+      final b = RalphTokenRow.fromJson(a.toJson());
+      expect(b, a);
+    });
+
+    test('RalphTokenRow with null tokens (subscription model)', () {
+      final row = RalphTokenRow.fromJson(<String, dynamic>{
+        'model': 'cp/claude-sonnet-4-6',
+        'role': 'oracle',
+        'calls': 7,
+        'tokens': null,
+        'tokens_unknown_count': 2,
+        'walltime_seconds': 156,
+      })!;
+      expect(row.tokens, isNull);
+      expect(row.tokensUnknown, isTrue);
+      expect(row.tokensUnknownCount, 2);
+      expect(row.toJson()['tokens'], isNull);
+    });
+
+    test('RalphTokenOverall parses with tokens', () {
+      final o = RalphTokenOverall.fromJson(<String, dynamic>{
+        'calls': 100,
+        'tokens': 1234567,
+        'walltime_seconds': 5600,
+      });
+      expect(o.calls, 100);
+      expect(o.tokens, 1234567);
+      expect(o.tokensUnknown, isFalse);
+      expect(o.walltimeSeconds, 5600);
+      final roundTrip = RalphTokenOverall.fromJson(o.toJson());
+      expect(roundTrip, o);
+    });
+
+    test('RalphTokenOverall with null tokens (subscription present)', () {
+      final o = RalphTokenOverall.fromJson(<String, dynamic>{
+        'calls': 50,
+        'tokens': null,
+        'walltime_seconds': 2500,
+      });
+      expect(o.tokens, isNull);
+      expect(o.tokensUnknown, isTrue);
+    });
+
+    test('RalphTokenUsage aggregates overall + rows', () {
+      final usage = RalphTokenUsage.fromJson(<String, dynamic>{
+        'loop_id': 'openhandapp-20260520-031234',
+        'overall': <String, dynamic>{
+          'calls': 100,
+          'tokens': 1234567,
+          'walltime_seconds': 5600,
+        },
+        'by_model_role': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'model': 'glm-4.6',
+            'role': 'worker',
+            'calls': 85,
+            'tokens': 1050000,
+            'tokens_unknown_count': 0,
+            'walltime_seconds': 4800,
+          },
+          <String, dynamic>{
+            'model': 'cp/claude-sonnet-4-6',
+            'role': 'oracle',
+            'calls': 15,
+            'tokens': null,
+            'tokens_unknown_count': 3,
+            'walltime_seconds': 800,
+          },
+        ],
+      });
+      expect(usage.loopId, 'openhandapp-20260520-031234');
+      expect(usage.overall.calls, 100);
+      expect(usage.overall.tokens, 1234567);
+      expect(usage.overall.tokensUnknown, isFalse);
+      expect(usage.byModelRole, hasLength(2));
+      expect(usage.byModelRole.first.model, 'glm-4.6');
+      expect(usage.byModelRole.last.model, 'cp/claude-sonnet-4-6');
+      // tokensUnknownCount aggregates rows with null tokens.
+      expect(usage.tokensUnknownCount, 3);
+      final roundTrip = RalphTokenUsage.fromJson(usage.toJson());
+      expect(roundTrip, usage);
+    });
+
+    test('RalphTokenUsage handles empty by_model_role list', () {
+      final usage = RalphTokenUsage.fromJson(<String, dynamic>{
+        'loop_id': 'loop-1',
+        'overall': <String, dynamic>{'calls': 0, 'tokens': 0},
+        'by_model_role': <Object>[],
+      });
+      expect(usage.byModelRole, isEmpty);
+      expect(usage.tokensUnknownCount, 0);
+    });
+
+    test('RalphTokenUsage missing overall defaults gracefully', () {
+      final usage = RalphTokenUsage.fromJson(<String, dynamic>{
+        'loop_id': 'loop-1',
+      });
+      expect(usage.overall.calls, 0);
+      expect(usage.overall.tokens, isNull);
+      expect(usage.byModelRole, isEmpty);
+    });
+  });
+
+  group('RalphApi.tokens', () {
+    test('GETs /tokens with project_id and decodes RalphTokenUsage',
+        () async {
+      final adapter = _FakeAdapter()
+        ..on('/ralph/tokens', _Reply.json(200, <String, dynamic>{
+          'loop_id': 'openhandapp-20260520-031234',
+          'overall': <String, dynamic>{
+            'calls': 100,
+            'tokens': 1234567,
+            'walltime_seconds': 5600,
+          },
+          'by_model_role': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'model': 'glm-4.6',
+              'role': 'worker',
+              'calls': 85,
+              'tokens': 1050000,
+              'tokens_unknown_count': 0,
+              'walltime_seconds': 4800,
+            },
+            <String, dynamic>{
+              'model': 'cp/claude-sonnet-4-6',
+              'role': 'oracle',
+              'calls': 15,
+              'tokens': null,
+              'tokens_unknown_count': 3,
+              'walltime_seconds': 800,
+            },
+          ],
+        }));
+      final usage = await _api(adapter)
+          .tokens(baseUrl: _baseUrl, projectId: 'openhandapp');
+      expect(adapter.lastRequest.method, 'GET');
+      expect(adapter.lastRequest.uri.path, '/api/v1/ralph/tokens');
+      expect(adapter.lastRequest.uri.queryParameters['project_id'],
+          'openhandapp');
+      expect(usage.loopId, 'openhandapp-20260520-031234');
+      expect(usage.overall.calls, 100);
+      expect(usage.overall.tokens, 1234567);
+      expect(usage.byModelRole, hasLength(2));
+      expect(usage.byModelRole.first.model, 'glm-4.6');
+      expect(usage.byModelRole.last.tokens, isNull);
+      expect(usage.tokensUnknownCount, 3);
+    });
+
+    test('403 → RalphApiException with a clear message', () async {
+      final adapter = _FakeAdapter()
+        ..on('/ralph/tokens', _Reply.json(403, const <String, dynamic>{}));
+      expect(
+        () => _api(adapter).tokens(baseUrl: _baseUrl, projectId: 'openhandapp'),
+        throwsA(isA<RalphApiException>()
+            .having((e) => e.statusCode, 'statusCode', 403)),
+      );
+    });
+
+    test('handles empty by_model_role gracefully', () async {
+      final adapter = _FakeAdapter()
+        ..on('/ralph/tokens', _Reply.json(200, <String, dynamic>{
+          'loop_id': 'loop-1',
+          'overall': <String, dynamic>{
+            'calls': 0,
+            'tokens': 0,
+            'walltime_seconds': 0,
+          },
+          'by_model_role': <Object>[],
+        }));
+      final usage = await _api(adapter)
+          .tokens(baseUrl: _baseUrl, projectId: 'project-1');
+      expect(usage.byModelRole, isEmpty);
+      expect(usage.overall.calls, 0);
+    });
+  });
 }

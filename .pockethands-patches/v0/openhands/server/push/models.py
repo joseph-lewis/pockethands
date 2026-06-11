@@ -429,6 +429,11 @@ class ExternalTranscript(Base):
     status = Column(String(32), nullable=False, default="finished")
     messages_json = Column(Text, nullable=False, default="[]")
     autopilot = Column(Boolean, nullable=False, default=False)
+    repo_key = Column(String(64), nullable=True)
+    repo_label = Column(String(512), nullable=True)
+    git_provider = Column(String(32), nullable=True)
+    branch = Column(String(255), nullable=True)
+    synced = Column(Boolean, nullable=True)
     created_at = Column(
         DateTime(timezone=True),
         nullable=False,
@@ -506,6 +511,61 @@ class InboundWebhook(Base):
             f"user_id={self.user_id!r} label={self.label!r} {state}>"
         )
 
+class RalphTokenUsage(Base):
+    """Per-loop LLM token + call usage aggregated by model and role (PRD §7).
+
+    One row per (user_id, project_id, model, role) tuple — a deduped record
+    of calls, tokens (nullable for subscription/PTY models), and walltime in
+    seconds. Model may be NULL for worker rounds (where no model name is tracked).
+    Tokens may be NULL when the model doesn't expose token metrics (e.g. a Claude
+    PTY subscription returns calls+walltime only). Walltime is the call duration
+    in seconds; a call with NULL tokens is counted (calls > 0 is the "was any work
+    done" signal). Per-user isolation: every query filters by the auth-resolved
+    ``user_id``; a client never supplies it. The composite ``(user_id, project_id,
+    model, role)`` is the natural key (unique together); reads are last-write-wins
+    (re-parsing the same iter logs is idempotent).
+    """
+
+    __tablename__ = "ralph_token_usage"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(String(255), nullable=False)
+    project_id = Column(String(255), nullable=False)
+    model = Column(String(255), nullable=True)  # NULL for worker (unknown model)
+    role = Column(String(32), nullable=False)  # 'worker' | 'oracle' | 'oracle_prime'
+    calls = Column(Integer, nullable=False, default=0)
+    tokens = Column(Integer, nullable=True)  # NULL when tokens unavailable
+    walltime_seconds = Column(Integer, nullable=False, default=0)
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "project_id",
+            "model",
+            "role",
+            name="uq_ralph_token_usage_key",
+        ),
+        Index("ix_ralph_token_usage_user_project", "user_id", "project_id"),
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<RalphTokenUsage user_id={self.user_id!r} "
+            f"project_id={self.project_id!r} model={self.model!r} "
+            f"role={self.role!r} calls={self.calls} tokens={self.tokens}>"
+        )
+
 
 def hash_api_key(plaintext: str) -> str:
     """Return the lowercase hex SHA-256 of a plaintext `gck_…` API key.
@@ -543,7 +603,8 @@ def init_db(engine: Engine) -> None:
     `pairing_codes` and `agent_api_keys` (PRD §3.1) and the Notify settings
     store `notify_settings` + `notify_project_settings` (PRD §3.2), and the
     general project-settings store `project_settings` + `project_settings_overrides`
-    (GoCode Project Settings PRD §4.1). Listing the tables explicitly keeps
+    (GoCode Project Settings PRD §4.1). Also covers `ralph_token_usage` for
+    per-loop token tracking (PRD §7). Listing the tables explicitly keeps
     `create_all` scoped to this package's `Base`.
     """
     Base.metadata.create_all(
@@ -560,6 +621,7 @@ def init_db(engine: Engine) -> None:
             IdeChatSyncSettings.__table__,
             ExternalTranscript.__table__,
             InboundWebhook.__table__,
+            RalphTokenUsage.__table__,
         ],
     )
 
@@ -581,6 +643,7 @@ __all__ = [
     "IdeChatSyncSettings",
     "ExternalTranscript",
     "InboundWebhook",
+    "RalphTokenUsage",
     "CONFLICT_STATUSES",
     "CONFLICT_STATUS_OPEN",
     "CONFLICT_STATUS_RESOLVING",
