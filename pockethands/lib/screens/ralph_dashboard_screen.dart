@@ -438,6 +438,36 @@ class _StatusCard extends StatelessWidget {
               _kv(context, 'ETA', '~$remainingMin min remaining'),
             if (status.lastCommitMsg != null)
               _kv(context, 'Last commit', status.lastCommitMsg!),
+            // D3.3: Surface the blocker reason when the loop is halted
+            if (status.blockedReason != null && status.blockedReason!.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.red.shade50,
+                    border: Border.all(color: Colors.red.shade300),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        'Blocked',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: Colors.red.shade700,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        status.blockedReason!,
+                        style: TextStyle(color: Colors.red.shade700),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
           ],
         ),
       ),

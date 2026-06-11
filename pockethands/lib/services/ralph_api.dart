@@ -159,6 +159,7 @@ class RalphStatus {
     this.currentIterElapsedSec = 0,
     this.currentIterExtensionsUsed = 0,
     this.currentIterHangBudgetSec = 0,
+    this.blockedReason,
     this.queueHalted = false,
     this.queueHaltReason,
     this.queuePendingCount = 0,
@@ -197,6 +198,10 @@ class RalphStatus {
   /// Effective hang budget for the live iter (base + extensions, capped).
   final int currentIterHangBudgetSec;
 
+  /// Optional reason why the loop is blocked (when status == 'blocked').
+  /// Used to surface the blocker reason on the dashboard when halted.
+  final String? blockedReason;
+
   final bool queueHalted;
   final String? queueHaltReason;
   final int queuePendingCount;
@@ -223,6 +228,7 @@ class RalphStatus {
       currentIterElapsedSec: _intOr(m['current_iter_elapsed_sec'], 0),
       currentIterExtensionsUsed: _intOr(m['current_iter_extensions_used'], 0),
       currentIterHangBudgetSec: _intOr(m['current_iter_hang_budget_sec'], 0),
+      blockedReason: _str(m['blocked_reason']),
       queueHalted: _boolOr(m['queue_halted'], false),
       queueHaltReason: _str(m['queue_halt_reason']),
       queuePendingCount: _intOr(m['queue_pending_count'], 0),
@@ -251,6 +257,7 @@ class RalphStatus {
         'current_iter_elapsed_sec': currentIterElapsedSec,
         'current_iter_extensions_used': currentIterExtensionsUsed,
         'current_iter_hang_budget_sec': currentIterHangBudgetSec,
+        if (blockedReason != null) 'blocked_reason': blockedReason,
         'queue_halted': queueHalted,
         if (queueHaltReason != null) 'queue_halt_reason': queueHaltReason,
         'queue_pending_count': queuePendingCount,
@@ -278,6 +285,7 @@ class RalphStatus {
       other.currentIterElapsedSec == currentIterElapsedSec &&
       other.currentIterExtensionsUsed == currentIterExtensionsUsed &&
       other.currentIterHangBudgetSec == currentIterHangBudgetSec &&
+      other.blockedReason == blockedReason &&
       other.queueHalted == queueHalted &&
       other.queueHaltReason == queueHaltReason &&
       other.queuePendingCount == queuePendingCount;
@@ -303,6 +311,7 @@ class RalphStatus {
         currentIterElapsedSec,
         currentIterExtensionsUsed,
         currentIterHangBudgetSec,
+        blockedReason,
         queueHalted,
         queueHaltReason,
         queuePendingCount,
