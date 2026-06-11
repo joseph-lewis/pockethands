@@ -228,5 +228,200 @@ void main() {
             findsOneWidget);
       },
     );
+
+    // D4.2: Expanded state tests
+    testWidgets(
+      'tapping collapsed banner expands it',
+      (WidgetTester tester) async {
+        final status = RalphStatus(
+          loopId: 'test-loop',
+          status: 'running',
+          iterCurrent: 3,
+          iterTotalDone: 2,
+          iterTotalFailed: 0,
+          trackerDone: 5,
+          trackerTotal: 10,
+        );
+        await tester.pumpWidget(buildBanner(status));
+        // Initially collapsed
+        expect(find.byKey(const ValueKey('autopilot-roof-banner-collapsed')),
+            findsOneWidget);
+        expect(find.byKey(const ValueKey('autopilot-roof-banner-expanded')),
+            findsNothing);
+        // Tap to expand
+        await tester.tap(find.byKey(const ValueKey('autopilot-roof-banner-collapsed')));
+        await tester.pumpAndSettle();
+        // Now expanded
+        expect(find.byKey(const ValueKey('autopilot-roof-banner-expanded')),
+            findsOneWidget);
+        expect(find.byKey(const ValueKey('autopilot-roof-banner-collapsed')),
+            findsNothing);
+      },
+    );
+
+    testWidgets(
+      'expanded banner shows analytics sections',
+      (WidgetTester tester) async {
+        final status = RalphStatus(
+          loopId: 'test-loop',
+          status: 'running',
+          iterCurrent: 3,
+          iterTotalDone: 2,
+          iterTotalFailed: 0,
+          trackerDone: 5,
+          trackerTotal: 10,
+        );
+        await tester.pumpWidget(buildBanner(status));
+        // Expand
+        await tester.tap(find.byKey(const ValueKey('autopilot-roof-banner-collapsed')));
+        await tester.pumpAndSettle();
+        // Check for analytics sections
+        expect(find.text('Autopilot Analytics'), findsOneWidget);
+        expect(find.text('Progress'), findsOneWidget);
+        expect(find.text('Tasks'), findsOneWidget);
+        expect(find.text('Tokens'), findsOneWidget);
+        expect(find.text('50%'), findsOneWidget); // 5/10 = 50%
+        expect(find.text('5 / 10 tasks completed'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'expanded banner shows blocker reason when blocked',
+      (WidgetTester tester) async {
+        final status = RalphStatus(
+          loopId: 'test-loop',
+          status: 'blocked',
+          iterCurrent: 5,
+          iterTotalDone: 2,
+          iterTotalFailed: 1,
+          trackerDone: 3,
+          trackerTotal: 10,
+          blockedReason: 'Waiting for user input',
+        );
+        await tester.pumpWidget(buildBanner(status));
+        // Expand
+        await tester.tap(find.byKey(const ValueKey('autopilot-roof-banner-collapsed')));
+        await tester.pumpAndSettle();
+        // Check blocker is shown
+        expect(find.text('Blocker'), findsOneWidget);
+        expect(find.text('Waiting for user input'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'expanded banner hides blocker reason when not blocked',
+      (WidgetTester tester) async {
+        final status = RalphStatus(
+          loopId: 'test-loop',
+          status: 'running',
+          iterCurrent: 3,
+          iterTotalDone: 2,
+          iterTotalFailed: 0,
+          trackerDone: 5,
+          trackerTotal: 10,
+          blockedReason: null, // No blocker
+        );
+        await tester.pumpWidget(buildBanner(status));
+        // Expand
+        await tester.tap(find.byKey(const ValueKey('autopilot-roof-banner-collapsed')));
+        await tester.pumpAndSettle();
+        // Blocker section should not be present
+        expect(find.text('Blocker'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'collapse button in expanded panel collapses it',
+      (WidgetTester tester) async {
+        final status = RalphStatus(
+          loopId: 'test-loop',
+          status: 'running',
+          iterCurrent: 3,
+          iterTotalDone: 2,
+          iterTotalFailed: 0,
+          trackerDone: 5,
+          trackerTotal: 10,
+        );
+        await tester.pumpWidget(buildBanner(status));
+        // Expand
+        await tester.tap(find.byKey(const ValueKey('autopilot-roof-banner-collapsed')));
+        await tester.pumpAndSettle();
+        // Now expanded — find the collapse button
+        expect(find.byKey(const ValueKey('autopilot-roof-banner-expanded')),
+            findsOneWidget);
+        // Tap collapse button (the expand_less icon in the expanded panel)
+        await tester.tap(find.byIcon(Icons.expand_less));
+        await tester.pumpAndSettle();
+        // Back to collapsed
+        expect(find.byKey(const ValueKey('autopilot-roof-banner-collapsed')),
+            findsOneWidget);
+        expect(find.byKey(const ValueKey('autopilot-roof-banner-expanded')),
+            findsNothing);
+      },
+    );
+
+    testWidgets(
+      'expanded panel shows "Full Report" button',
+      (WidgetTester tester) async {
+        final status = RalphStatus(
+          loopId: 'test-loop',
+          status: 'running',
+          iterCurrent: 3,
+          iterTotalDone: 2,
+          iterTotalFailed: 0,
+          trackerDone: 5,
+          trackerTotal: 10,
+        );
+        await tester.pumpWidget(buildBanner(status));
+        // Expand
+        await tester.tap(find.byKey(const ValueKey('autopilot-roof-banner-collapsed')));
+        await tester.pumpAndSettle();
+        // Check for Full Report button
+        expect(find.text('Full Report'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'expanded panel shows "Stop" button',
+      (WidgetTester tester) async {
+        final status = RalphStatus(
+          loopId: 'test-loop',
+          status: 'running',
+          iterCurrent: 3,
+          iterTotalDone: 2,
+          iterTotalFailed: 0,
+          trackerDone: 5,
+          trackerTotal: 10,
+        );
+        await tester.pumpWidget(buildBanner(status));
+        // Expand
+        await tester.tap(find.byKey(const ValueKey('autopilot-roof-banner-collapsed')));
+        await tester.pumpAndSettle();
+        // Check for Stop button
+        expect(find.text('Stop'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'expanded panel scrolls content when needed',
+      (WidgetTester tester) async {
+        final status = RalphStatus(
+          loopId: 'test-loop',
+          status: 'blocked',
+          iterCurrent: 50, // High iter count
+          iterTotalDone: 25,
+          iterTotalFailed: 10,
+          trackerDone: 8,
+          trackerTotal: 10,
+          blockedReason: 'A very long blocker reason that might cause wrapping or scrolling',
+        );
+        await tester.pumpWidget(buildBanner(status));
+        // Expand
+        await tester.tap(find.byKey(const ValueKey('autopilot-roof-banner-collapsed')));
+        await tester.pumpAndSettle();
+        // The SingleChildScrollView should be present and functional
+        expect(find.byType(SingleChildScrollView), findsOneWidget);
+      },
+    );
   });
 }
