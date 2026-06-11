@@ -3,38 +3,37 @@
 > The loop picks the FIRST unchecked box every iteration. Order matters.
 > Each item must be **independently verifiable** — passing tests + lint should be possible per task.
 > The loop only checks a box when ALL guardrails pass for that task.
-> FULL SPEC: docs/GOCODE_SYNC_REPO_AND_AUTOPILOT_MONITORING_PRD_2026-06-11.md
-> Read the PRD §1 GROUND TRUTH before each task — it lists exact files/lines and
-> what already exists (DO NOT rebuild). Honor the HARD GATES in PRD §8.
 
 ## Tasks
 
 <!-- TASKS_START -->
-- [x] D1.1 (sync-ts): Port/share gocode-notify's repo_key.ts deriveRepoIdentity()+normalizeRemoteUrl() into gocode-sync; add deriveBranch(cwd,git)=git rev-parse --abbrev-ref HEAD (null on fail/detached). NEVER throw. Vitest: repo_key/label/provider/branch derived; local: fallback; null branch detached. (PRD §2.1, §2.6)
-- [x] D1.2 (sync-ts): cursor.ts/claude.ts/opencode.ts capture adapters attach repo_key, repo_label, git_provider (github|gitlab|null from host), branch, synced. Best-effort, additive, no-git workspace still uploads. KEEP external_chat_id hash = (source,workspace_path,ide_session_id). Vitest per adapter. (PRD §2.1)
-- [x] D1.3 (sync-ts): upload.ts UploadBody + POST body gain repo_key?,repo_label?,git_provider?,branch?,synced? (all optional). Vitest: body shape; legacy body still valid. (PRD §2.2)
-- [x] D1.4 (server): ide_chats_routes.py UploadRequest add the 5 fields (extra=forbid requires declaration); expose on IdeChatDetail + (repo_key,repo_label,branch) on IdeChatSummary. pytest: upload-with + upload-without (back-compat) round-trip. (PRD §2.3)
-- [x] D1.5 (server): models.py ExternalTranscript add nullable cols repo_key,repo_label,git_provider,branch,synced via additive migration matching existing pattern (no drop/recreate). pytest: persists + round-trips; old rows null. (PRD §2.3)
-- [x] D1.6 (server): GET /api/v1/ide-chats gains optional repo_key/repo_label filter, user_id scoping intact. pytest: filter works + ISOLATION (user B can't see user A repo chats). (PRD §2.3, §8.5)
-- [x] D1.7 (dart): IdeChatDetail + IdeChatSummary gain repoKey,repoLabel,gitProvider,branch,synced (nullable) + bool canAutoResolveRepo. Unit: fromJson incl all-null + legacy payload. (PRD §2.4, §2.6)
-- [x] D2.1 (dart): external_ide_chat_screen.dart _continueInGoCode skips _RepoPickerSheet when canAutoResolveRepo AND repoLabel matches a user repo; stages PendingIdeSeed + pushes NewChatScreen {repo,gitProvider,branch}. Honor branch when remote has it else default. Keep picker + "from <repo>" hint otherwise. Widget tests both paths. (PRD §3.1, §3.4)
-- [x] D2.2 (dart): After Continue (auto OR picked) the new chat opens ready-to-type at the bottom (confirm prior UX overhaul scroll-to-bottom holds). Widget test. (PRD §3.2)
-- [x] D2.3 (dart): project_detail_screen.dart adds "Synced IDE chats" section querying GET /ide-chats?repo_key=<this repo>; reuse ide_chats_list tile (read-only), empty=no section, existing conversations list untouched. Widget tests incl. isolation-by-repo + empty. (PRD §3.3, §3.4)
-- [x] D3.1 (dart): push_notification_service.dart _onPush routing — ralph_completed/advanced -> monitoring page; ralph_question -> chat w/ question card + banner present; ralph_halted -> monitoring w/ blocker reason; loop_completed/halted -> local summary/project (NOT bare Home). Keep _deepLinkPush reset-to-Home. Unit/widget tests per kind. (PRD §4.1, §4.4)
-- [x] D3.2 (dart+router): wire RalphProgressScreen.routeName + kRalphDashboardRouteName into the router reachable by deeplink w/ loop/project id args; respect foregroundedConversationIdProvider. Test routes resolve. (PRD §4.1)
-- [x] D3.3 (dart): ralph_dashboard_screen.dart _StatusCard surfaces loopStatus.blockedReason when set (so halt deeplink shows WHY). Widget test. (PRD §4.3, §4.4)
-- [x] D6.1 (server): accumulate per-loop usage by (model,role worker/oracle/oracle_prime): calls, tokens(nullable), walltime — prefer OpenHands per-conversation LLM metrics, else parse iter logs (tokens=/finish=/[PRIME:]). Dedup/idempotent. Expose GET /api/v1/ralph/tokens (or extend /progress), user-scoped. pytest: aggregation, null-token counted-not-summed, idempotent, isolation. (PRD §7.1, §7.3)
-- [x] D6.2 (dart): RalphTokenUsage model in ralph_api.dart (overall + per-model/role rows) + fetch (poll ~60s). Unit: fromJson incl null tokens + TOK? count. (PRD §7.2, §7.3)
-- [x] D6.3 (dart): tokens section widget — headline (total tokens or "n/a — subscription", calls, top model) + expandable per-model/role table; "n/a" not "0" for null; absent data hides section. Widget tests. (PRD §7.2, §7.3)
-- [x] D4.1 (dart): sticky roof banner (collapsed) in loop ChatScreen pinned under AppBar — status label + mini LinearProgressIndicator (% tracker) + "iter N · branch" + chevron; key autopilot-roof-banner-collapsed; composer usable; one status source (reuse RalphComposerStatusStrip data). Non-loop chat shows NO banner. Widget tests + regression. (PRD §5.1, §5.5)
-- [x] D4.2 (dart): tapping collapsed banner expands DOWN to capped(~55-70%)+scrollable analytics panel — progress+%+iter, tracker checklist, branch+runtime+ETA, tokens summary (D6), models, pending QuestionCard, blocker reason, Stop (guarded POST /ralph/stop), "Open full report" -> RalphProgressScreen; key autopilot-roof-banner-expanded; collapse reveals chat. Widget tests. (PRD §5.2, §5.5)
-- [x] D4.3 (dart): keyboard-safety — roof banner stays visible + no layout jump/overlap when keyboard toggles (reuse queued-banner approach); composer still works. Widget test mirroring queued-banner keyboard test. (PRD §5.1, §5.5, §8.9)
-- [ ] D4.4 (dart): loop chat tied to PRD+project+branch — user can type to adjust PRD/ask opinion (normal message, "considered next iteration"), Cancel=guarded /ralph/stop, Resume only if real endpoint else via answering blocker. Be HONEST in UI about what takes effect when; never fake a control. Widget tests (send message, Stop). (PRD §5.3, §5.5)
-- [ ] D4.5 (dart): home RalphStatusTile + Autopilot tab (active_runs_screen.dart) open this loop-chat-with-roof-banner. Widget test: tapping active loop -> chat w/ banner. (PRD §5.4)
-- [ ] D5.1 (notify-ts): on_stop.ts also POSTs a best-effort local-loop progress snapshot (failed POST NEVER blocks hook/loop). New loop_progress.ts sender mirroring launch.ts; reuse repo_key.ts. Parse tracker.md done/total, status, branch(+branch_pushed), prd_title. Vitest: compose+post, tracker parse, branch incl pushed=false, failed POST no-throw. (PRD §6.1, §6.3, §6.5)
-- [ ] D5.2 (server): POST /api/v1/notify/loop-progress (gck_ key auth, NOT JWT) upserts last-write-wins per (user,repo_key,loop) in a small table; GET ?repo_key= returns latest; user-scoped; rate-limited like notify/launch. pytest: upsert, GET latest, ISOLATION, auth. (PRD §6.2, §6.5)
-- [ ] D5.3 (dart): LocalLoopSummaryScreen (reuse RalphProgressScreen widgets/trimmed) fed by GET /notify/loop-progress?repo_key= — PRD title, progress+%, checklist, status+blocker/question, branch ("local — not pushed yet" when !branch_pushed), tokens if present; observe-only "running on your computer" banner; NO Stop/answer. Reachable from notif tap + Autopilot tab; worst case -> project. Widget tests incl local-branch note + empty/stale. (PRD §6.4, §6.5)
-- [ ] FINAL: full flutter analyze (No issues found!) + flutter test (no NEW failures vs baseline; ~28 pre-existing flaky allowed) + gocode-sync/notify vitest + server pytest all green. Confirm prior UX overhaul (chat-bottom, queued banner, new-chat picker, local-first git, home redesign) intact. Overlay .py committed; live Docker rebuild = operator-verified (NOT in loop). Update SUMMARY.md. (PRD §8, §13)
+- [ ] A1 (dart): drift `installed_targets` table (account-scoped) + additive migration; upsert/read/expire; unit tests incl. isolation + legacy-DB migrate + expired-not-live. (PRD §2.A1)
+- [ ] A2 (dart): button hydrates from drift FIRST then revalidates; remove sole reliance on in-session optimistic provider; widget tests (Open present on first frame from drift; flips to Install on expired revalidate; apk mirror). (PRD §2.A2)
+- [ ] A3 (dart): drift row ⇒ repo treated installable immediately (detect never HIDES a known button); widget tests known vs unknown repo. (PRD §2.A3)
+- [ ] B3 (server): emit FCM `deploy_done/deploy_failed/build_done/build_failed` from deploy/build terminal state (best-effort, never block job); extend notify kinds; pytest incl. failing-POST-no-throw + isolation. (PRD §3.B3)
+- [ ] B1 (dart): "Run in background" button on web + apk sheets; `backgroundJobsProvider` + drift `background_jobs` persistence; widget test. (PRD §3.B1)
+- [ ] B2 (dart): app-bar background-job indicator; tap re-opens sheet bound to job id + resumes SSE / fetches /result; widget test. (PRD §3.B2)
+- [ ] B4 (dart): `_onPush` routing for the 4 new kinds → success/error dialog bound to job_id; cold-start resolves from drift + /result; unit/widget tests per kind. (PRD §3.B4)
+- [ ] B5 (dart): foreground presenter banner on background-job completion → opens the dialog; widget test. (PRD §3.B5)
+- [ ] C1 (dart): single failure dialog (drop the intermediate Close-only card); rename AI button "Fix with AI"; infra kinds stay non-AI; widget tests (one dialog, seed still fires). (PRD §4.C1)
+- [ ] C2 (dart): single success dialog with build time (client + server timings) + Open + View live; apk variant; widget tests. (PRD §4.C2)
+- [ ] D1 (deps+dart): add `url_launcher`; promote `defaultWebSiteOpener` to external launch w/ clipboard fallback; keep provider seam + A2HS coach; widget test + clean analyze. (PRD §5.D1)
+- [ ] D2 (dart): success-dialog Open/View-live route through the launching opener; widget test. (PRD §5.D2)
+- [ ] E1 (server): per-stage timing instrumentation (clone/detect/install/build/publish) + structured log line + result JSON + dialog breakdown; pytest. (PRD §6.E1)
+- [ ] E2 (server+builds): persistent pm cache volume (pnpm store / npm / yarn / nuget), per-user mutable caches; README; unit asserts docker argv has cache mounts+env; operator does live rebuild. (PRD §6.E2)
+- [ ] E3 (server): warm builder pool (min/max/ttl/reap, concurrency-safe); pytest acquire/refill/reap/fallback. (PRD §6.E3)
+- [ ] E4 (server): lockfile-hash incremental build cache (exact-match reuse, never cross user/repo); pytest skip-on-match + isolation. (PRD §6.E4)
+- [ ] E5 (verify): real cold+warm deploy timings report under docs/test-reports/<date>-deploy-speed/ with before/after + honest operator-blocked notes. (PRD §6.E5)
+- [ ] F1 (server): fix `/git/branches/search` 422 (empty query lists; default provider github; missing repository ⇒ clear 400); pytest. (PRD §7.F1)
+- [ ] F2 (dart): branch service always sends repository+provider; chip shows REAL branch not "current"; selecting writes shared default; widget tests (no 422, shows `dev`). (PRD §7.F0/F2)
+- [ ] F3 (dart): simplify `_BranchPickerSheet` (compact auto-push line, keep search/use-current/list+check); widget test. (PRD §7.F3)
+- [ ] F4 (dart): install-screen branch dropdown — defaults to project default, threads `gitRef`, writes back shared default, feeds Fix-with-AI handoff branch; widget tests. (PRD §7.F4)
+- [ ] F5 (dart): editable web slug field w/ live `/web/slug/check` + full-URL preview + `slugOverride` on deploy; widget tests. (PRD §7.F5)
+- [ ] F6 (dart): ModelBadge shows real model name (after last `/`); add search to switch sheet; keep current-tick + default-star; widget tests. (PRD §7.F6)
+- [ ] F7 (dart): chat-screen slim sub-app-bar (PreferredSize) hosting named branch+model pills; roof banner repositioned BELOW it (position-only); widget/golden tests + keyboard-safety. (PRD §7.F7)
+- [ ] F8 (dart): project-detail slim sub-app-bar hosting named Install/Open + settings + background-job indicator; full project name unclipped; widget tests. (PRD §7.F8)
+- [ ] G1 (dart): Fix-with-AI handoff opens ChatScreen immediately (skip launcher), warm at top, seed preloaded, send held until READY; gate to seeded/handoff case; widget tests + normal-new-chat regression. (PRD §8.G1)
+- [ ] FINAL: full `flutter analyze` (No issues found!) + `flutter test` (no NEW failures vs baseline) + server pytest all green. Confirm detect-cache, multi-target picker, roof-banner contract (sync-autopilot worktree), chat-bottom, queued banner all intact. Overlay .py committed; live Docker rebuild + warm-pool/cache-volume = operator-verified (NOT in loop). Write docs/GOCODE_INSTALL_DEPLOY_APPBAR_SUMMARY.md. (PRD §11, §12)
 <!-- TASKS_END -->
 
 ## When all boxes are checked
