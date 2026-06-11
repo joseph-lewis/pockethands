@@ -114,7 +114,8 @@ const List<GlobalMcpCatalogEntry> kGlobalMcpCatalog = <GlobalMcpCatalogEntry>[
     // AC-4: names the selling point (independent reviewer, second opinion),
     // echoing the "About Sentinel" dialog. A per-row info affordance is
     // [DEFERRED — no per-row info pattern] (these rows have no info dialog).
-    description: 'Independent AI code reviewer — a second opinion on every change',
+    description:
+        'Independent AI code reviewer — a second opinion on every change',
     stores: 'your review history',
     serverResource: '~10 MB / project',
     bundledRule: true,
@@ -230,9 +231,7 @@ class GlobalMcpsState {
   McpOptInStatus statusFor(String name) {
     final s = statuses[name];
     if (s != null) return s;
-    return optedIn.contains(name)
-        ? McpOptInStatus.active
-        : McpOptInStatus.off;
+    return optedIn.contains(name) ? McpOptInStatus.active : McpOptInStatus.off;
   }
 
   GlobalMcpsState copyWith({
@@ -257,8 +256,8 @@ class GlobalMcpsState {
 
 class GlobalMcpsController extends StateNotifier<GlobalMcpsState> {
   GlobalMcpsController({required Ref ref})
-      : _ref = ref,
-        super(const GlobalMcpsState());
+    : _ref = ref,
+      super(const GlobalMcpsState());
 
   final Ref _ref;
 
@@ -307,11 +306,12 @@ class GlobalMcpsController extends StateNotifier<GlobalMcpsState> {
     state = state.copyWith(optedIn: nextOptedIn, statuses: nextStatuses);
   }
 
-  /// Toggle [name] ON ([turnOn] true) or OFF. On success the local
-  /// opted-in set is updated directly — the toggle routes are the
-  /// authority on the new state, so no extra round-trip is needed.
-  /// The result is returned to the caller so it can show a snackbar;
-  /// toggle errors are deliberately NOT written into [loadError].
+  /// Toggle [name] ON ([turnOn] true) or OFF.
+  ///
+  /// Installs are confirm-then-show: after the POST returns, the controller
+  /// re-fetches `GET /api/v1/settings` and only renders Uninstall once the
+  /// refreshed opt-in set contains [name]. This keeps the UI honest when the
+  /// server accepts the POST but persistence/reconciliation later fails.
   Future<ToggleMcpOptInResult> toggle(String name, bool turnOn) async {
     if (state.toggling.contains(name)) {
       return const ToggleMcpOptInError('A change is already in progress.');
@@ -326,28 +326,31 @@ class GlobalMcpsController extends StateNotifier<GlobalMcpsState> {
     final nextToggling = <String>{...state.toggling}..remove(name);
     switch (r) {
       case ToggleMcpOptInOk():
-        final nextOptedIn = <String>{...state.optedIn};
-        final nextStatuses = <String, McpOptInStatus>{...state.statuses};
-        if (turnOn) {
-          // PRD §6.3: the opt-in enqueues an async provisioning job —
-          // show `provisioning` (orange) until the realtime feed
-          // reports `active`. T-AP2-FL5.
-          nextOptedIn.add(name);
-          nextStatuses[name] = McpOptInStatus.provisioning;
-        } else {
-          nextOptedIn.remove(name);
-          nextStatuses.remove(name);
+        final confirmed = await service.getOptIns(baseUrl: baseUrl);
+        if (!mounted) return r;
+        switch (confirmed) {
+          case GetMcpOptInsOk(:final optedIn, :final statuses):
+            state = state.copyWith(
+              toggling: nextToggling,
+              optedIn: optedIn,
+              statuses: statuses,
+              unauthorized: false,
+            );
+            if (turnOn && !optedIn.contains(name)) {
+              return const ToggleMcpOptInError(
+                'Install failed — Retry. The server accepted the request but '
+                'did not confirm the opt-in on refresh.',
+              );
+            }
+          case GetMcpOptInsUnauthorized():
+            state = state.copyWith(toggling: nextToggling, unauthorized: true);
+            return const ToggleMcpOptInUnauthorized();
+          case GetMcpOptInsError(:final message):
+            state = state.copyWith(toggling: nextToggling);
+            return ToggleMcpOptInError(message);
         }
-        state = state.copyWith(
-          toggling: nextToggling,
-          optedIn: nextOptedIn,
-          statuses: nextStatuses,
-        );
       case ToggleMcpOptInUnauthorized():
-        state = state.copyWith(
-          toggling: nextToggling,
-          unauthorized: true,
-        );
+        state = state.copyWith(toggling: nextToggling, unauthorized: true);
       case ToggleMcpOptInError():
         // Leave [optedIn] untouched — the switch springs back to its
         // pre-tap position on the next build.
@@ -357,13 +360,15 @@ class GlobalMcpsController extends StateNotifier<GlobalMcpsState> {
   }
 }
 
-final globalMcpsControllerProvider = StateNotifierProvider.autoDispose<
-    GlobalMcpsController, GlobalMcpsState>((ref) {
-  final c = GlobalMcpsController(ref: ref);
-  // ignore: discarded_futures
-  c.refresh();
-  return c;
-});
+final globalMcpsControllerProvider =
+    StateNotifierProvider.autoDispose<GlobalMcpsController, GlobalMcpsState>((
+      ref,
+    ) {
+      final c = GlobalMcpsController(ref: ref);
+      // ignore: discarded_futures
+      c.refresh();
+      return c;
+    });
 
 // ─── Screen ──────────────────────────────────────────────────────────
 
@@ -385,12 +390,12 @@ class GlobalMcpsScreen extends ConsumerWidget {
 
     // T-AP2-FL5: fold realtime `mcp.opt_in.status_change` events into
     // the controller so each toggle's status dot tracks the server.
-    ref.listen<AsyncValue<McpOptInStatusEvent>>(
-      mcpOptInStatusEventsProvider,
-      (previous, next) {
-        next.whenData(ctrl.applyStatusEvent);
-      },
-    );
+    ref.listen<AsyncValue<McpOptInStatusEvent>>(mcpOptInStatusEventsProvider, (
+      previous,
+      next,
+    ) {
+      next.whenData(ctrl.applyStatusEvent);
+    });
 
     Widget body;
     if (state.isLoading) {
@@ -447,8 +452,7 @@ class GlobalMcpsScreen extends ConsumerWidget {
               // Workflow defaults" action — per-user model overrides +
               // concurrency + the maxAgents cost-guardrail ceiling.
               onConfigureDefaults: entry.name == 'claude-workflows'
-                  ? () =>
-                      context.push(DynamicWorkflowDefaultsScreen.routePath)
+                  ? () => context.push(DynamicWorkflowDefaultsScreen.routePath)
                   : null,
             ),
           // PRD §6.1 (T14): a "Request an MCP" entry point for tools that
@@ -470,10 +474,7 @@ class GlobalMcpsScreen extends ConsumerWidget {
           ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: ctrl.refresh,
-        child: body,
-      ),
+      body: RefreshIndicator(onRefresh: ctrl.refresh, child: body),
     );
   }
 
@@ -488,8 +489,7 @@ class GlobalMcpsScreen extends ConsumerWidget {
     // cancel / barrier-dismiss leaves [optedIn] untouched, so the switch
     // springs back to ON on the next build. Turn-ON is never gated.
     if (!turnOn) {
-      final confirmed =
-          await showMcpOptOutConfirmDialog(context, entry: entry);
+      final confirmed = await showMcpOptOutConfirmDialog(context, entry: entry);
       if (!context.mounted || !confirmed) return;
     }
     final messenger = ScaffoldMessenger.maybeOf(context);
@@ -517,10 +517,10 @@ class GlobalMcpsScreen extends ConsumerWidget {
                   // container to spin up — it just registers the bridge
                   // client — so it gets its own no-container copy.
                   ? (entry.isStdio
-                      ? 'Enabling ${entry.displayName} — connecting to '
-                          'your bridge'
-                      : 'Installing ${entry.displayName} — your isolated '
-                          'container will be ready in ~30s')
+                        ? 'Enabling ${entry.displayName} — connecting to '
+                              'your bridge'
+                        : 'Installing ${entry.displayName} — your isolated '
+                              'container will be ready in ~30s')
                   : '${entry.displayName} uninstalled',
             ),
           ),
@@ -556,8 +556,9 @@ class _Intro extends StatelessWidget {
         'These are on by default — turn off any you don\'t need. Each runs '
         'in your isolated container, and the ones marked "Includes usage '
         'rules" attach a how-to-use rule that turns on and off with them.',
-        style: theme.textTheme.bodyMedium
-            ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+        style: theme.textTheme.bodyMedium?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
       ),
     );
   }
@@ -578,8 +579,9 @@ class _RequestMcpButton extends StatelessWidget {
         children: [
           Text(
             "Don't see what you need?",
-            style: theme.textTheme.bodyMedium
-                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
           const SizedBox(height: 8),
           OutlinedButton.icon(
@@ -657,16 +659,16 @@ class _McpToggleTile extends StatelessWidget {
             ),
           )
         : isOptedIn
-            ? OutlinedButton(
-                key: ValueKey('global-mcp-uninstall-${entry.name}'),
-                onPressed: onUninstall,
-                child: const Text('Uninstall'),
-              )
-            : FilledButton(
-                key: ValueKey('global-mcp-install-${entry.name}'),
-                onPressed: onInstall,
-                child: const Text('Install'),
-              );
+        ? OutlinedButton(
+            key: ValueKey('global-mcp-uninstall-${entry.name}'),
+            onPressed: onUninstall,
+            child: const Text('Uninstall'),
+          )
+        : FilledButton(
+            key: ValueKey('global-mcp-install-${entry.name}'),
+            onPressed: onInstall,
+            child: const Text('Install'),
+          );
 
     return Card(
       key: ValueKey('global-mcp-tile-${entry.name}'),
@@ -698,10 +700,7 @@ class _McpToggleTile extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 2),
-                  Text(
-                    entry.description,
-                    style: theme.textTheme.bodyMedium,
-                  ),
+                  Text(entry.description, style: theme.textTheme.bodyMedium),
                   // PRD §3.4: DBMCP is per-user-per-project, so its
                   // Install routes to the per-project setup screen.
                   if (entry.name == 'dbmcp')
@@ -766,7 +765,8 @@ class _McpToggleTile extends StatelessWidget {
                       alignment: Alignment.centerLeft,
                       child: TextButton.icon(
                         key: ValueKey(
-                            'global-mcp-configure-defaults-${entry.name}'),
+                          'global-mcp-configure-defaults-${entry.name}',
+                        ),
                         onPressed: onConfigureDefaults,
                         icon: const Icon(Icons.tune, size: 18),
                         label: const Text('Dynamic Workflow defaults'),
@@ -779,13 +779,15 @@ class _McpToggleTile extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(
                     'Stores: ${entry.stores}',
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: scheme.onSurfaceVariant),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
                   Text(
                     'Server resource: ${entry.serverResource}',
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: scheme.onSurfaceVariant),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
                 ],
               ),
@@ -878,15 +880,17 @@ class _Unauthorized extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.lock_person_outlined,
-                size: 64, color: scheme.onSurfaceVariant),
+            Icon(
+              Icons.lock_person_outlined,
+              size: 64,
+              color: scheme.onSurfaceVariant,
+            ),
             const SizedBox(height: 12),
             Text('Sign-in required', style: text.titleMedium),
             const SizedBox(height: 4),
             Text(
               "Your session expired. We'll send you back to sign in.",
-              style:
-                  text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+              style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
               textAlign: TextAlign.center,
             ),
           ],
@@ -916,8 +920,7 @@ class _LoadFailed extends StatelessWidget {
             const SizedBox(height: 4),
             Text(
               message,
-              style:
-                  text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+              style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
               textAlign: TextAlign.center,
             ),
           ],

@@ -17,7 +17,7 @@
 - [x] D2.4 (dart): "Mine now" button on stale MemPalace card → D1.4 endpoint → refresh toward green; widget test. (§2.4)
 - [x] D3.1 (server): reproduce + pin the install→refresh persistence gap on the live nested layout; journal root-cause statement. (§3.1)
 - [x] D3.2 (server): fix persistence so opt-in survives a fresh GET + provision pass doesn't clobber it; pytest round-trip + isolation. (§3.2)
-- [ ] D3.3 (dart): confirm-then-show install UI; "Install failed — Retry" on non-persist; row survives refresh; widget tests. (§3.3)
+- [x] D3.3 (dart): confirm-then-show install UI; "Install failed — Retry" on non-persist; row survives refresh; widget tests. (§3.3)
 - [ ] D4 (deploy): gated self-rebuild with pre-backup + §4.3 verification + AUTO-ROLLBACK on failure + deploy doc. (§4)
 - [ ] FINAL: `flutter analyze` clean; no NEW flutter test failures; server pytest green; overlays committed; SUMMARY.md updated; §5 acceptance A–I met. (§5)
 <!-- TASKS_END -->
