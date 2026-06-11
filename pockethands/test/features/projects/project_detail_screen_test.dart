@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pockethands/features/ide_chats/ide_chats_service.dart';
-import 'package:pockethands/features/projects/app_conversation.dart';
 import 'package:pockethands/features/projects/app_conversations_service.dart';
 import 'package:pockethands/features/projects/project_detail_screen.dart';
 
