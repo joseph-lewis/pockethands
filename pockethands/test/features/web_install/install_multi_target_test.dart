@@ -18,6 +18,7 @@ import 'package:pockethands/features/apk_install/apk_installer.dart';
 import 'package:pockethands/features/apk_install/install_app_bar_action.dart';
 import 'package:pockethands/features/web_install/web_build_service.dart';
 import 'package:pockethands/features/web_install/web_detect_service.dart';
+import 'package:pockethands/features/web_install/web_sites_service.dart';
 
 class _FakeApkDetect implements ApkDetectService {
   _FakeApkDetect(this.result);
@@ -85,6 +86,10 @@ Future<void> _pump(
         webDetectServiceProvider.overrideWithValue(_FakeWebDetect(web)),
         apkInstallerProvider.overrideWithValue(_FakeInstaller()),
         apkCrashChannelProvider.overrideWithValue(_FakeCrashChannel()),
+        // Default: no persisted server sites (deterministic, no network). The
+        // deployed-flip cases override webInstalledUrlProvider directly, which
+        // short-circuits this. T-D3 made the URL derive from this list.
+        webSitesProvider.overrideWith((ref) async => const <WebSiteRecord>[]),
         ...extra,
       ],
       child: const MaterialApp(

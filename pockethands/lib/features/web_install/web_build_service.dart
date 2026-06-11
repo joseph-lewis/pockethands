@@ -19,6 +19,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
+import 'web_sites_service.dart';
 
 /// The deploy-job lifecycle stages, matching the server `WebDeployStatus`
 /// strings (PRD §2.2). Kept as constants (not an enum) so they map straight to
@@ -405,10 +406,87 @@ final webBuildServiceProvider = Provider<WebBuildService>((ref) {
   return WebBuildService(dio: ref.watch(authenticatedDioProvider));
 });
 
-/// Local, reactive "this repo's web app is live at this URL" state, set after a
-/// successful deploy so the multi-target Install action flips Web→Open (the §3.6
-/// Install→Open semantics). Keyed by repo `owner/repo`; `null` = not installed.
-/// (A future task can hydrate this from `GET /api/v1/web/sites` on screen load;
-/// for now it tracks the in-session deploy.)
-final webInstalledUrlProvider =
+/// The in-session OPTIMISTIC override: the URL of a site just deployed/updated
+/// this session, written immediately on a successful deploy so the button flips
+/// Install→Open instantly — before the durable [webSitesProvider] re-fetch lands.
+/// Keyed by repo `owner/repo`; `null` = no in-session deploy yet. This is the
+/// optimistic layer ONLY; the source of truth is the server list (see below).
+final webInstalledUrlOptimisticProvider =
     StateProvider.family<String?, String>((ref, repo) => null);
+
+/// "This repo's web app is live at this URL" — now DERIVED (T-D3) so it survives
+/// an app restart instead of the old in-session-only `null` lie (PRD §0/§3.1).
+/// Keyed by repo `owner/repo`; `null` = not deployed (or expired) → show Install.
+///
+/// Resolution order:
+///   1. The in-session optimistic URL ([webInstalledUrlOptimisticProvider]) if a
+///      deploy/update happened this session — flips the button instantly.
+///   2. Otherwise the durable server list ([webSitesProvider]) joined by repo via
+///      `deployedSiteForRepo(repo)`, returning the URL only for a LIVE (not
+///      expired) site so an expired record degrades to Install (PRD §3.2 row 4).
+///
+/// While the server list is still loading (cold start) it falls back to the
+/// optimistic value (usually `null`), so the button shows Install until the fetch
+/// resolves, then flips to Open — no false "Open" on a failed/empty probe.
+final webInstalledUrlProvider = Provider.family<String?, String>((ref, repo) {
+  final optimistic = ref.watch(webInstalledUrlOptimisticProvider(repo));
+  if (optimistic != null && optimistic.isNotEmpty) return optimistic;
+
+  final sites = ref.watch(webSitesProvider).maybeWhen(
+        data: (list) => list,
+        orElse: () => const <WebSiteRecord>[],
+      );
+  final site = sites.deployedSiteForRepo(repo);
+  if (site == null || site.isExpired(DateTime.now())) return null;
+  final url = site.url;
+  return (url != null && url.isNotEmpty) ? url : null;
+});
+
+/// The four web-target button states the app-bar action renders (PRD §3.2 / T-D4).
+/// Driven by [deployedSiteForRepo] + the in-session deploy flag — NOT a server
+/// `status` field (the `/web/sites` shape has none; see identity.md §4):
+///   * [install]  — no matching live site (none persisted, or the record's URL is
+///     missing) → offer a fresh deploy.
+///   * [open]     — a live, non-expired site exists (or one was just deployed this
+///     session) → open the URL.
+///   * [building] — a deploy this session is in flight ([webInstallBuildingProvider]
+///     is set) → show a disabled "Building…" affordance.
+///   * [expired]  — a record exists but is past its 90-day TTL → fall back to
+///     Install, with a subtle "expired, re-deploy" hint (PRD §3.2 row 4).
+enum WebInstallButtonState { install, open, building, expired }
+
+/// In-session flag: `true` while a deploy/update for [repo] is in flight, set by
+/// `onWebInstall` around the build sheet so the button can show "Building…".
+/// Keyed by repo `owner/repo`; resets to `false` once the deploy finishes. This is
+/// the ONLY source of the building state — `/web/sites` only ever lists already-
+/// READY sites (identity.md §4), so building is never derivable from the list.
+final webInstallBuildingProvider =
+    StateProvider.family<bool, String>((ref, repo) => false);
+
+/// Derived web button state for [repo] (PRD §3.2, T-D4). Composes the in-flight
+/// deploy flag, the optimistic+durable URL ([webInstalledUrlProvider]), and the
+/// raw server record (to tell an EXPIRED record apart from "never deployed"):
+///   building flag → [WebInstallButtonState.building]
+///   live URL      → [WebInstallButtonState.open]
+///   expired record→ [WebInstallButtonState.expired]
+///   otherwise     → [WebInstallButtonState.install]
+final webInstallStateProvider =
+    Provider.family<WebInstallButtonState, String>((ref, repo) {
+  if (ref.watch(webInstallBuildingProvider(repo))) {
+    return WebInstallButtonState.building;
+  }
+  final url = ref.watch(webInstalledUrlProvider(repo));
+  if (url != null && url.isNotEmpty) return WebInstallButtonState.open;
+
+  // No live URL: distinguish an expired record (show the re-deploy hint) from a
+  // repo that was never deployed (plain Install).
+  final sites = ref.watch(webSitesProvider).maybeWhen(
+        data: (list) => list,
+        orElse: () => const <WebSiteRecord>[],
+      );
+  final site = sites.deployedSiteForRepo(repo);
+  if (site != null && site.isExpired(DateTime.now())) {
+    return WebInstallButtonState.expired;
+  }
+  return WebInstallButtonState.install;
+});

@@ -19,13 +19,17 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../web_install/web_build_service.dart';
 import '../web_install/web_build_sheet.dart';
 import '../web_install/web_detect_service.dart';
 import '../web_install/web_error_dialog.dart';
+import '../web_install/web_sites_service.dart';
 import '../web_install/web_opener.dart';
+import '../web_install/auto_deploy_sheet.dart';
+import '../web_install/git_connection_service.dart';
 import 'apk_build_service.dart';
 import 'apk_build_sheet.dart';
 import 'apk_crash.dart';
@@ -142,11 +146,20 @@ class InstallAppBarAction extends ConsumerWidget {
     WidgetRef ref,
     WebDetectResult detect,
   ) {
-    final url = ref.watch(webInstalledUrlProvider(fullName));
-    if (url == null || url.isEmpty) {
-      return _WebInstallButton(action: this, detect: detect);
+    // PRD §3.2 — render by the derived button state (Install / Open / Building /
+    // Expired) instead of the bare URL, so an in-flight deploy shows Building and
+    // an expired record shows Install + a re-deploy hint (T-D4).
+    final state = ref.watch(webInstallStateProvider(fullName));
+    switch (state) {
+      case WebInstallButtonState.open:
+        return _WebOpenButton(action: this, detect: detect);
+      case WebInstallButtonState.building:
+        return const _WebBuildingButton();
+      case WebInstallButtonState.expired:
+        return _WebInstallButton(action: this, detect: detect, expired: true);
+      case WebInstallButtonState.install:
+        return _WebInstallButton(action: this, detect: detect);
     }
-    return _WebOpenButton(action: this);
   }
 
   // -------------------------------------------------------------------------
@@ -177,7 +190,7 @@ class InstallAppBarAction extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (androidInstalled) _OpenButton(action: this, packageId: pkg),
-        if (webInstalled) _WebOpenButton(action: this),
+        if (webInstalled) _WebOpenButton(action: this, detect: web),
         if (remaining.isNotEmpty)
           _MultiInstallButton(
             action: this,
@@ -313,9 +326,19 @@ class InstallAppBarAction extends ConsumerWidget {
   Future<void> onWebInstall(
     BuildContext context,
     WidgetRef ref,
-    WebDetectResult detect,
-  ) async {
+    WebDetectResult detect, {
+    String? slugOverride,
+  }) async {
     final messenger = ScaffoldMessenger.of(context);
+    // The triggering button can unmount mid-deploy — the web target swaps to the
+    // disabled "Building…" affordance (T-D4), which disposes the caller's
+    // [WidgetRef]. Bind the in-flight flag + post-deploy provider writes to the
+    // stable [ProviderContainer] (captured now, while [context] is mounted) so
+    // the building-flag reset, the optimistic Install→Open flip, and the durable
+    // cache refresh all survive that unmount instead of throwing "ref after
+    // dispose". UI that needs a live element ([messenger] / the A2HS coach) keeps
+    // using the captured messenger + a `context.mounted` guard.
+    final container = ProviderScope.containerOf(context);
     String? moduleDir = detect.moduleDir;
 
     if (detect.hasMultipleCandidates) {
@@ -325,22 +348,40 @@ class InstallAppBarAction extends ConsumerWidget {
     }
     if (!context.mounted) return;
 
-    final outcome = await WebBuildSheet.show(
-      context,
-      repo: fullName,
-      gitProvider: gitProvider,
-      ref: gitRef,
-      moduleDir: moduleDir,
-      slug: detect.slugSuggestion,
-    );
+    // Flag the in-flight deploy so the button shows "Building…" (PRD §3.2 / T-D4);
+    // always clear it, even on dismissal/failure, so it never sticks.
+    final buildingFlag =
+        container.read(webInstallBuildingProvider(fullName).notifier);
+    buildingFlag.state = true;
+    final WebDeployOutcome? outcome;
+    try {
+      outcome = await WebBuildSheet.show(
+        context,
+        repo: fullName,
+        gitProvider: gitProvider,
+        ref: gitRef,
+        moduleDir: moduleDir,
+        // Update/Redeploy pins the EXISTING slug ([slugOverride]) so the server
+        // reuses the same site (PRD §1/§3.2); a fresh Install passes the detect
+        // suggestion (the server allocates/collides as needed).
+        slug: slugOverride ?? detect.slugSuggestion,
+      );
+    } finally {
+      buildingFlag.state = false;
+    }
     if (outcome == null) return;
 
     if (outcome.success) {
       final url = outcome.result?.url;
       if (url != null && url.isNotEmpty) {
-        ref.read(webInstalledUrlProvider(fullName).notifier).state = url;
+        // Optimistic in-session flip (instant Install→Open), then refresh the
+        // durable server list so the dedup survives a restart (T-D3 / §3.1).
+        container
+            .read(webInstalledUrlOptimisticProvider(fullName).notifier)
+            .state = url;
+        container.invalidate(webSitesProvider);
       }
-      ref.invalidate(webDetectProvider(_webQuery));
+      container.invalidate(webDetectProvider(_webQuery));
       messenger.showSnackBar(
         SnackBar(
           content: Text(
@@ -376,6 +417,32 @@ class InstallAppBarAction extends ConsumerWidget {
     } else if (outcome.message != null) {
       messenger.showSnackBar(SnackBar(content: Text(outcome.message!)));
     }
+  }
+
+  /// "Update / Redeploy" the already-deployed web app (PRD §3.2). Reuses the
+  /// SAME deploy path ([onWebInstall]) — the server reuses the existing slug and
+  /// resets the 90-day TTL (PRD §1), so NO parallel update endpoint is needed.
+  /// We pin the slug to the deployed site's recorded slug ([webSitesProvider] →
+  /// `deployedSiteForRepo`) so the redeploy is unambiguous even if the live
+  /// detection's `slugSuggestion` has since drifted. On success `onWebInstall`
+  /// already invalidates [webSitesProvider], refreshing the shown deployed-at +
+  /// 90-day expiry.
+  Future<void> onWebUpdate(
+    BuildContext context,
+    WidgetRef ref,
+    WebDetectResult detect,
+  ) async {
+    final site = ref.read(webSitesProvider).maybeWhen(
+          data: (list) => list.deployedSiteForRepo(fullName),
+          orElse: () => null,
+        );
+    final slug = site?.slug;
+    await onWebInstall(
+      context,
+      ref,
+      detect,
+      slugOverride: (slug != null && slug.isNotEmpty) ? slug : null,
+    );
   }
 
   /// Open the live web app + offer Add-to-Home-Screen (§3.6). The coach sheet
@@ -481,37 +548,258 @@ class _InstallButton extends ConsumerWidget {
   }
 }
 
-/// The single Web Install button (web-only repo, not yet deployed).
+/// The single Web Install button (web-only repo, not yet deployed). When
+/// [expired] is set the prior deploy is past its TTL (PRD §3.2 row 4): the button
+/// still deploys, but a subtle "expired" hint precedes it so the user knows the
+/// old site is gone and this re-creates it.
 class _WebInstallButton extends ConsumerWidget {
-  const _WebInstallButton({required this.action, required this.detect});
+  const _WebInstallButton({
+    required this.action,
+    required this.detect,
+    this.expired = false,
+  });
+
+  final InstallAppBarAction action;
+  final WebDetectResult detect;
+  final bool expired;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final button = TextButton.icon(
+      key: const ValueKey('web-install-button'),
+      onPressed: () => action.onWebInstall(context, ref, detect),
+      icon: const Icon(Icons.download_for_offline_outlined),
+      label: const Text('Install'),
+    );
+    if (!expired) return button;
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(right: 2),
+          child: Tooltip(
+            message: 'Previous deploy expired — Install to redeploy',
+            child: Icon(
+              Icons.history,
+              key: const ValueKey('web-expired-hint'),
+              size: 18,
+              color: scheme.outline,
+            ),
+          ),
+        ),
+        button,
+      ],
+    );
+  }
+}
+
+/// The disabled "Building…" affordance shown while an in-flight web deploy is
+/// running for this repo (PRD §3.2, T-D4). Driven by [webInstallBuildingProvider].
+class _WebBuildingButton extends StatelessWidget {
+  const _WebBuildingButton();
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton.icon(
+      key: const ValueKey('web-building-button'),
+      onPressed: null,
+      icon: const SizedBox(
+        width: 16,
+        height: 16,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      ),
+      label: const Text('Building…'),
+    );
+  }
+}
+
+/// The Open affordance for an installed (live) web app: the primary one-tap
+/// "Open" plus a small overflow menu carrying the secondary "Update / Redeploy"
+/// action (PRD §3.2 — a menu next to Open, so the bar isn't crowded with two
+/// full buttons). [detect] feeds the redeploy its module/candidate info.
+class _WebOpenButton extends ConsumerWidget {
+  const _WebOpenButton({required this.action, required this.detect});
 
   final InstallAppBarAction action;
   final WebDetectResult detect;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return TextButton.icon(
-      key: const ValueKey('web-install-button'),
-      onPressed: () => action.onWebInstall(context, ref, detect),
-      icon: const Icon(Icons.download_for_offline_outlined),
-      label: const Text('Install'),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextButton.icon(
+          key: const ValueKey('web-open-button'),
+          onPressed: () => action.onWebOpen(context, ref),
+          icon: const Icon(Icons.public),
+          label: const Text('Open'),
+        ),
+        _WebOpenMenu(action: action, detect: detect),
+      ],
     );
   }
 }
 
-/// The Open button for an installed (live) web app.
-class _WebOpenButton extends ConsumerWidget {
-  const _WebOpenButton({required this.action});
+/// The overflow menu on the web Open affordance (PRD §3.2/§3.3). It surfaces the
+/// live-site metadata header (URL + "Deployed `<relative>`" + "Expires in N days",
+/// T-D6) and two actions: "Update / Redeploy" — re-runs the deploy against the
+/// EXISTING slug ([InstallAppBarAction.onWebUpdate]) and resets the 90-day TTL,
+/// its subtitle naming the live `<slug>.jeltechsolutions.com` so it's unambiguous
+/// the update overwrites the same URL — and "Copy URL", which copies the live URL
+/// to the clipboard. Kept as a single overflow menu so the app bar isn't crowded
+/// with full buttons (PRD §3.2/§3.3 "keep it lightweight").
+class _WebOpenMenu extends ConsumerWidget {
+  const _WebOpenMenu({required this.action, required this.detect});
 
   final InstallAppBarAction action;
+  final WebDetectResult detect;
+
+  void _copyUrl(BuildContext context, String url) {
+    if (url.isEmpty) return;
+    Clipboard.setData(ClipboardData(text: url));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Link copied')));
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return TextButton.icon(
-      key: const ValueKey('web-open-button'),
-      onPressed: () => action.onWebOpen(context, ref),
-      icon: const Icon(Icons.public),
-      label: const Text('Open'),
+    final site = ref.watch(webSitesProvider).maybeWhen(
+          data: (list) => list.deployedSiteForRepo(action.fullName),
+          orElse: () => null,
+        );
+    // The repo's auto-deploy connection (if any) drives the at-a-glance deploy
+    // history on this menu (PRD §4 status surface / T-G9). The read path
+    // degrades every failure to "no connection", so a broken probe just hides
+    // the status line — it never falsely claims a connection.
+    final connection = ref.watch(gitConnectionsProvider).maybeWhen(
+          data: (list) => list.connectionForRepo(action.fullName),
+          orElse: () => null,
+        );
+    final slug = site?.slug ?? '';
+    final url = site?.url ?? '';
+    final updateSubtitle = slug.isNotEmpty
+        ? 'Redeploy latest code to $slug.jeltechsolutions.com'
+        : 'Redeploy the latest code to the live site';
+    return PopupMenuButton<String>(
+      key: const ValueKey('web-open-menu'),
+      tooltip: 'More web actions',
+      icon: const Icon(Icons.more_vert),
+      onSelected: (value) {
+        switch (value) {
+          case 'update':
+            action.onWebUpdate(context, ref, detect);
+          case 'copy':
+            _copyUrl(context, url);
+          case 'autodeploy':
+            showAutoDeploySheet(
+              context,
+              repoFullName: action.fullName,
+              siteSlug: site?.slug,
+            );
+        }
+      },
+      itemBuilder: (context) => <PopupMenuEntry<String>>[
+        // Live-site metadata header (PRD §3.3) — non-actionable, so the row
+        // stays open until the user picks an action.
+        if (site != null)
+          PopupMenuItem<String>(
+            key: const ValueKey('web-site-meta'),
+            enabled: false,
+            child: _WebSiteMeta(site: site),
+          ),
+        if (site != null) const PopupMenuDivider(),
+        PopupMenuItem<String>(
+          key: const ValueKey('web-update-action'),
+          value: 'update',
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.refresh),
+            title: const Text('Update'),
+            subtitle: Text(updateSubtitle),
+          ),
+        ),
+        if (url.isNotEmpty)
+          const PopupMenuItem<String>(
+            key: ValueKey('web-copy-url-action'),
+            value: 'copy',
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.copy),
+              title: Text('Copy URL'),
+            ),
+          ),
+        // "Auto-deploy on push…" (Git-Push Auto-Deploy PRD §4 / T-G8) — opens the
+        // optional connection sheet (connect/branch/status/toggle/disconnect).
+        // When the repo IS connected, surface the at-a-glance deploy history
+        // (last deployed `<sha7>` + relative time + ON/OFF/building/error) right
+        // here so the user sees it without opening the sheet (PRD §4 / T-G9).
+        PopupMenuItem<String>(
+          key: const ValueKey('web-auto-deploy-action'),
+          value: 'autodeploy',
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.rocket_launch_outlined),
+            title: const Text('Auto-deploy on push…'),
+            subtitle: connection == null
+                ? null
+                : Text(
+                    connection.openMenuStatusLabel(DateTime.now()),
+                    key: const ValueKey('web-auto-deploy-status'),
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The live-site metadata block (PRD §3.3) shown at the top of the web Open menu:
+/// the public URL, "Deployed `<relative time>`", and "Expires in N days" — the last
+/// giving the user a reason to Update. Relative labels are computed off [site]'s
+/// recorded `createdAt`/`expiresAt` against the current wall clock.
+class _WebSiteMeta extends StatelessWidget {
+  const _WebSiteMeta({required this.site});
+
+  final WebSiteRecord site;
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final subtle = theme.textTheme.bodySmall?.copyWith(color: scheme.outline);
+    final url = site.url ?? '';
+    final deployed = site.deployedAtLabel(now);
+    final expires = site.expiresInLabel(now);
+    return Column(
+      key: const ValueKey('web-site-meta-body'),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (url.isNotEmpty)
+          Text(
+            url,
+            key: const ValueKey('web-site-meta-url'),
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(color: scheme.primary),
+          ),
+        if (deployed.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              deployed,
+              key: const ValueKey('web-site-meta-deployed'),
+              style: subtle,
+            ),
+          ),
+        if (expires.isNotEmpty)
+          Text(
+            expires,
+            key: const ValueKey('web-site-meta-expires'),
+            style: subtle,
+          ),
+      ],
     );
   }
 }

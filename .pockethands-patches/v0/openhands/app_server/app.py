@@ -486,6 +486,41 @@ app.include_router(web_deploy_router)
 from openhands.server.routes.web_deploy import configure_web_deploy as _configure_web_deploy
 _configure_web_deploy(token_resolver=_apk_token_resolver)
 
+# PocketHands GIT_PUSH_AUTODEPLOY — the inbound auto-deploy webhook (Git-Push
+# Auto-Deploy PRD §3.3, T-G4): POST /api/v1/web/git-hook/{provider}. PUBLIC (no
+# JWT — GitHub/GitLab call it server-to-server), HMAC/secret-verified per
+# provider, push-only, resolves the owning GitConnection by (provider, repo_id,
+# branch), dedupes the delivery id, cross-checks site ownership, and enqueues the
+# SAME shared run_deploy (T-G3) the manual /web/deploy route uses — returning 202
+# without blocking on the build. Mounted right after web_deploy_router since it
+# reuses that module's run_deploy + site/deploy registries.
+from openhands.server.routes.web_git_hook import web_git_hook_router
+app.include_router(web_git_hook_router)
+
+# PocketHands GIT_PUSH_AUTODEPLOY — the GitHub App connect path (Git-Push
+# Auto-Deploy PRD §3.2/§4, T-G5): JWT-scoped routes under
+# /api/v1/web/git/github/* for the install-URL flow, the signed-state setup
+# callback that binds an installation->user, the owner-scoped installation list,
+# and the grantable-repo listing (which mints a short-lived, never-persisted
+# installation token). The GitHub REST client + App-JWT signer are injected seams
+# (configure_github_app) the app factory binds to the real API; tests mock them.
+from openhands.server.routes.github_app import github_app_router
+app.include_router(github_app_router)
+
+# PocketHands GIT_PUSH_AUTODEPLOY — the GitLab connect path (Git-Push Auto-Deploy
+# PRD §3.2 GitLab / §4, T-G6): JWT-scoped routes under /api/v1/web/git/gitlab/* for
+# listing the user's Maintainer+ projects (via their OWN GitLab OAuth token), the
+# connect call that registers a push PROJECT WEBHOOK on GitLab (pointed at the T-G4
+# inbound endpoint, carrying a per-connection X-Gitlab-Token verified inbound) and
+# stores an owner-scoped GitConnection (secret hashed only, T-G2), the owner-scoped
+# connection list, and the disconnect that tears the GitLab hook down AND drops the
+# record so no further deploys fire. The GitLab REST client + the user-token resolver
+# are injected seams (configure_gitlab_connect) the app factory binds to the real API
+# + provider-token store; tests mock them. Mounted after github_app_router since it
+# reuses the same GitConnection store + web_deploy site registry.
+from openhands.server.routes.gitlab_connect import gitlab_connect_router
+app.include_router(gitlab_connect_router)
+
 # PocketHands GOCODE_APK_RUNTIME_CRASH_SELFHEAL — OPTIONAL server crash persist
 # (Post-Install Runtime-Crash Self-Heal PRD §3.6, T-RC5). Mounts the stretch
 # endpoints on the LIVE app_server (mirrors the apk_build_router precedent directly
