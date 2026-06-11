@@ -47,11 +47,13 @@ import '../../core/cache/app_database.dart';
 import '../../core/cache/cache_scope.dart';
 import '../../core/connectivity/connectivity_controller.dart';
 import '../../core/server/server_config.dart';
+import '../local_models/chat_routing.dart';
 import '../local_models/local_chat_providers.dart';
 import '../local_models/local_model_enabled_provider.dart';
 import '../local_models/model_catalog.dart';
 import '../local_models/unified_model_picker.dart';
 import 'last_used_model_store.dart';
+import 'new_chat/sandbox_warmup_controller.dart';
 import 'profiles_service.dart';
 
 /// Provider that builds ModelPickerEntry list from server profiles +
@@ -94,6 +96,22 @@ final modelBadgeControllerProvider = AutoDisposeStateNotifierProvider.family<
     ModelBadgeController, ModelBadgeState, String>((ref, conversationId) {
   return ModelBadgeController(ref: ref, conversationId: conversationId);
 });
+
+/// Concrete [ServerSessionDisposer] over the sandbox-warmup controller: when a
+/// chat becomes local, invalidate its warmup controller so any in-flight server
+/// boot is cancelled (the controller's `dispose()` sets `_abandoned` + cancels
+/// the current boot). Idempotent — invalidating an absent/idle family entry is
+/// a safe no-op.
+class _WarmupSessionDisposer implements ServerSessionDisposer {
+  const _WarmupSessionDisposer(this._ref);
+
+  final Ref _ref;
+
+  @override
+  Future<void> disposeServerSession(String conversationId) async {
+    _ref.invalidate(sandboxWarmupControllerProvider(conversationId));
+  }
+}
 
 class ModelBadgeController extends StateNotifier<ModelBadgeState> {
   ModelBadgeController({
@@ -245,9 +263,16 @@ class ModelBadgeController extends StateNotifier<ModelBadgeState> {
   /// the local lane is fully client-side, no server POST. The chat's
   /// active profile becomes this local profile; `resolveChatLane` then
   /// routes `_send()` on-device (wired in D2.2/D3.1).
-  void selectLocal(ModelPickerEntry entry) {
+  Future<void> selectLocal(ModelPickerEntry entry) async {
     assert(entry.isLocal, 'selectLocal called on a cloud entry');
     final profile = localProfileFromEntry(entry);
+    final localOn = await _ref.read(localModelEnabledProvider.future);
+    final lane = await applyProfileSelection(
+      conversationId: conversationId,
+      profile: profile,
+      localModelEnabled: localOn,
+      disposer: _WarmupSessionDisposer(_ref),
+    );
     _userSwitched = true;
     // Remember this as the last-used model (T13a). Fire-and-forget.
     // ignore: discarded_futures
@@ -267,6 +292,8 @@ class ModelBadgeController extends StateNotifier<ModelBadgeState> {
       currentProfile: profile,
       clearError: true,
     );
+    assert(lane == ChatLane.local,
+        'selectLocal should route local entries to the local lane when enabled');
   }
 
   void clearError() {
@@ -432,7 +459,7 @@ class _ProfilesSheet extends ConsumerWidget {
   ) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (entry.isLocal) {
-      notifier.selectLocal(entry);
+      await notifier.selectLocal(entry);
       if (!context.mounted) return;
       Navigator.of(context).pop();
       messenger?.hideCurrentSnackBar();

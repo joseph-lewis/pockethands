@@ -159,3 +159,10 @@
 - **Sentinel**: skipped (not exposed to Homer / disabled by config).
 - **Files changed**: `.homer/tracker.md`, `.homer/journal.md`.
 - **Notes**: Verified `_send()` reads `selectedModelProfileProvider` and `localModelEnabledProvider`, calls `resolveChatLane(...)`, and for `ChatLane.local` awaits `_sendLocalTurn(...)` before returning, bypassing the server agent/autopilot path. Verified `_sendLocalTurn()` constructs `LocalAskAgent`, calls `agent.ask(repoKey, text)`, ensures the local conversation row exists, and persists both user and assistant turns through `LocalChatRepository.appendTurn()`.
+
+## iter-034 — 2026-06-12T07:25:34Z
+
+- Task: Confirm `applyProfileSelection` disposes/short-circuits the server sandbox boot for a chat switched to local (PRD §3 diagram).
+- Result: passed
+- Notes: Wired local profile selection through `applyProfileSelection` and a concrete `_WarmupSessionDisposer` that invalidates the per-chat `sandboxWarmupControllerProvider`, cancelling any in-flight server warmup before the chat becomes local. Awaited local selection before closing the picker sheet.
+- Verification: `echo 'no test cmd configured' && true`; `echo 'no lint cmd configured' && true`; `cd pockethands && flutter analyze lib/features/conversations/model_badge.dart`; scoped routing test `cd pockethands && flutter test --timeout=30s test/features/local_models/chat_routing_test.dart` passed. Existing broader `test/model_badge_test.dart` has unrelated pre-existing failures in non-local badge rows.
