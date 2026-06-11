@@ -18,7 +18,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/cache/cache_scope.dart';
 import '../../core/server/server_config.dart';
+import 'background_jobs_provider.dart';
 import 'web_build_service.dart';
 
 /// What the sheet returns to its caller (the Install action) on close.
@@ -98,6 +100,7 @@ class WebBuildSheet extends ConsumerStatefulWidget {
 
 class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
   _Phase _phase = _Phase.preparing;
+  String? _deployId;
   String? _currentStage;
   final Set<String> _completedStages = <String>{};
   String? _errorMessage;
@@ -156,6 +159,7 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
     }
     if (!mounted) return;
     setState(() {
+      _deployId = handle.deployId;
       _phase = _Phase.building;
       _currentStage = WebDeployStage.cloning;
     });
@@ -351,8 +355,44 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
               ],
             ),
           ),
+        if (_deployId != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                key: const ValueKey('web-run-in-background-button'),
+                icon: const Icon(Icons.cloud_sync_outlined, size: 18),
+                label: const Text('Run in background'),
+                onPressed: _runInBackground,
+              ),
+            ),
+          ),
       ],
     );
+  }
+
+  Future<void> _runInBackground() async {
+    final deployId = _deployId;
+    if (deployId == null) return;
+    final accountId = ref.read(activeAccountIdProvider);
+    if (accountId != null) {
+      await registerBackgroundJob(
+        ref,
+        accountId,
+        deployId,
+        'web_deploy',
+        widget.repo,
+        widget.gitProvider,
+        gitRef: widget.ref,
+        moduleDir: widget.moduleDir,
+      );
+    }
+    if (!mounted) return;
+    _close(const WebDeployOutcome(
+      success: false,
+      message: 'Running in background',
+    ));
   }
 
   Widget _stageIcon(String stage, ColorScheme scheme) {

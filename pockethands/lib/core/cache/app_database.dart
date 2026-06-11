@@ -280,6 +280,27 @@ class InstalledTargets extends Table {
   Set<Column> get primaryKey => {accountId, repoFullName, target};
 }
 
+/// Background build jobs (PRD §3.B1) — persisted jobs that run after
+/// dismissing the build sheet. Account-scoped so users can't see each other's jobs.
+class BackgroundJobs extends Table {
+  TextColumn get accountId => text()();
+  TextColumn get jobId => text()(); // deploy_id or build_id
+  TextColumn get kind => text()(); // 'web_deploy' or 'apk_build'
+  TextColumn get repoFullName => text()();
+  TextColumn get gitProvider => text()();
+  TextColumn get ref => text().nullable()();
+  TextColumn get moduleDir => text().nullable()();
+  DateTimeColumn get startedAt => dateTime()();
+  TextColumn get status =>
+      text().withDefault(const Constant('running'))(); // 'running' | 'completed' | 'failed'
+  TextColumn get url => text().nullable()(); // Final URL on success
+  TextColumn get errorReason => text().nullable()(); // Error reason on failure
+  DateTimeColumn get completedAt => dateTime().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {accountId, jobId};
+}
+
 @DriftDatabase(
   tables: [
     CacheMeta,
@@ -296,6 +317,7 @@ class InstalledTargets extends Table {
     LocalConversations,
     LocalEvents,
     InstalledTargets,
+    BackgroundJobs,
   ],
   daos: [
     ConversationsDao,
@@ -310,6 +332,7 @@ class InstalledTargets extends Table {
     LocalConversationsDao,
     LocalEventsDao,
     InstalledTargetsDao,
+    BackgroundJobsDao,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -319,7 +342,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -387,6 +410,17 @@ class AppDatabase extends _$AppDatabase {
             await customStatement(
               'CREATE INDEX IF NOT EXISTS idx_installed_targets_account '
               'ON installed_targets (account_id)',
+            );
+          }
+          // v8 (Install/Deploy Overhaul PRD §3.B1) adds the account-scoped
+          // `background_jobs` table — persisted build/deploy jobs that keep
+          // running after the sheet is dismissed. Account-scoped reads ⇒ an
+          // `account_id` index (idempotent).
+          if (from < 8) {
+            await m.createTable(backgroundJobs);
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_background_jobs_account '
+              'ON background_jobs (account_id)',
             );
           }
         },
@@ -1006,5 +1040,71 @@ class InstalledTargetsDao extends DatabaseAccessor<AppDatabase>
 
   Future<int> deleteForAccount(String accountId) =>
       (delete(installedTargets)..where((t) => t.accountId.equals(accountId)))
+          .go();
+}
+
+/// DAO for background build/deploy jobs (PRD §3.B1).
+class BackgroundJobsDao extends DatabaseAccessor<AppDatabase>
+    with _$BackgroundJobsDaoMixin {
+  BackgroundJobsDao(super.db);
+
+  /// Insert or update a background job (account-fenced).
+  Future<void> upsert(BackgroundJobsCompanion row) =>
+      into(backgroundJobs).insertOnConflictUpdate(row);
+
+  /// Get all running jobs for an account (B2 indicator uses this).
+  Future<List<BackgroundJob>> getRunningJobs(String accountId) =>
+      (select(backgroundJobs)
+            ..where((j) =>
+                j.accountId.equals(accountId) & j.status.equals('running')))
+          .get();
+
+  /// Get a specific job by ID (for re-opening the sheet).
+  Future<BackgroundJob?> getById(String accountId, String jobId) =>
+      (select(backgroundJobs)
+            ..where((j) =>
+                j.accountId.equals(accountId) & j.jobId.equals(jobId)))
+          .getSingleOrNull();
+
+  /// Mark a job as completed with final URL.
+  Future<int> markCompleted(
+    String accountId,
+    String jobId,
+    String url,
+  ) =>
+      (update(backgroundJobs)
+            ..where((j) =>
+                j.accountId.equals(accountId) & j.jobId.equals(jobId)))
+          .write(BackgroundJobsCompanion(
+            status: const Value('completed'),
+            url: Value(url),
+            completedAt: Value(DateTime.now()),
+          ));
+
+  /// Mark a job as failed with error reason.
+  Future<int> markFailed(
+    String accountId,
+    String jobId,
+    String errorReason,
+  ) =>
+      (update(backgroundJobs)
+            ..where((j) =>
+                j.accountId.equals(accountId) & j.jobId.equals(jobId)))
+          .write(BackgroundJobsCompanion(
+            status: const Value('failed'),
+            errorReason: Value(errorReason),
+            completedAt: Value(DateTime.now()),
+          ));
+
+  /// Delete a job (after user dismisses the result dialog).
+  Future<int> remove(String accountId, String jobId) =>
+      (delete(backgroundJobs)
+            ..where((j) =>
+                j.accountId.equals(accountId) & j.jobId.equals(jobId)))
+          .go();
+
+  /// Delete all jobs for an account (logout cleanup).
+  Future<int> deleteForAccount(String accountId) =>
+      (delete(backgroundJobs)..where((j) => j.accountId.equals(accountId)))
           .go();
 }
