@@ -55,6 +55,9 @@ class IdeChatSummary {
     this.title,
     this.updatedAt,
     this.autopilot = false,
+    this.repoKey,
+    this.repoLabel,
+    this.branch,
   });
 
   final String externalChatId;
@@ -65,6 +68,9 @@ class IdeChatSummary {
   final String? title;
   final DateTime? updatedAt;
   final bool autopilot;
+  final String? repoKey;
+  final String? repoLabel;
+  final String? branch;
 
   factory IdeChatSummary.fromJson(Map<String, dynamic> json) {
     DateTime? parse(Object? v) =>
@@ -78,6 +84,9 @@ class IdeChatSummary {
       title: json['title'] as String?,
       updatedAt: parse(json['updated_at']),
       autopilot: (json['autopilot'] as bool?) ?? false,
+      repoKey: json['repo_key'] as String?,
+      repoLabel: json['repo_label'] as String?,
+      branch: json['branch'] as String?,
     );
   }
 }
@@ -95,6 +104,11 @@ class IdeChatDetail {
     this.workspacePath,
     this.updatedAt,
     this.autopilot = false,
+    this.repoKey,
+    this.repoLabel,
+    this.gitProvider,
+    this.branch,
+    this.synced,
   });
 
   final String externalChatId;
@@ -106,6 +120,22 @@ class IdeChatDetail {
   final String? workspacePath;
   final DateTime? updatedAt;
   final bool autopilot;
+  final String? repoKey;
+  final String? repoLabel;
+  final String? gitProvider;
+  final String? branch;
+  final bool? synced;
+
+  /// Whether this chat can auto-resolve its repo in the "Continue in GoCode" flow.
+  ///
+  /// Returns true only when:
+  /// - `synced` is true (derived from a real `origin` remote), AND
+  /// - `repoLabel` is non-empty (the friendly owner/repo name).
+  ///
+  /// When true, the Continue flow can skip the repo picker and directly
+  /// match against the user's linked repos.
+  bool get canAutoResolveRepo =>
+      synced == true && (repoLabel?.isNotEmpty ?? false);
 
   factory IdeChatDetail.fromJson(Map<String, dynamic> json) {
     DateTime? parse(Object? v) =>
@@ -125,6 +155,11 @@ class IdeChatDetail {
       workspacePath: json['workspace_path'] as String?,
       updatedAt: parse(json['updated_at']),
       autopilot: (json['autopilot'] as bool?) ?? false,
+      repoKey: json['repo_key'] as String?,
+      repoLabel: json['repo_label'] as String?,
+      gitProvider: json['git_provider'] as String?,
+      branch: json['branch'] as String?,
+      synced: json['synced'] as bool?,
     );
   }
 }

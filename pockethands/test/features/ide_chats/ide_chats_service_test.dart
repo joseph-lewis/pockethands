@@ -49,6 +49,33 @@ void main() {
       });
       expect(s.autopilot, isTrue);
     });
+
+    test('parses repo fields when present', () {
+      final s = IdeChatSummary.fromJson({
+        'external_chat_id': 'abc123',
+        'source': 'cursor',
+        'status': 'finished',
+        'message_count': 2,
+        'repo_key': 'a1b2c3d4e5f6g7h8',
+        'repo_label': 'owner/repo-name',
+        'branch': 'feature/branch-123',
+      });
+      expect(s.repoKey, 'a1b2c3d4e5f6g7h8');
+      expect(s.repoLabel, 'owner/repo-name');
+      expect(s.branch, 'feature/branch-123');
+    });
+
+    test('tolerates missing repo fields (legacy payload)', () {
+      final s = IdeChatSummary.fromJson({
+        'external_chat_id': 'x',
+        'source': 'claude_code',
+        'status': 'finished',
+        'message_count': 0,
+      });
+      expect(s.repoKey, isNull);
+      expect(s.repoLabel, isNull);
+      expect(s.branch, isNull);
+    });
   });
 
   group('IdeChatDetail.fromJson', () {
@@ -92,6 +119,92 @@ void main() {
         'messages': const [],
       });
       expect(dFalse.autopilot, isFalse);
+    });
+
+    test('parses all repo/git fields when present', () {
+      final d = IdeChatDetail.fromJson({
+        'external_chat_id': 'id1',
+        'source': 'cursor',
+        'status': 'finished',
+        'repo_key': 'deadbeefdeadbeef',
+        'repo_label': 'owner/myrepo',
+        'git_provider': 'github',
+        'branch': 'main',
+        'synced': true,
+        'messages': const [],
+      });
+      expect(d.repoKey, 'deadbeefdeadbeef');
+      expect(d.repoLabel, 'owner/myrepo');
+      expect(d.gitProvider, 'github');
+      expect(d.branch, 'main');
+      expect(d.synced, isTrue);
+    });
+
+    test('tolerates missing repo/git fields (legacy payload)', () {
+      final d = IdeChatDetail.fromJson({
+        'external_chat_id': 'id1',
+        'source': 'cursor',
+        'status': 'finished',
+        'messages': const [],
+      });
+      expect(d.repoKey, isNull);
+      expect(d.repoLabel, isNull);
+      expect(d.gitProvider, isNull);
+      expect(d.branch, isNull);
+      expect(d.synced, isNull);
+    });
+
+    test('canAutoResolveRepo returns true when synced and repoLabel present', () {
+      final d = IdeChatDetail.fromJson({
+        'external_chat_id': 'id1',
+        'source': 'cursor',
+        'repo_label': 'owner/repo',
+        'synced': true,
+        'messages': const [],
+      });
+      expect(d.canAutoResolveRepo, isTrue);
+    });
+
+    test('canAutoResolveRepo returns false when synced is false', () {
+      final d = IdeChatDetail.fromJson({
+        'external_chat_id': 'id1',
+        'source': 'cursor',
+        'repo_label': 'owner/repo',
+        'synced': false,
+        'messages': const [],
+      });
+      expect(d.canAutoResolveRepo, isFalse);
+    });
+
+    test('canAutoResolveRepo returns false when repoLabel is null', () {
+      final d = IdeChatDetail.fromJson({
+        'external_chat_id': 'id1',
+        'source': 'cursor',
+        'synced': true,
+        'messages': const [],
+      });
+      expect(d.canAutoResolveRepo, isFalse);
+    });
+
+    test('canAutoResolveRepo returns false when repoLabel is empty', () {
+      final d = IdeChatDetail.fromJson({
+        'external_chat_id': 'id1',
+        'source': 'cursor',
+        'repo_label': '',
+        'synced': true,
+        'messages': const [],
+      });
+      expect(d.canAutoResolveRepo, isFalse);
+    });
+
+    test('canAutoResolveRepo returns false when synced is null', () {
+      final d = IdeChatDetail.fromJson({
+        'external_chat_id': 'id1',
+        'source': 'cursor',
+        'repo_label': 'owner/repo',
+        'messages': const [],
+      });
+      expect(d.canAutoResolveRepo, isFalse);
     });
   });
 }
