@@ -219,3 +219,86 @@ def test_delete_my_synced_chat(tmp_path, monkeypatch):
     dele = client.delete(f'/api/v1/ide-chats/{eid}')
     assert dele.status_code == 200
     assert client.get(f'/api/v1/ide-chats/{eid}').status_code == 404
+
+
+def _upload_body_repo(
+    external_id: str,
+    repo_key: str,
+    repo_label: str,
+    branch: Optional[str] = 'main',
+    content: str = 'hello',
+) -> dict:
+    body = _upload_body(external_id, content)
+    body['repo_key'] = repo_key
+    body['repo_label'] = repo_label
+    body['git_provider'] = 'github'
+    body['branch'] = branch
+    body['synced'] = True
+    return body
+
+
+def test_list_filters_by_repo_key(tmp_path, monkeypatch):
+    sf = _make_session_factory(tmp_path)
+    current = {'id': 'github:111'}
+    client = _make_client(monkeypatch, sf, current)
+    key = _mint_key(sf, 'github:111')
+    headers = {'authorization': f'Bearer {key}'}
+    _enable_sync(client, 'github:111')
+
+    # Two chats in repo AAAA, one in repo BBBB.
+    client.post('/api/v1/ide-chats/upload', json=_upload_body_repo('a' * 32, 'aaaa', 'owner/repo-a'), headers=headers)
+    client.post('/api/v1/ide-chats/upload', json=_upload_body_repo('b' * 32, 'aaaa', 'owner/repo-a'), headers=headers)
+    client.post('/api/v1/ide-chats/upload', json=_upload_body_repo('c' * 32, 'bbbb', 'owner/repo-b'), headers=headers)
+
+    # No filter -> all three.
+    all_items = client.get('/api/v1/ide-chats').json()
+    assert len(all_items) == 3
+
+    # repo_key filter -> only the two in AAAA.
+    filtered = client.get('/api/v1/ide-chats?repo_key=aaaa').json()
+    assert len(filtered) == 2
+    assert {it['external_chat_id'] for it in filtered} == {'a' * 32, 'b' * 32}
+    for it in filtered:
+        assert it['repo_key'] == 'aaaa'
+        assert it['repo_label'] == 'owner/repo-a'
+        assert it['branch'] == 'main'
+
+    # repo_label filter -> only repo-b.
+    by_label = client.get('/api/v1/ide-chats?repo_label=owner/repo-b').json()
+    assert len(by_label) == 1
+    assert by_label[0]['external_chat_id'] == 'c' * 32
+
+
+def test_list_repo_filter_stays_user_scoped(tmp_path, monkeypatch):
+    """Isolation: user B filtering by user A's repo_key sees NOTHING."""
+    sf = _make_session_factory(tmp_path)
+    current = {'id': 'github:AAA'}
+    client = _make_client(monkeypatch, sf, current)
+    keyA = _mint_key(sf, 'github:AAA')
+    _enable_sync(client, 'github:AAA')
+    client.post(
+        '/api/v1/ide-chats/upload',
+        json=_upload_body_repo('a' * 32, 'shared-key', 'owner/repo-a'),
+        headers={'authorization': f'Bearer {keyA}'},
+    )
+
+    # User B uploads a chat under the SAME repo_key.
+    current['id'] = 'github:BBB'
+    keyB = _mint_key(sf, 'github:BBB')
+    _enable_sync(client, 'github:BBB')
+    client.post(
+        '/api/v1/ide-chats/upload',
+        json=_upload_body_repo('b' * 32, 'shared-key', 'owner/repo-a'),
+        headers={'authorization': f'Bearer {keyB}'},
+    )
+
+    # B filtering by shared-key sees ONLY its own chat, never A's.
+    b_items = client.get('/api/v1/ide-chats?repo_key=shared-key').json()
+    assert len(b_items) == 1
+    assert b_items[0]['external_chat_id'] == 'b' * 32
+
+    # A filtering by shared-key sees ONLY its own chat.
+    current['id'] = 'github:AAA'
+    a_items = client.get('/api/v1/ide-chats?repo_key=shared-key').json()
+    assert len(a_items) == 1
+    assert a_items[0]['external_chat_id'] == 'a' * 32
