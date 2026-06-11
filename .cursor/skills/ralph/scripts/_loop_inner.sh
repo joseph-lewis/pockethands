@@ -1293,7 +1293,7 @@ say "Background loop started (pid $$)"
 #      up cleanly. SIGKILL bypasses traps — recoverable only via the watchdog.
 #   3. The main loop catches ANY error inside iter dispatch via `iter_safe_body || true`
 #      so no single bash failure can kill the driver. Failures bump
-#      consecutive_failures and trip MAX_CONSECUTIVE_FAILURES (default 5) if persistent.
+#      consecutive_failures and trip MAX_CONSECUTIVE_FAILURES (default 5) if persistent.r
 #
 # Result: the driver itself can only die from SIGKILL, OOM, or kernel-level events.
 # No bash error inside iter handling can kill it again. For SIGKILL-class deaths

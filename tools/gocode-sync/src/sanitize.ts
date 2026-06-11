@@ -33,6 +33,21 @@ const DROP_BLOCK_TAGS = [
   "current_file",
   "linter_errors",
   "manually_added_selection",
+  // Harness "skills" plumbing the human never authored. The IDE injects the
+  // attached/available skill catalogue (often the FULL SKILL.md body) ahead of
+  // the real <user_query>; left in, it both renders as a wall of raw tag text
+  // AND gets picked as the chat title (the "<manuallyattachedskills>" bug).
+  //
+  // ONLY harness-specific tag names here — names a human would never type in
+  // ordinary prose — so we never silently erase user-authored content. (We
+  // deliberately do NOT add generic words like `rules`/`user_info`/`git_status`:
+  // a real chat might discuss `<rules>…</rules>` as an example, and dropping it
+  // would be data loss. The skill-catalogue tags below are injected by the
+  // IDE harness and are accurate-by-construction.)
+  "manually_attached_skills",
+  "manually_attached_skill",
+  "available_skills",
+  "agent_skills",
 ];
 
 /** Tag names that are UNWRAPPED — the inner text is the human's real prompt, so
@@ -114,17 +129,32 @@ export function deriveTitleFromMessages(
 ): string | undefined {
   const firstUser = messages.find((m) => m.role === "user" && m.content.trim() !== "");
   if (!firstUser) return undefined;
-  // First non-empty line, minus leading markdown bullets/heading marks/quotes.
-  let line =
-    firstUser.content
-      .split("\n")
-      .map((l) => l.trim())
-      .find((l) => l !== "") ?? "";
-  line = line
-    .replace(/^[#>\-*+\s]+/, "") // strip leading heading/bullet/quote marks
-    .replace(/[*_`]+/g, "") // strip inline markdown emphasis/code ticks
-    .replace(/\u200b/g, "") // strip our zero-width tool sentinel
-    .trim();
+  // First non-empty line that ISN'T a bare harness-envelope tag. Defence in
+  // depth: if some FUTURE wrapper tag we don't yet strip survives into the
+  // content, it must never become the chat title (that's the
+  // "<manuallyattachedskills>" bug). A line that is wholly `<some_tag>` or
+  // `</some_tag>` (optionally with attributes) is skipped.
+  const isBareTagLine = (l: string): boolean =>
+    /^<\/?[a-z][a-z0-9_-]*(?:\s[^>]*)?>$/i.test(l);
+  // Normalise a candidate line the same way the final title is normalised
+  // (strip leading heading/bullet/quote marks + inline markdown + sentinel),
+  // THEN test it. Doing the strip first means a DECORATED bare tag such as
+  // `# <manually_attached_skills>` or `> <future_wrapper>` is also recognised
+  // as plumbing and skipped — closing the gap where a markdown-prefixed tag
+  // could still slip through and become the title.
+  const cleanLine = (l: string): string =>
+    l
+      .replace(/^[#>\-*+\s]+/, "") // strip leading heading/bullet/quote marks
+      .replace(/[*_`]+/g, "") // strip inline markdown emphasis/code ticks
+      .replace(/\u200b/g, "") // strip our zero-width tool sentinel
+      .trim();
+  let line = "";
+  for (const raw of firstUser.content.split("\n")) {
+    const cleaned = cleanLine(raw.trim());
+    if (cleaned === "" || isBareTagLine(cleaned)) continue;
+    line = cleaned;
+    break;
+  }
   if (line === "") return undefined;
   if (line.length > maxLen) line = line.slice(0, maxLen - 1).trimEnd() + "…";
   return line;
