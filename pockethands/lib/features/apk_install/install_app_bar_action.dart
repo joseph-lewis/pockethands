@@ -38,6 +38,7 @@ import 'apk_crash_watcher.dart';
 import 'apk_detect_service.dart';
 import 'apk_error_dialog.dart';
 import 'apk_installer.dart';
+import 'installed_targets_providers.dart';
 
 /// Which target the user chose in the multi-target "Install as…" picker.
 enum InstallTarget { android, web }
