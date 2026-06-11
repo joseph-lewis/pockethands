@@ -16,10 +16,12 @@
 // strictly additive: the server chat flow is byte-for-byte unchanged, and when
 // there are no local chats the home recents list is identical to before.
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/cache/app_database.dart';
 import '../../core/cache/cache_scope.dart';
+import '../conversations/profiles_service.dart';
 import '../projects/app_conversation.dart';
 import 'local_chat_repository.dart';
 
@@ -85,3 +87,57 @@ final localHomeConversationsProvider =
         (rows) => rows.map(localConversationToAppConversation).toList(),
       );
 });
+
+// ── D2.2: per-conversation selected model ────────────────────────────────────
+
+/// Per-conversation selected model (D2.2). Holds the [LlmProfile] the user has
+/// chosen for THIS conversation in the current session — the single source of
+/// truth that `_send()` (chat_screen.dart) consults via [resolveChatLane] to
+/// pick the server vs. local lane.
+///
+/// `null` means "no explicit in-chat choice yet" — the chat falls back to its
+/// server profile (the existing `switch_profile` / badge default), so the
+/// server lane is byte-for-byte unchanged until the user actively picks a local
+/// model. Family-keyed by conversationId so two open chats stay independent.
+///
+/// For LOCAL conversations the choice is ALSO persisted to
+/// `local_conversations.modelId` via [persistLocalModelId] so the next session
+/// reopens the same model. For SERVER conversations the choice is in-memory only
+/// (v1 documented tradeoff: switching server models is cheap via
+/// `switch_profile`, and the server already retains the active profile).
+final selectedModelProfileProvider =
+    StateProvider.family<LlmProfile?, String>((ref, conversationId) => null);
+
+/// Persist the selected local model id to `local_conversations.modelId` for
+/// [conversationId]. Idempotent — safe to call on every local-model switch.
+///
+/// No-ops gracefully when [accountId] is null (signed out), when the
+/// conversation is NOT a `local:` id (the modelId column only lives on local
+/// conversations — server selections are in-memory per the D2.2 doc above), or
+/// when the local conversation row doesn't exist yet (a not-yet-created chat).
+/// The DAO has no column-level update, so we read the row and re-[upsert] it
+/// with the new modelId, preserving every other field + the original createdAt.
+Future<void> persistLocalModelId(
+  Ref ref,
+  String? accountId,
+  String conversationId,
+  String modelId,
+) async {
+  if (accountId == null) return;
+  if (!LocalChatRepository.isLocalId(conversationId)) return;
+  final dao = ref.read(localConversationsDaoProvider);
+  final existing = await dao.getById(accountId, conversationId);
+  if (existing == null) return;
+  await dao.upsert(
+    LocalConversationsCompanion.insert(
+      accountId: existing.accountId,
+      id: existing.id,
+      repoKey: Value(existing.repoKey),
+      title: Value(existing.title),
+      modelId: Value(modelId),
+      rawJson: Value(existing.rawJson),
+      createdAt: Value(existing.createdAt),
+      updatedAt: Value(DateTime.now()),
+    ),
+  );
+}

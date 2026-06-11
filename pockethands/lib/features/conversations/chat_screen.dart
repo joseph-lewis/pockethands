@@ -51,8 +51,10 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/cache/cache_scope.dart';
 import '../../core/connectivity/connectivity_controller.dart';
+import '../local_models/chat_routing.dart';
 import '../local_models/local_chat_providers.dart';
 import '../local_models/local_chat_repository.dart';
+import '../local_models/local_model_enabled_provider.dart';
 import '../../core/server/server_config.dart';
 import '../../services/autopilot_classifier_api.dart';
 import '../../services/clipboard_image_service.dart';
@@ -2410,6 +2412,21 @@ class _ComposerState extends ConsumerState<Composer> {
     final slash = SlashCommandParser.parse(composerText);
     if (slash != null) {
       await _handleSlashCommand(slash);
+      return;
+    }
+
+    // D2.2: local-lane routing guard. If the user selected a local model, route
+    // this send to the local lane (no server POST). Full LocalAskAgent wiring
+    // is D3.1; for D2.2 we just skip the server send-service + show a placeholder.
+    final selProfile = ref.read(selectedModelProfileProvider(widget.conversationId));
+    final localOn = await ref.read(localModelEnabledProvider.future);
+    if (mounted && resolveChatLane(selProfile, localModelEnabled: localOn) == ChatLane.local) {
+      // D2.2 minimal guard: prevent server POST. D3.1 will wire LocalAskAgent here.
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(
+          content: Text('Local model selected — full on-device inference wiring coming in D3.1.'),
+        ),
+      );
       return;
     }
 

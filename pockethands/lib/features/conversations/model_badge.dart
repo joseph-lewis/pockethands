@@ -44,7 +44,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/cache/app_database.dart';
+import '../../core/cache/cache_scope.dart';
 import '../../core/server/server_config.dart';
+import '../local_models/local_chat_providers.dart';
 import '../local_models/local_model_enabled_provider.dart';
 import '../local_models/model_catalog.dart';
 import '../local_models/unified_model_picker.dart';
@@ -208,6 +210,14 @@ class ModelBadgeController extends StateNotifier<ModelBadgeState> {
             .read(lastUsedModelStoreProvider)
             .write(profileName)
             .catchError((_) {});
+        // D2.2: set the per-conversation selected-model provider so _send() routes server.
+        final serverProfile = state.profiles.cast<LlmProfile?>().firstWhere(
+          (p) => p?.name == profileName,
+          orElse: () => null,
+        );
+        if (serverProfile != null) {
+          _ref.read(selectedModelProfileProvider(conversationId).notifier).state = serverProfile;
+        }
         state = state.copyWith(isSwitching: false);
       case SwitchProfileUnauthorized():
         state = state.copyWith(
@@ -241,6 +251,16 @@ class ModelBadgeController extends StateNotifier<ModelBadgeState> {
     // Remember this as the last-used model (T13a). Fire-and-forget.
     // ignore: discarded_futures
     _ref.read(lastUsedModelStoreProvider).write(entry.label).catchError((_) {});
+    // D2.2: set the per-conversation selected-model provider so _send() routes local.
+    _ref.read(selectedModelProfileProvider(conversationId).notifier).state = profile;
+    // D2.2: persist the choice to local_conversations.modelId (fire-and-forget).
+    // ignore: discarded_futures
+    persistLocalModelId(
+      _ref,
+      _ref.read(cacheScopeProvider),
+      conversationId,
+      entry.id,
+    ).catchError((_) {});
     state = state.copyWith(
       currentProfileName: entry.label,
       currentProfile: profile,
