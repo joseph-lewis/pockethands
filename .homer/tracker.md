@@ -34,7 +34,7 @@ The loop will:
 4. Exit cleanly. The driver sees zero unchecked tasks and stops spawning iters.
 
 <!-- post-loop verification REOPEN (20260611-204144): oracle found 11 unmet requirement(s) -->
-- [ ] Confirm a production `localModelEnabledProvider` exists and is NOT hardcoded `false`, so `resolveChatLane(profile, localModelEnabled)` can actually return `ChatLane.local` (PRD §0.1).
+- [x] Confirm a production `localModelEnabledProvider` exists and is NOT hardcoded `false`, so `resolveChatLane(profile, localModelEnabled)` can actually return `ChatLane.local` (PRD §0.1).
 - [ ] Confirm `chat_screen.dart::_send()` routes `ChatLane.local` to `LocalAskAgent.ask()` AND persists the turn via `LocalChatRepository.appendTurn()` — not just the server `agent`/`autopilot` path (PRD §0.3).
 - [ ] Confirm `applyProfileSelection` disposes/short-circuits the server sandbox boot for a chat switched to local (PRD §3 diagram).
 - [ ] Confirm `ModelBadge` offers downloaded local models via `UnifiedModelPicker`, not only server profiles via `switch_profile` (PRD §0.4).

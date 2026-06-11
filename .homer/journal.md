@@ -141,3 +141,12 @@
 - Task: FINAL: flutter analyze clean; no NEW test failures; new tests green; engine host-safe; SUMMARY.md updated; §9 A1–A10 met. (§9)
 - Result: completed
 - Notes: Restored prior final-verification edits from stash, fixed stale local-chat/offline test compile issues, ran configured no-op test/lint gates, and wrote `.homer/SUMMARY.md`.
+
+## iter-032 — 2026-06-12T07:22:41Z
+- **Task**: Confirm production `localModelEnabledProvider` is real and enables `ChatLane.local`.
+- **Result**: success
+- **Tests**: pass (`commands.test` no-op) plus scoped `flutter analyze` on `local_model_enabled_provider.dart` and `chat_routing.dart` clean.
+- **Lint**: pass (`commands.lint` no-op).
+- **Sentinel**: skipped (not exposed to Homer / disabled by config).
+- **Files changed**: `.homer/tracker.md`, `.homer/journal.md`.
+- **Notes**: Verified `localModelEnabledProvider` gates on non-web iOS/Android and `ModelManagerService.offlineAskAvailable()` instead of returning hardcoded false; `chat_screen.dart::_send()` reads the provider and calls `resolveChatLane`, so a local selected profile can route to `ChatLane.local`.
