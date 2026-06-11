@@ -6,7 +6,7 @@
 // opencode.json surfacing as a write failure (no clobber). A final setup() test
 // asserts all three runtimes (Claude + Cursor + OpenCode) get configured in one
 // run when all three fixture dirs exist.
-import { test } from "node:test";
+import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import os from "node:os";
@@ -28,6 +28,25 @@ import { claudeSettingsPath } from "../src/claude.js";
 import { cursorHooksPath } from "../src/cursor.js";
 import type { RuntimeStatus } from "../src/detect.js";
 import type { LoginOptions, LoginResult } from "../src/login.js";
+
+// The final setup() test asserts the DEFAULT "configure every detected runtime"
+// behaviour. `setup()` honours GOCODE_NOTIFY_SKIP_RUNTIMES from the ambient
+// process env (the duplicate-ping opt-out), so a developer who exports it in
+// their shell (e.g. SKIP "Claude Code" on a Cursor-only Mac) would otherwise
+// see this test spuriously fail. Neutralise it around every test for hermetic
+// runs, restoring the original value afterward.
+let _savedSkipRuntimes: string | undefined;
+beforeEach(() => {
+  _savedSkipRuntimes = process.env.GOCODE_NOTIFY_SKIP_RUNTIMES;
+  delete process.env.GOCODE_NOTIFY_SKIP_RUNTIMES;
+});
+afterEach(() => {
+  if (_savedSkipRuntimes === undefined) {
+    delete process.env.GOCODE_NOTIFY_SKIP_RUNTIMES;
+  } else {
+    process.env.GOCODE_NOTIFY_SKIP_RUNTIMES = _savedSkipRuntimes;
+  }
+});
 
 async function tempHome(): Promise<{ home: string }> {
   return { home: await fs.mkdtemp(path.join(os.tmpdir(), "gocode-opencode-")) };

@@ -126,6 +126,27 @@ def _configure_gitlab_env(monkeypatch, oauth_state_dir):
     monkeypatch.setenv('OPENHANDS_OAUTH_STATE_DIR', str(oauth_state_dir))
 
 
+def _fake_request():
+    """Minimal Starlette ``Request`` for the callback's refresh-token minting.
+
+    2026-06-11 fix: ``gitlab_login_callback`` now takes a leading ``request``
+    arg (to stamp user-agent / IP on the PocketHands refresh token it mints).
+    The callback only reads ``request.headers`` / ``request.client``.
+    """
+    from starlette.requests import Request
+
+    return Request(
+        {
+            'type': 'http',
+            'method': 'GET',
+            'path': '/auth/gitlab/login/callback',
+            'headers': [(b'user-agent', b'pytest')],
+            'query_string': b'',
+            'client': ('127.0.0.1', 12345),
+        }
+    )
+
+
 def _drive_login_callback(monkeypatch, mock_gitlab_http):
     """Seed a fresh CSRF state, run the login callback, return the response.
 
@@ -138,7 +159,9 @@ def _drive_login_callback(monkeypatch, mock_gitlab_http):
     state = 'state-le-s14-fixture'
     oauth_state_store.put(state, REDIRECT, time.time() + 600)
     return asyncio.run(
-        gitlab_oauth.gitlab_login_callback(code='fake-code', state=state)
+        gitlab_oauth.gitlab_login_callback(
+            _fake_request(), code='fake-code', state=state
+        )
     )
 
 

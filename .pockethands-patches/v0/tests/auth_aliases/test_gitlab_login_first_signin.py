@@ -150,20 +150,43 @@ def _configure_gitlab_env(monkeypatch, oauth_state_dir):
     importlib.reload(gh)
 
 
+def _fake_request():
+    """Build a minimal Starlette ``Request`` for the callback's RT minting.
+
+    2026-06-11 fix: ``gitlab_login_callback`` now takes a ``request`` arg (to
+    record the user-agent / IP on the PocketHands refresh token it mints, just
+    like the GitHub callback). A bare ASGI ``http`` scope with an empty client
+    + headers is enough — the callback only reads ``request.headers`` and
+    ``request.client``.
+    """
+    from starlette.requests import Request
+
+    scope = {
+        'type': 'http',
+        'method': 'GET',
+        'path': '/auth/gitlab/login/callback',
+        'headers': [(b'user-agent', b'pytest')],
+        'query_string': b'',
+        'client': ('127.0.0.1', 12345),
+    }
+    return Request(scope)
+
+
 def _drive_login_callback(monkeypatch, mock_gitlab_http):
-    """Seed a fresh CSRF state, run the login callback, return the 302 response.
+    """Seed a fresh CSRF state, run the login callback, return the 200 response.
 
     ``gitlab_oauth._http_client`` is the documented monkeypatch seam (its
     docstring points tests at it); binding it to the conftest mock's ``.client``
     factory injects the ``httpx.MockTransport`` so the token-exchange + /user
-    calls hit canned responses. The callback signature is ``(code, state)`` —
-    no ``request`` arg (unlike the GitHub callback), so the drive is direct.
+    calls hit canned responses.
     """
     monkeypatch.setattr(gitlab_oauth, '_http_client', mock_gitlab_http.client)
     state = 'state-le-s11-fixture'
     oauth_state_store.put(state, REDIRECT, time.time() + 600)
     return asyncio.run(
-        gitlab_oauth.gitlab_login_callback(code='fake-code', state=state)
+        gitlab_oauth.gitlab_login_callback(
+            _fake_request(), code='fake-code', state=state
+        )
     )
 
 
@@ -172,6 +195,16 @@ def _drive_login_callback(monkeypatch, mock_gitlab_http):
 _META_REFRESH_RE = re.compile(
     r'<meta\s+http-equiv="refresh"\s+content="0;url=([^"]+)"'
 )
+
+
+def _deeplink_params(resp):
+    """Return the parsed query params of the success-interstitial deeplink."""
+    assert resp.status_code == 200, getattr(resp, 'body', resp)
+    body = bytes(resp.body).decode()
+    match = _META_REFRESH_RE.search(body)
+    assert match, f'meta-refresh deeplink missing in interstitial:\n{body[:500]}'
+    deeplink = html.unescape(match.group(1))
+    return parse_qs(urlparse(deeplink).query)
 
 
 def _decode_minted_jwt(resp):
@@ -231,6 +264,46 @@ def test_gitlab_first_signin_creates_dir_and_self_canonical_sub(
     # Created 0o700 (the callback's ``mkdir(..., mode=0o700)``); mask the type
     # bits and compare the perm bits to stay umask-independent.
     assert (new_user_dir.stat().st_mode & 0o777) == 0o700
+
+
+def test_gitlab_first_signin_mints_refresh_token(
+    monkeypatch, tmp_path, fake_users_root, identity_aliases_path, mock_gitlab_http
+):
+    """2026-06-11 fix — the GitLab primary sign-in now mints a refresh token.
+
+    Regression guard for the "GitLab users get signed out every 30 days" bug:
+    the login deeplink MUST carry ``&refresh=<rt>`` (it previously carried only
+    ``?token=``), and that refresh token MUST be a real, rotatable PocketHands
+    refresh token keyed to the CANONICAL user id — i.e. it verifies AND it can
+    drive ``/auth/github/refresh`` (provider-agnostic since the same fix). This
+    is what lets the Flutter background ``RefreshService`` renew silently so the
+    user never sees the sign-in screen again.
+    """
+    from openhands.server.auth import refresh_tokens
+
+    mock_gitlab_http.userinfo_response_body = {
+        'id': NEW_GITLAB_ID,
+        'username': NEW_GITLAB_USERNAME,
+        'state': 'active',
+    }
+    _configure_gitlab_env(monkeypatch, tmp_path / 'oauth_state')
+
+    params = _deeplink_params(_drive_login_callback(monkeypatch, mock_gitlab_http))
+
+    # The deeplink carries BOTH the access JWT and a refresh token now.
+    assert params.get('token'), 'access JWT missing from deeplink'
+    refresh_values = params.get('refresh')
+    assert refresh_values and refresh_values[0], (
+        'GitLab sign-in did not mint a refresh token — this is the exact bug '
+        'that bounced GitLab users to "session expired" every 30 days'
+    )
+    refresh_wire = refresh_values[0]
+
+    # It is a real refresh token, keyed to the canonical (self) user id.
+    verified = refresh_tokens.verify(refresh_wire)
+    assert verified is not None, 'minted refresh token does not verify'
+    user_id, _entry = verified
+    assert user_id == NEW_GITLAB_CANDIDATE  # canonical == candidate (first sign-in)
 
 
 def test_gitlab_first_signin_writes_no_alias_row_and_isolates_others(

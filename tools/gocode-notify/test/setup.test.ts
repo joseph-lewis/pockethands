@@ -3,7 +3,7 @@
 // config writers are dedicated follow-up tasks, so here we inject the pair,
 // detect, and write-config seams to assert the ORCHESTRATION wiring + idempotency
 // without touching the network or the real home dir.
-import { test } from "node:test";
+import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import os from "node:os";
@@ -14,6 +14,27 @@ import type { LoginOptions, LoginResult } from "../src/login.js";
 import { setup, pendingConfigWriter, type ConfigWriteResult } from "../src/setup.js";
 import { cmdSetup } from "../src/cli.js";
 import { type StepLine } from "../src/agent.js";
+
+// These orchestration tests assert the DEFAULT "configure every detected
+// runtime" behaviour. `setup()` reads GOCODE_NOTIFY_SKIP_RUNTIMES from the
+// ambient process env (the opt-out that stops e.g. duplicate Claude Code
+// pings), so if the developer running the suite has that var exported in
+// their shell — common on a machine that uses only Cursor — the affected
+// runtime gets skipped and these assertions spuriously fail. Neutralise the
+// var around every test so the suite is hermetic regardless of the runner's
+// environment, and restore the original value afterward.
+let _savedSkipRuntimes: string | undefined;
+beforeEach(() => {
+  _savedSkipRuntimes = process.env.GOCODE_NOTIFY_SKIP_RUNTIMES;
+  delete process.env.GOCODE_NOTIFY_SKIP_RUNTIMES;
+});
+afterEach(() => {
+  if (_savedSkipRuntimes === undefined) {
+    delete process.env.GOCODE_NOTIFY_SKIP_RUNTIMES;
+  } else {
+    process.env.GOCODE_NOTIFY_SKIP_RUNTIMES = _savedSkipRuntimes;
+  }
+});
 
 /** Fresh temp HOME pointing PathOpts at it. */
 async function tempHome(): Promise<{ home: string }> {

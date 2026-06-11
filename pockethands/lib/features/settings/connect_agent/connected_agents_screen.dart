@@ -17,6 +17,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/server/server_config.dart';
 import 'connect_agent_screen.dart';
@@ -145,8 +146,14 @@ class _ConnectedAgentsScreenState extends ConsumerState<ConnectedAgentsScreen> {
               onRetry: _load,
             ),
           _Status.ready when _agents.isEmpty => _EmptyBody(
-              onConnect: () => Navigator.of(context)
-                  .pushNamed(ConnectAgentScreen.routePath),
+              // go_router screen: use context.pushNamed(routeName), NOT
+              // Navigator.pushNamed(routePath) — the latter silently no-ops
+              // under go_router (no onGenerateRoute). Reload on return so a
+              // freshly-paired device shows up.
+              onConnect: () async {
+                await context.pushNamed(ConnectAgentScreen.routeName);
+                if (context.mounted) _load();
+              },
             ),
           _Status.ready => RefreshIndicator(
               onRefresh: _load,

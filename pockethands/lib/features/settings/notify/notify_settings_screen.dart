@@ -22,6 +22,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/api/api_client.dart';
 import '../../../core/auth/auth_controller.dart';
@@ -1080,8 +1081,15 @@ class _ConnectedMachinesGroupState
       leading: const Icon(Icons.add_link),
       title: const Text('Connect another machine'),
       trailing: const Icon(Icons.chevron_right),
-      onTap: () =>
-          Navigator.of(context).pushNamed(ConnectAgentScreen.routePath),
+      // go_router screen: must use context.pushNamed(routeName), NOT
+      // Navigator.pushNamed(routePath). The app's Navigator has no
+      // onGenerateRoute, so the legacy call silently did nothing — this was
+      // the "Connect another machine does nothing" bug. The connect screen
+      // refreshes this list on return so the new machine appears.
+      onTap: () async {
+        await context.pushNamed(ConnectAgentScreen.routeName);
+        if (context.mounted) _load();
+      },
     );
 
     return switch (_status) {

@@ -676,10 +676,15 @@ async def github_refresh(request: Request):
     if verified is None:
         return JSONResponse({"error": "invalid_refresh_token"}, status_code=401)
     user_id, _entry = verified
-    numeric_id = _numeric_id_from_user_id(user_id)
-    if numeric_id is None:
-        # Refresh tokens are only ever minted for github:<id> users today;
-        # a non-GitHub user-id means the token can't map to a JWT we mint.
+    # Provider-agnostic since 2026-06-11: the refresh token's stored ``user_id``
+    # IS the canonical identity the JWT ``sub`` must carry. Accept any canonical
+    # ``github:<id>`` OR ``gitlab:<id>`` (the same closed set ``get_instance``
+    # honours via ``_CANONICAL_SUB_RE``). Before this, the endpoint hard-coded
+    # the GitHub-only ``_numeric_id_from_user_id`` guard, so a GitLab-primary
+    # user's refresh token 401'd here — which (combined with the GitLab callback
+    # not minting one at all) is exactly why GitLab users got the "session
+    # expired" bounce. A malformed/forged ``user_id`` still fails closed.
+    if not _CANONICAL_SUB_RE.match(user_id):
         return JSONResponse({"error": "invalid_refresh_token"}, status_code=401)
 
     user_agent = request.headers.get("user-agent", "")
@@ -695,13 +700,16 @@ async def github_refresh(request: Request):
         return JSONResponse({"error": "invalid_refresh_token"}, status_code=401)
     new_wire, _new_entry = rotated
 
-    # Refresh tokens only ever map to github:<id> users today (the
-    # _numeric_id_from_user_id guard above), so canonical == github:<id>.
-    canonical_user_id = f"github:{numeric_id}"
+    # Re-mint with ``sub`` = the canonical user_id verbatim (NEVER reconstructed
+    # as ``github:<...>`` — that would mislabel a GitLab/aliased user). The
+    # session's ``auth_provider`` is derived from the canonical prefix so
+    # ``/auth/whoami`` keeps showing the right provider after a silent refresh.
+    canonical_user_id = user_id
+    provider = canonical_user_id.split(":", 1)[0]
     access_token = _mint_jwt(
         canonical_user_id,
         "",
-        auth_provider="github",
+        auth_provider=provider,
         auth_provider_id=canonical_user_id,
     )
     logger.info("refresh ok: user_id=%s", user_id)

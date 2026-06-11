@@ -949,7 +949,7 @@ async def gitlab_login(request: Request) -> Response:
 
 @gitlab_oauth_router.get('/login/callback')
 async def gitlab_login_callback(
-    code: Optional[str] = None, state: Optional[str] = None
+    request: Request, code: Optional[str] = None, state: Optional[str] = None
 ) -> Response:
     """Complete the GitLab PRIMARY SIGN-IN flow (T-LE-S10 / PRD §1.2 row 2 / §2.3).
 
@@ -974,11 +974,21 @@ async def gitlab_login_callback(
        PRD §2.2) via the single ``github_oauth_user_auth._mint_jwt`` signer
        so the token shape is byte-identical to the GitHub flow.
 
-    On success 302s to ``<redirect>?token=<jwt>`` (``oh://auth/callback``).
-    OAuth / state failures 302 back with ``?provider=gitlab&error=<reason>``.
-    Unlike the LINK callback this stores NO ``provider_tokens.json`` (a
-    primary sign-in has no second provider to link) and mints NO refresh
-    token (PRD §1.2 row 2 — only ``?token=`` is returned).
+    On success 302s to ``<redirect>?token=<jwt>&refresh=<rt>``
+    (``oh://auth/callback``). OAuth / state failures 302 back with
+    ``?provider=gitlab&error=<reason>``. Unlike the LINK callback this stores
+    NO ``provider_tokens.json`` (a primary sign-in has no second provider to
+    link).
+
+    2026-06-11 fix: the GitLab primary sign-in now ALSO mints a PocketHands
+    refresh token (``&refresh=<rt>``), exactly like the GitHub callback. Until
+    this fix, GitLab-primary users got only ``?token=<jwt>`` and so the
+    Flutter background ``RefreshService`` had nothing to renew with — when the
+    30-day access JWT expired they were bounced to the "session expired / sign
+    in required" screen, whereas GitHub users were silently refreshed forever.
+    The refresh token is keyed on the CANONICAL user_id (which may be
+    ``github:<id>`` after aliasing), so ``/auth/github/refresh`` (now
+    provider-agnostic) re-mints a canonical-aware JWT for it.
     """
     if not cfg.is_configured():
         return _unconfigured_response()
@@ -1183,6 +1193,7 @@ async def gitlab_login_callback(
     # unwanted coupling. Deferring it keeps the LINK path import-light; by
     # the time a sign-in actually reaches here the dependency is loaded.
     from . import github_oauth_user_auth
+    from . import refresh_tokens
 
     token = github_oauth_user_auth._mint_jwt(
         canonical_user_id,
@@ -1190,11 +1201,37 @@ async def gitlab_login_callback(
         auth_provider='gitlab',
         auth_provider_id=candidate_user_id,
     )
+
+    # 2026-06-11 fix: pair the access JWT with a PocketHands refresh token so
+    # the Flutter background RefreshService can renew silently before the
+    # 30-day JWT expires — exactly like the GitHub callback (PRD §1.3 Fix C).
+    # WITHOUT this, GitLab-primary users had no refresh token and were bounced
+    # to the "session expired / sign in required" screen every 30 days. The
+    # token is keyed on the CANONICAL user_id (NOT candidate_user_id) so that
+    # after aliasing — e.g. a GitLab login that resolves to a github:<id>
+    # canonical — the refresh maps back to the same canonical identity that the
+    # JWT ``sub`` carries. Best-effort: a refresh-store failure must NOT block
+    # sign-in (the JWT alone is a fully working login), and old/degraded
+    # clients that ignore ``&refresh=`` keep working (BC).
+    user_agent = request.headers.get('user-agent', '')
+    ip = request.client.host if request.client else ''
+    refresh_part = ''
+    try:
+        refresh_wire, _ = refresh_tokens.mint(canonical_user_id, user_agent, ip)
+        refresh_part = refresh_wire
+    except Exception as exc:  # noqa: BLE001 — degrade to JWT-only on any RT error.
+        logger.warning(
+            'gitlab login: refresh-token mint failed for %s: %s',
+            canonical_user_id,
+            exc,
+        )
+
     logger.info(
-        'gitlab login ok: gitlab_username=%s candidate=%s canonical=%s',
+        'gitlab login ok: gitlab_username=%s candidate=%s canonical=%s refresh=%s',
         username,
         candidate_user_id,
         canonical_user_id,
+        bool(refresh_part),
     )
     # 2026-05-28 fix: render the success interstitial (200 HTML + <meta refresh>
     # + JS deeplink fire) instead of 302ing directly to ``oh://…`` — same fix
@@ -1204,7 +1241,10 @@ async def gitlab_login_callback(
     # shared ``Jinja2Templates`` instance lives; both callbacks render from
     # the same ``templates/`` directory so the success page is byte-identical
     # regardless of which provider you signed in with.
-    deeplink_url = _append_query(redirect, {'token': token})
+    deeplink_params = {'token': token}
+    if refresh_part:
+        deeplink_params['refresh'] = refresh_part
+    deeplink_url = _append_query(redirect, deeplink_params)
     # Cache the success deeplink so a Custom Tab double-request (state already
     # consumed) re-emits THIS deeplink instead of ?error=invalid_state
     # (2026-05-30 deeplink double-request fix; mirrors the GitHub callback).

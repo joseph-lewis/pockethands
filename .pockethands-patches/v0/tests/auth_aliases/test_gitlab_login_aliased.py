@@ -32,8 +32,12 @@ The two tests:
    explicit "does NOT create ``~/.openhands/users/gitlab:<id>/``" assertion of
    T-LE-S12, plus the AGENTS.md rule 3 / AC-11 isolation invariants: no new dir
    appears for the candidate, the alias table is unchanged (the SIGN-IN path
-   only READS — it never writes a row), and the canonical's directory contents
-   are byte-for-byte untouched (no merge / rename side-effect).
+   only READS — it never writes a row), and the canonical's PRE-EXISTING
+   directory contents are untouched (no merge / rename side-effect). Since the
+   2026-06-11 fix the sign-in DOES write a ``refresh_tokens.json`` (+ lock) under
+   the canonical dir — the PocketHands refresh token that keeps GitLab users from
+   being bounced to "session expired" — so the isolation assertion allows exactly
+   those two new artifacts and nothing else.
 
 Drive idiom mirrors ``test_gitlab_login_first_signin`` (the T-LE-S11 sibling):
 the GitLab login callback reads its config FRESH per request so it needs no
@@ -181,6 +185,27 @@ def _configure_gitlab_env(monkeypatch, oauth_state_dir):
     importlib.reload(gh)
 
 
+def _fake_request():
+    """Build a minimal Starlette ``Request`` for the callback's RT minting.
+
+    2026-06-11 fix: ``gitlab_login_callback`` now takes a ``request`` arg so it
+    can record the user-agent / IP on the PocketHands refresh token it mints
+    (mirroring the GitHub callback). A bare ASGI ``http`` scope suffices — the
+    callback only reads ``request.headers`` and ``request.client``.
+    """
+    from starlette.requests import Request
+
+    scope = {
+        'type': 'http',
+        'method': 'GET',
+        'path': '/auth/gitlab/login/callback',
+        'headers': [(b'user-agent', b'pytest')],
+        'query_string': b'',
+        'client': ('127.0.0.1', 12345),
+    }
+    return Request(scope)
+
+
 def _drive_login_callback(monkeypatch, mock_gitlab_http):
     """Seed a fresh CSRF state, run the login callback, return the response.
 
@@ -193,7 +218,9 @@ def _drive_login_callback(monkeypatch, mock_gitlab_http):
     state = 'state-le-s12-fixture'
     oauth_state_store.put(state, REDIRECT, time.time() + 600)
     return asyncio.run(
-        gitlab_oauth.gitlab_login_callback(code='fake-code', state=state)
+        gitlab_oauth.gitlab_login_callback(
+            _fake_request(), code='fake-code', state=state
+        )
     )
 
 
@@ -302,9 +329,21 @@ def test_gitlab_aliased_signin_creates_no_candidate_dir_and_isolates(
         GITLAB_AUTH_ID
     ]
 
-    # The canonical's dir contents are byte-for-byte the same set of entries —
-    # a plain sign-in mutates nothing under the user's tree (isolation invariant).
-    assert sorted(p.name for p in canonical_dir.iterdir()) == canonical_before
+    # The canonical's PRE-EXISTING entries are byte-for-byte untouched — a plain
+    # sign-in performs no merge / rename / data side-effect (isolation invariant).
+    # The ONLY new artifacts allowed are the refresh-token store + its lock
+    # sidecar: since the 2026-06-11 fix the GitLab sign-in mints a PocketHands
+    # refresh token under the CANONICAL user dir (so the Flutter RefreshService
+    # can renew silently and the user is never bounced to "session expired"),
+    # exactly as the GitHub sign-in already did. Subtract those, then assert the
+    # rest is identical to the seeded snapshot.
+    canonical_after = sorted(p.name for p in canonical_dir.iterdir())
+    refresh_artifacts = {'refresh_tokens.json', 'refresh_tokens.json.lock'}
+    assert [n for n in canonical_after if n not in refresh_artifacts] == (
+        canonical_before
+    )
+    # And the new artifacts that DID appear are only the refresh-token ones.
+    assert set(canonical_after) - set(canonical_before) <= refresh_artifacts
 
     # Exactly the two seeded dirs exist now — no candidate dir, no ``.orphan-*``
     # / renamed sibling appeared (AGENTS.md rule 3).
