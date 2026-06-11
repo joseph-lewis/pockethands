@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import dataclass
 
 from openhands.app_server.file_store.files import FileStore
@@ -46,6 +47,42 @@ def _sanitize_user_id(user_id: str | None) -> str | None:
 
     # Return the validated ID as-is (NO transformation)
     return user_id
+
+
+def _opt_in_safe_id(user_id: str) -> str:
+    """Mirror mcp_opt_ins.router._sanitize_user_safe_id for flat fallback paths."""
+    return re.sub(r'[^A-Za-z0-9-]', '-', user_id)[:32]
+
+
+def _settings_paths_for_user(user_id: str) -> list[str]:
+    """Candidate settings paths in the same order the opt-in router uses.
+
+    Production resolves to the nested raw-id file. Legacy tests / older installs
+    may still have a flat opt-in-safe file, and very old settings stores used a
+    colon-to-underscore file. `load()` probes these in order, while `store()`
+    writes to the already-resolved `self.path` so a loaded legacy file is not
+    silently forked.
+    """
+    paths = [f"users/{user_id}/settings.json"]
+    opt_in_safe = _opt_in_safe_id(user_id)
+    if opt_in_safe and opt_in_safe != user_id:
+        paths.append(f"users/{opt_in_safe}.json")
+    underscore_safe = user_id.replace(':', '_')
+    if underscore_safe != user_id and underscore_safe != opt_in_safe:
+        paths.append(f"users/{underscore_safe}.json")
+    return paths
+
+
+async def _resolve_existing_settings_path(file_store: FileStore, user_id: str) -> str:
+    """Return the existing settings path for user_id, or the canonical nested path."""
+    candidates = _settings_paths_for_user(user_id)
+    for candidate in candidates:
+        try:
+            await call_sync_from_async(file_store.read, candidate)
+            return candidate
+        except FileNotFoundError:
+            continue
+    return candidates[0]
 
 
 @dataclass
@@ -146,6 +183,9 @@ class FileSettingsStore(SettingsStore):
 
         file_store = get_global_config().file_store
         safe_id = _sanitize_user_id(user_id)
-        path = f"users/{safe_id}/settings.json" if safe_id else "settings.json"
+        path = (
+            await _resolve_existing_settings_path(file_store, safe_id)
+            if safe_id else "settings.json"
+        )
         # raw_user_id (NOT safe_id): the opt-in seeder applies its own sanitiser.
         return FileSettingsStore(file_store, path=path, raw_user_id=user_id)
