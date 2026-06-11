@@ -29,15 +29,18 @@ variant is Joseph's E2E job (standing E2E policy).
 
 NOTE on the two MCP subsystems (PRD §3.1 — "do not merge them"): catalog opt-ins
 write `mcp_config.servers` as a name→entry MAP (`_do_opt_in`), while the repo/paste
-importer core treats it as a list. We keep ONE on-disk settings file per user (the
-map shape, matching the §4.3 persisted shape) as the single source of truth, route
-the self-hosted remote through the map-shaped validated-add, and drive the importer
-for the user's RULES (microagents) only — so each path runs on its native shape and
-no latent map/list seam is forced. Importer MCP-portability behaviour is covered by
-T19/T20; this test's job is cross-user isolation.
+importer core (async since patches-v72) writes the SDK-canonical
+`mcp_config.mcpServers` map through the pydantic ``Settings`` model. We keep ONE
+on-disk settings file per user as the single source of truth, route the
+self-hosted remote through the map-shaped validated-add, and drive the importer
+for the user's RULES (microagents) only — `entries=[]` keeps the importer off the
+settings file entirely, so each subsystem runs on its native shape and no latent
+seam is forced. Importer MCP-portability behaviour is covered by T19/T20; this
+test's job is cross-user isolation.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -86,19 +89,31 @@ def _catalog_yaml(name: str) -> str:
 
 
 class _FileSettingsStore:
-    """Per-user settings_store adapter over the SAME on-disk JSON file the opt-in
-    engine reads/writes — so the importer writes into the user's one namespace,
-    not a parallel store. `load`/`save` mirror the FileSettingsStore contract the
-    shared importer core expects."""
+    """Async stand-in mirroring the REAL FileSettingsStore contract the shared
+    importer core expects (`await load() -> Settings | None`,
+    `await store(settings)`). This test drives the importer with `entries=[]`
+    (rules-only — see module docstring), which the v72 core short-circuits
+    before ever touching the settings store; these methods fail LOUDLY if
+    that invariant is ever broken, because a real load/store here would have
+    to round-trip the opt-in engine's raw-JSON file through the pydantic
+    ``Settings`` model and could silently reshape it."""
 
     def __init__(self, path: Path) -> None:
         self._path = path
+        self.load_calls = 0
+        self.store_calls = 0
 
-    def load(self) -> dict:
-        return json.loads(self._path.read_text())
+    async def load(self):
+        self.load_calls += 1
+        raise AssertionError(
+            'rules-only import (entries=[]) must not load settings'
+        )
 
-    def save(self, data: dict) -> None:
-        self._path.write_text(json.dumps(data, indent=2))
+    async def store(self, settings) -> None:
+        self.store_calls += 1
+        raise AssertionError(
+            'rules-only import (entries=[]) must not store settings'
+        )
 
 
 @pytest.fixture
@@ -204,19 +219,21 @@ def _provision_user(env: SimpleNamespace, user: str) -> ImportResult:
     _validated_add_remote(settings_path, user)
 
     # (3) import the user's global rules into THEIR microagents namespace via the
-    # shared importer core (T20). entries=[] keeps the importer off the catalog
-    # map (see module docstring); we exercise the rules/microagents channel.
+    # shared importer core (T20; async since v72 — driven with asyncio.run).
+    # entries=[] keeps the importer off the settings file entirely (see module
+    # docstring); we exercise the rules/microagents channel.
     store = _FileSettingsStore(settings_path)
-    result = import_into_user_namespace(
+    result = asyncio.run(import_into_user_namespace(
         user_id=user,
         entries=[],
         microagents=[(f'{user}-personal-rule', f'# {user}\n{user} private notes.\n')],
         prompts=[],
         settings_store=store,
         user_microagents_dir=env.microagents_dir(user),
-    )
+    ))
     assert result.errors == [], result.errors
     assert result.synced_rules == 1
+    assert store.load_calls == 0 and store.store_calls == 0
 
     # (4) submit two mcp_requests rows carrying a per-user secret in raw_entry_json.
     factory = storage.get_session_factory()

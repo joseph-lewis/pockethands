@@ -57,6 +57,7 @@ class _FakeAgentConfigSyncService implements AgentConfigSyncService {
   Future<RepoImportResult> syncImport({
     required String baseUrl,
     required String repoPath,
+    String? conversationId,
     bool dryRun = false,
     CancelToken? cancelToken,
   }) async {

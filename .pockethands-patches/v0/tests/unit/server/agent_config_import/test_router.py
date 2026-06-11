@@ -164,8 +164,11 @@ class _FakeAuth:
 
 
 class _FakeSettingsStore:
+    # async, mirroring the REAL FileSettingsStore.get_instance — the missing
+    # await on this call was the patches-v71 prod bug ("'coroutine' object
+    # has no attribute 'load'").
     @classmethod
-    def get_instance(cls, user_id: Any = None) -> "_FakeSettingsStore":
+    async def get_instance(cls, user_id: Any = None) -> "_FakeSettingsStore":
         return cls()
 
 
@@ -175,6 +178,48 @@ def _patch_user(monkeypatch, user_id: str) -> None:
 
     monkeypatch.setattr(R, "get_user_auth", _get_user_auth)
     monkeypatch.setattr(R, "FileSettingsStore", _FakeSettingsStore)
+
+
+def _patch_clean_import(monkeypatch) -> None:
+    """Stand-in for the (now async) core importer: a default ImportResult()
+    is a 0-synced, 0-error success."""
+    async def _fake_import(**kw: Any) -> ImportResult:
+        return ImportResult()
+
+    monkeypatch.setattr(R, "import_agent_config_from_repo", _fake_import)
+
+
+def _patch_repo_dir_exists(monkeypatch, repo_path_str: str) -> None:
+    """Make the router's allow-list + is_dir gate pass for `repo_path_str`
+    without needing a real /workspace dir on the test host (and without the
+    macOS /tmp→/private/tmp resolve() trap). Only the exact tested path is
+    faked; every other Path() call in the router stays real."""
+    real_path = R.Path
+
+    class _FakeResolved:
+        def __init__(self, raw: str) -> None:
+            self._raw = raw
+
+        def resolve(self) -> "_FakeResolved":
+            return self
+
+        def is_relative_to(self, _root: Any) -> bool:
+            return True
+
+        def is_dir(self) -> bool:
+            return True
+
+        def __str__(self) -> str:
+            return self._raw
+
+        __repr__ = __str__
+
+    def _path(arg: Any, *a: Any, **k: Any):
+        if arg == repo_path_str:
+            return _FakeResolved(arg)
+        return real_path(arg, *a, **k)
+
+    monkeypatch.setattr(R, "Path", _path)
 
 
 def _run(coro):
@@ -192,10 +237,14 @@ def test_failed_sync_does_not_persist_status(tmp_path: Path, monkeypatch) -> Non
 
     # `/workspace` is on the allow-list and is not a symlink on either
     # platform, so `.resolve()` keeps the path under the root and the
-    # allow-list check passes — letting the REAL core run and fail on the
-    # missing repo (exactly the 2026-05-27 scenario).
+    # allow-list check passes — the router's own missing-dir branch then
+    # produces the error result (post-v72 the core is never reached for a
+    # missing legacy repo_path; same observable outcome as the 2026-05-27
+    # scenario).
     body = types.SimpleNamespace(
-        repo_path="/workspace/project/does-not-exist", dry_run=False
+        repo_path="/workspace/project/does-not-exist",
+        conversation_id=None,
+        dry_run=False,
     )
     result = _run(R.sync_agent_config(object(), body))
 
@@ -220,7 +269,9 @@ def test_failed_sync_leaves_prior_good_status_unchanged(
     status_file.write_text(good)
 
     body = types.SimpleNamespace(
-        repo_path="/workspace/project/does-not-exist", dry_run=False
+        repo_path="/workspace/project/does-not-exist",
+        conversation_id=None,
+        dry_run=False,
     )
     result = _run(R.sync_agent_config(object(), body))
 
@@ -235,13 +286,13 @@ def test_clean_sync_persists_status(tmp_path: Path, monkeypatch) -> None:
     0 synced items, which is a legitimate timestamp refresh."""
     monkeypatch.setenv("OPENHANDS_STATE_DIR", str(tmp_path))
     _patch_user(monkeypatch, "user-a")
-    # A default ImportResult() is a 0-synced, 0-error success.
-    monkeypatch.setattr(
-        R, "import_agent_config_from_repo", lambda **kw: ImportResult()
-    )
+    _patch_clean_import(monkeypatch)
+    _patch_repo_dir_exists(monkeypatch, "/workspace/project/clean")
 
     body = types.SimpleNamespace(
-        repo_path="/workspace/project/clean", dry_run=False
+        repo_path="/workspace/project/clean",
+        conversation_id=None,
+        dry_run=False,
     )
     result = _run(R.sync_agent_config(object(), body))
 
@@ -257,12 +308,13 @@ def test_dry_run_does_not_persist(tmp_path: Path, monkeypatch) -> None:
     real prior run."""
     monkeypatch.setenv("OPENHANDS_STATE_DIR", str(tmp_path))
     _patch_user(monkeypatch, "user-a")
-    monkeypatch.setattr(
-        R, "import_agent_config_from_repo", lambda **kw: ImportResult()
-    )
+    _patch_clean_import(monkeypatch)
+    _patch_repo_dir_exists(monkeypatch, "/workspace/project/clean")
 
     body = types.SimpleNamespace(
-        repo_path="/workspace/project/clean", dry_run=True
+        repo_path="/workspace/project/clean",
+        conversation_id=None,
+        dry_run=True,
     )
     _run(R.sync_agent_config(object(), body))
 

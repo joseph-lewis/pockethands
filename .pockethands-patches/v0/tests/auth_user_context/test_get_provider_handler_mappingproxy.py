@@ -39,12 +39,25 @@ from types import MappingProxyType
 
 import pytest
 
-from openhands.app_server.integrations.provider import (
+# openhands' app_server integrations stack is upstream-only (not part of the
+# v0 overlay) — skip cleanly during a local full-suite run instead of
+# erroring collection; inside the agent image the import succeeds and the
+# suite runs in full.
+pytest.importorskip(
+    "openhands.app_server.integrations.provider",
+    reason="upstream-only deps; this suite runs inside the agent image",
+)
+
+from openhands.app_server.integrations.provider import (  # noqa: E402
     ProviderHandler,
     ProviderToken,
 )
-from openhands.app_server.integrations.service_types import ProviderType
-from openhands.app_server.user.auth_user_context import AuthUserContext
+from openhands.app_server.integrations.service_types import (  # noqa: E402
+    ProviderType,
+)
+from openhands.app_server.user.auth_user_context import (  # noqa: E402
+    AuthUserContext,
+)
 
 
 # ── test double ───────────────────────────────────────────────────────────

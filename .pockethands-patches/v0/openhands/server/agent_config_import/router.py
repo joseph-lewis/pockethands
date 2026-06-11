@@ -2,35 +2,55 @@
 
 PocketHands Phase E — T-AP-E3.
 
-Exposes two endpoints under `/api/v1/admin/agent-config`:
+Exposes endpoints under `/api/v1/admin/agent-config`:
 
-  - POST /sync                 — run import_agent_config_from_repo for the
-                                 authenticated user against `repo_path`
-                                 (must live under an allowed sandbox root).
+  - POST /sync                 — run the agent-config import for the
+                                 authenticated user. Preferred (patches-v72)
+                                 flow: the client sends `conversation_id` and
+                                 the server stages the files OUT of that
+                                 conversation's sandbox via the conversation
+                                 service. Legacy flow (no `conversation_id`):
+                                 import from a server-local `repo_path` (must
+                                 live under an allowed sandbox root) — kept
+                                 only for old clients; on PocketHands deploys
+                                 the repo lives inside the sandbox container,
+                                 which the app-server filesystem cannot see.
   - GET  /last-sync-status     — return the last persisted ImportResult dict
                                  for the authenticated user (zeroed-out if
                                  never run).
+  - DELETE /last-sync-status   — clear the persisted status.
 
 The router pulls `user_id` from the request's `UserAuth` (already validated
 by middleware), looks up the user's `settings_store` + `microagents_dir`,
-calls `import_agent_config_from_repo(...)`, and returns the result as JSON.
+runs the import, and returns the result as JSON.
 
-Security note: `repo_path` is restricted to a small allow-list of sandbox
-roots (`/workspace`, `/tmp/sandbox`) so the agent cannot point it at
-arbitrary host paths like `/etc/` or `/home/claude/`.
+Wire-format back-compat: old servers (pydantic default `extra='ignore'`)
+silently drop the unknown `conversation_id` key, so new client + old server
+degrades to the legacy repo_path flow. New server + old client (body without
+`conversation_id`) also takes the legacy flow. `repo_path` therefore stays
+REQUIRED in the body.
+
+Security note: legacy `repo_path` is restricted to a small allow-list of
+sandbox roots (`/workspace`, `/tmp/sandbox`) so the agent cannot point it at
+arbitrary host paths like `/etc/` or `/home/claude/`. The conversation flow
+is scoped server-side: the conversation service resolves conversations
+through the requesting user's context.
 """
 from __future__ import annotations
 
 import json
 import logging
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from openhands.server.agent_config_import.core import (
+    ImportResult,
     import_agent_config_from_repo,
 )
 
@@ -66,7 +86,21 @@ def _user_microagents_dir(user_id: str) -> Path:
 class SyncRequest(BaseModel):
     repo_path: str = Field(
         ...,
-        description="Absolute path to the cloned repo inside the sandbox.",
+        description=(
+            "Absolute path to the cloned repo inside the sandbox. Still "
+            "REQUIRED for wire back-compat with older servers; ignored when "
+            "conversation_id is provided."
+        ),
+    )
+    conversation_id: str | None = Field(
+        default=None,
+        description=(
+            "UUID of the conversation whose sandbox contains the cloned repo. "
+            "When set, the server stages the config files out of that "
+            "sandbox via the conversation service (the repo is NOT readable "
+            "from the app-server filesystem). Older servers ignore this "
+            "unknown key and fall back to the legacy repo_path flow."
+        ),
     )
     dry_run: bool = False
 
@@ -81,27 +115,89 @@ async def sync_agent_config(
     if not user_id:
         raise HTTPException(401, "Missing user identity")
 
-    # Sanity check: repo_path must be within the user's allowed sandbox
-    # tree. PocketHands restricts this to /workspace/ (the upstream
-    # sandbox mount) — outside paths are rejected to prevent the agent
-    # from reading arbitrary host files via this endpoint.
-    repo_path = Path(body.repo_path).resolve()
-    allowed_roots = [Path("/workspace"), Path("/tmp/sandbox")]
-    if not any(repo_path.is_relative_to(root) for root in allowed_roots):
-        raise HTTPException(
-            400, f"repo_path must be under one of {allowed_roots}"
-        )
+    if body.conversation_id:
+        # ── Conversation-scoped flow (patches-v72, preferred) ──
+        # The repo lives INSIDE the per-conversation sandbox container; the
+        # app-server has no mount of it, so we delegate to the conversation
+        # service which stages the files out via the sandbox's agent-server.
+        try:
+            conversation_uuid = UUID(body.conversation_id)
+        except (ValueError, TypeError):
+            raise HTTPException(
+                400,
+                f"conversation_id {body.conversation_id!r} is not a valid UUID",
+            )
 
-    settings_store = FileSettingsStore.get_instance(user_id=user_id)
-    user_microagents_dir = _user_microagents_dir(user_id)
+        # Lazy import: openhands.app_server.config pulls in the whole DI
+        # graph — keep it out of module import time.
+        from openhands.app_server.config import get_app_conversation_service
 
-    result = import_agent_config_from_repo(
-        repo_path=repo_path,
-        user_id=user_id,
-        settings_store=settings_store,
-        user_microagents_dir=user_microagents_dir,
-        dry_run=body.dry_run,
-    )
+        async with get_app_conversation_service(
+            request.state, request
+        ) as conversation_service:
+            method = getattr(
+                conversation_service,
+                "import_agent_config_for_conversation",
+                None,
+            )
+            if method is None:
+                raise HTTPException(
+                    500,
+                    "Conversation service "
+                    f"{type(conversation_service).__name__} has no "
+                    "import_agent_config_for_conversation method — the "
+                    "app-server build is missing the patches-v72 "
+                    "app_conversation overlay.",
+                )
+            result = await method(
+                conversation_id=conversation_uuid,
+                user_id=user_id,
+                dry_run=body.dry_run,
+            )
+    else:
+        # ── Legacy flow (old clients without conversation_id) ──
+        # Sanity check: repo_path must be within the user's allowed sandbox
+        # tree. PocketHands restricts this to /workspace/ (the upstream
+        # sandbox mount) — outside paths are rejected to prevent the agent
+        # from reading arbitrary host files via this endpoint.
+        repo_path = Path(body.repo_path).resolve()
+        allowed_roots = [Path("/workspace"), Path("/tmp/sandbox")]
+        if not any(repo_path.is_relative_to(root) for root in allowed_roots):
+            raise HTTPException(
+                400, f"repo_path must be under one of {allowed_roots}"
+            )
+
+        if not repo_path.is_dir():
+            # On PocketHands deploys this is the EXPECTED legacy outcome:
+            # repos are cloned inside sandbox containers, never on the
+            # app-server filesystem. Return an actionable error (in the
+            # response body only — persist-on-success below keeps it out of
+            # the stored last-sync status).
+            result = ImportResult(
+                timestamp_iso=datetime.now(timezone.utc).isoformat()
+            )
+            result.errors.append(
+                f"repo_path {repo_path} does not exist on the server — the "
+                "repo lives inside the chat sandbox, which this server "
+                "cannot read directly. Update the app (it will send "
+                "conversation_id) or reopen the chat and retry."
+            )
+        else:
+            # get_instance is an async classmethod — the missing awaits here
+            # were the patches-v71 bug ("'coroutine' object has no attribute
+            # 'load'").
+            settings_store = await FileSettingsStore.get_instance(
+                user_id=user_id
+            )
+            user_microagents_dir = _user_microagents_dir(user_id)
+
+            result = await import_agent_config_from_repo(
+                repo_path=repo_path,
+                user_id=user_id,
+                settings_store=settings_store,
+                user_microagents_dir=user_microagents_dir,
+                dry_run=body.dry_run,
+            )
 
     # Persist last-sync status only for *successful* syncs (errors empty).
     # A failed attempt (e.g. a non-existent repo_path) returns its errors in
@@ -115,19 +211,26 @@ async def sync_agent_config(
     if not body.dry_run and not result.errors:
         status_file = _last_sync_file(user_id)
         status_file.parent.mkdir(parents=True, exist_ok=True)
-        status_file.write_text(json.dumps(result.to_dict(), indent=2))
+        # Atomic replace so a concurrent GET can never read a half-written
+        # file (it sees either the previous status or the new one).
+        tmp_file = status_file.with_suffix(".json.tmp")
+        tmp_file.write_text(json.dumps(result.to_dict(), indent=2))
+        os.replace(tmp_file, status_file)
     elif not body.dry_run and result.errors:
         logger.info(
             "agent_config_sync user=%s NOT persisting last-sync-status: "
-            "sync returned %d error(s); prior status (if any) preserved",
+            "sync returned %d error(s); prior status (if any) preserved; "
+            "first_error=%.200s",
             user_id,
             len(result.errors),
+            result.errors[0],
         )
 
     logger.info(
-        "agent_config_sync user=%s synced_rules=%d synced_mcp=%d "
-        "skipped_dup=%d errors=%d",
+        "agent_config_sync user=%s conversation_id=%s synced_rules=%d "
+        "synced_mcp=%d skipped_dup=%d errors=%d",
         user_id,
+        body.conversation_id or "none",
         result.synced_rules,
         result.synced_mcp_servers,
         result.skipped_duplicate,
@@ -143,15 +246,27 @@ async def last_sync_status(request: Request) -> dict[str, Any]:
     if not user_id:
         raise HTTPException(401, "Missing user identity")
     status_file = _last_sync_file(user_id)
+    never_synced = {
+        "synced": {"rules": 0, "skills": 0, "mcp_servers": 0},
+        "skipped": {"duplicate": 0, "non_portable": 0},
+        "errors": [],
+        "portability_warnings": [],
+        "timestamp": None,
+    }
     if not status_file.exists():
-        return {
-            "synced": {"rules": 0, "skills": 0, "mcp_servers": 0},
-            "skipped": {"duplicate": 0, "non_portable": 0},
-            "errors": [],
-            "portability_warnings": [],
-            "timestamp": None,
-        }
-    return json.loads(status_file.read_text())
+        return never_synced
+    try:
+        return json.loads(status_file.read_text())
+    except (OSError, ValueError) as e:
+        # A corrupt/unreadable status file must degrade to "never synced",
+        # not a 500 — the next successful sync atomically rewrites it.
+        logger.warning(
+            "agent_config_sync user=%s unreadable last-sync-status (%s); "
+            "returning never-synced shape",
+            user_id,
+            e,
+        )
+        return never_synced
 
 
 @auto_import_router.delete("/last-sync-status")

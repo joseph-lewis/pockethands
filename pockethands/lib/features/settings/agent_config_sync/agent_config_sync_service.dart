@@ -5,14 +5,23 @@
 // to the active GitHub user, per PRD §3.6):
 //
 //   - POST /api/v1/admin/agent-config/sync
-//       Body: { "repo_path": "/path/to/cloned/repo", "dry_run": false }
+//       Body: { "repo_path": "/path/to/cloned/repo",
+//               "conversation_id": "<uuid, optional>",
+//               "dry_run": false }
+//       `repo_path` stays REQUIRED for back-compat with old server
+//       images. When `conversation_id` is present, a new server stages
+//       the files out of that conversation's sandbox (the repo is cloned
+//       INSIDE the per-conversation sandbox container — a server-local
+//       path can never see it); old pydantic servers simply ignore the
+//       unknown key and fall back to the legacy repo_path transport.
 //       Reads .cursor/, .claude/, pockethands/.openhands/microagents/ from
 //       the repo and imports the portable subset into the user's
 //       OpenHands per-user namespace. Dedup by filename. Returns:
 //         {
 //           "synced": { "rules": N, "skills": N, "mcp_servers": N },
 //           "skipped": { "duplicate": N, "non_portable": N },
-//           "errors": [ ... ]
+//           "errors": [ ... ],
+//           "portability_warnings": [ ... ]   // newer servers only
 //         }
 //
 //   - GET /api/v1/admin/agent-config/last-sync-status
@@ -35,6 +44,7 @@ class AgentConfigSyncResult {
     required this.skippedDuplicates,
     required this.skippedNonPortable,
     required this.errors,
+    this.portabilityWarnings = const [],
     this.timestampIso,
   });
   final int syncedRules;
@@ -43,9 +53,18 @@ class AgentConfigSyncResult {
   final int skippedDuplicates;
   final int skippedNonPortable;
   final List<String> errors;
+
+  /// Informational `portability_warnings` from newer servers — e.g.
+  /// "skills detected (N): … not yet supported here; they still
+  /// auto-load inside chats started from this repo." These are NOT
+  /// failures: they explain why a count reads lower than the user
+  /// expects (the "Skills: 0 but my repo has a skill" confusion).
+  /// Old servers omit the key entirely → empty list.
+  final List<String> portabilityWarnings;
   final String? timestampIso;
 
   bool get hasErrors => errors.isNotEmpty;
+  bool get hasWarnings => portabilityWarnings.isNotEmpty;
   int get totalSynced => syncedRules + syncedSkills + syncedMcpServers;
 }
 
@@ -102,10 +121,10 @@ class LastSyncStatus405LocalClear extends LastSyncStatusResult {
 //
 // The "Sync from repo" picker flow (`RepoSyncImportScreen`) renders the
 // shared T9 [ImportResultSummary], which consumes the §7.4/§7.5
-// [ImportResult] shape (it carries `portability_warnings`, which the
-// older [AgentConfigSyncResult] above drops). [syncImport] therefore
-// returns [ImportResult] rather than [AgentConfigSyncResult], reusing the
-// SAME endpoint + auth + detail-extraction as [sync].
+// [ImportResult] shape. [syncImport] therefore returns [ImportResult]
+// rather than [AgentConfigSyncResult], reusing the SAME endpoint + auth
+// + detail-extraction as [sync]. (Both shapes now carry
+// `portability_warnings`.)
 
 sealed class RepoImportResult {
   const RepoImportResult();
@@ -131,11 +150,16 @@ class AgentConfigSyncService {
 
   /// POST the same `/sync` endpoint as [sync], but parse the response into
   /// the §7.4/§7.5 [ImportResult] shape so the repo-picker flow (tracker
-  /// T21) can render the shared T9 [ImportResultSummary] — including the
-  /// `portability_warnings` the legacy [AgentConfigSyncResult] omits.
+  /// T21) can render the shared T9 [ImportResultSummary].
+  ///
+  /// [conversationId] (optional) is the preferred transport: the server
+  /// stages files out of that conversation's sandbox instead of reading a
+  /// server-local path. Omitted from the body when null so old servers
+  /// (and explicit user-typed paths) keep the legacy repo_path behaviour.
   Future<RepoImportResult> syncImport({
     required String baseUrl,
     required String repoPath,
+    String? conversationId,
     bool dryRun = false,
     CancelToken? cancelToken,
   }) async {
@@ -147,7 +171,11 @@ class AgentConfigSyncService {
     try {
       final response = await _dio.post<dynamic>(
         url,
-        data: <String, Object>{'repo_path': repoPath, 'dry_run': dryRun},
+        data: _syncBody(
+          repoPath: repoPath,
+          conversationId: conversationId,
+          dryRun: dryRun,
+        ),
         cancelToken: cancelToken,
         options: Options(
           contentType: 'application/json',
@@ -173,9 +201,14 @@ class AgentConfigSyncService {
     }
   }
 
+  /// [conversationId] (optional) — see [syncImport]'s doc. When non-null
+  /// the body carries `conversation_id` so a new server can stage files
+  /// from that conversation's sandbox; when null the key is OMITTED
+  /// entirely (legacy repo_path-only body, byte-identical to before).
   Future<SyncAgentConfigResult> sync({
     required String baseUrl,
     required String repoPath,
+    String? conversationId,
     bool dryRun = false,
     CancelToken? cancelToken,
   }) async {
@@ -187,7 +220,11 @@ class AgentConfigSyncService {
     try {
       final response = await _dio.post<dynamic>(
         url,
-        data: <String, Object>{'repo_path': repoPath, 'dry_run': dryRun},
+        data: _syncBody(
+          repoPath: repoPath,
+          conversationId: conversationId,
+          dryRun: dryRun,
+        ),
         cancelToken: cancelToken,
         options: Options(
           contentType: 'application/json',
@@ -216,6 +253,27 @@ class AgentConfigSyncService {
     } on DioException catch (e) {
       return SyncAgentConfigError(e.message ?? 'Network error.');
     }
+  }
+
+  /// Build the POST body shared by [sync] and [syncImport].
+  ///
+  /// Contract (must match the server router EXACTLY):
+  ///   - `repo_path` — string, still REQUIRED for back-compat
+  ///   - `conversation_id` — uuid string, or omitted
+  ///   - `dry_run` — bool
+  ///
+  /// `conversation_id` is omitted — not null — when absent, so old
+  /// servers see the byte-identical legacy body.
+  static Map<String, Object> _syncBody({
+    required String repoPath,
+    required String? conversationId,
+    required bool dryRun,
+  }) {
+    return <String, Object>{
+      'repo_path': repoPath,
+      'conversation_id': ?conversationId,
+      'dry_run': dryRun,
+    };
   }
 
   /// FastAPI's `HTTPException(status_code, detail)` serialises as
@@ -330,20 +388,27 @@ class AgentConfigSyncService {
     int intOr(Object? v, int fallback) => v is int ? v : fallback;
     final synced = body['synced'] is Map ? body['synced'] as Map : const {};
     final skipped = body['skipped'] is Map ? body['skipped'] as Map : const {};
-    final errors = <String>[];
-    final rawErrors = body['errors'];
-    if (rawErrors is List) {
-      for (final e in rawErrors) {
-        if (e is String) errors.add(e);
+    // Lenient string-list extraction shared by `errors` and
+    // `portability_warnings`: non-list → empty, non-string entries
+    // dropped. Old servers omit `portability_warnings` entirely.
+    List<String> stringsOf(Object? raw) {
+      final out = <String>[];
+      if (raw is List) {
+        for (final e in raw) {
+          if (e is String) out.add(e);
+        }
       }
+      return List<String>.unmodifiable(out);
     }
+
     return AgentConfigSyncResult(
       syncedRules: intOr(synced['rules'], 0),
       syncedSkills: intOr(synced['skills'], 0),
       syncedMcpServers: intOr(synced['mcp_servers'], 0),
       skippedDuplicates: intOr(skipped['duplicate'], 0),
       skippedNonPortable: intOr(skipped['non_portable'], 0),
-      errors: List<String>.unmodifiable(errors),
+      errors: stringsOf(body['errors']),
+      portabilityWarnings: stringsOf(body['portability_warnings']),
       timestampIso: body['timestamp'] is String ? body['timestamp'] as String : null,
     );
   }

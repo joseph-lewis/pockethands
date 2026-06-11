@@ -96,9 +96,35 @@ void main() {
       expect(ok.result.hasErrors, isTrue);
 
       // Wire shape contract: POST, JSON body with repo_path + dry_run.
+      // No conversationId given → the body must contain NO
+      // conversation_id key at all (legacy shape, byte-identical).
       expect(adapter.lastOptions!.method, 'POST');
       expect(adapter.lastOptions!.path, contains('/api/v1/admin/agent-config/sync'));
       expect(adapter.lastOptions!.data, {'repo_path': '/tmp/repo', 'dry_run': true});
+    });
+
+    test('conversationId provided — body carries conversation_id alongside '
+        'the still-required repo_path', () async {
+      // Shared API contract: {"repo_path": <required for back-compat>,
+      // "conversation_id": <uuid string or omitted>, "dry_run": bool}.
+      // Old pydantic servers ignore the unknown key; new servers use it
+      // to stage files from the conversation's sandbox.
+      final adapter =
+          _CapturingAdapter((opts) async => _json(<String, Object>{}));
+      final svc = AgentConfigSyncService(dio: _buildDio(adapter));
+
+      final out = await svc.sync(
+        baseUrl: 'http://example.test',
+        repoPath: '/workspace/project/OpenHandApp',
+        conversationId: 'c0ffee00-1111-2222-3333-444455556666',
+      );
+
+      expect(out, isA<SyncAgentConfigOk>());
+      expect(adapter.lastOptions!.data, {
+        'repo_path': '/workspace/project/OpenHandApp',
+        'conversation_id': 'c0ffee00-1111-2222-3333-444455556666',
+        'dry_run': false,
+      });
     });
 
     test('200 — missing synced/skipped/errors keys default to zeros', () async {
@@ -117,6 +143,63 @@ void main() {
       expect(ok.result.errors, isEmpty);
       expect(ok.result.hasErrors, isFalse);
       expect(ok.result.timestampIso, isNull);
+      // Old servers never send portability_warnings — the parser must
+      // default to an empty list, not crash or surface a phantom note.
+      expect(ok.result.portabilityWarnings, isEmpty);
+      expect(ok.result.hasWarnings, isFalse);
+    });
+
+    test('200 — portability_warnings round-trip: strings preserved in '
+        'order, non-string entries dropped (lenient, like errors)', () async {
+      const skillsWarning =
+          'skills detected (1): hub2-deploy — not yet supported here; '
+          'they still auto-load inside chats started from this repo.';
+      final adapter = _CapturingAdapter((opts) async {
+        return _json(<String, Object>{
+          'synced': {'rules': 2, 'skills': 0, 'mcp_servers': 0},
+          'skipped': {'duplicate': 0, 'non_portable': 1},
+          'errors': <String>[],
+          'portability_warnings': <Object>[
+            skillsWarning,
+            42, // non-string — must be dropped, not crash the parse
+            {'unexpected': 'shape'}, // ditto
+            'second informational note',
+          ],
+          'timestamp': '2026-06-11T04:00:00Z',
+        });
+      });
+      final svc = AgentConfigSyncService(dio: _buildDio(adapter));
+
+      final out = await svc.sync(
+        baseUrl: 'http://example.test',
+        repoPath: '/workspace/project/hub2one',
+      );
+
+      expect(out, isA<SyncAgentConfigOk>());
+      final ok = out as SyncAgentConfigOk;
+      expect(
+        ok.result.portabilityWarnings,
+        [skillsWarning, 'second informational note'],
+        reason: 'string entries survive in order; non-strings are dropped',
+      );
+      expect(ok.result.hasWarnings, isTrue);
+      // Warnings are informational — they must NOT count as errors.
+      expect(ok.result.hasErrors, isFalse);
+    });
+
+    test('200 — non-list portability_warnings is tolerated as empty', () async {
+      final adapter = _CapturingAdapter((opts) async {
+        return _json(<String, Object>{
+          'portability_warnings': 'not-a-list',
+        });
+      });
+      final svc = AgentConfigSyncService(dio: _buildDio(adapter));
+
+      final out = await svc.sync(baseUrl: 'http://example.test', repoPath: '/r');
+      expect(out, isA<SyncAgentConfigOk>());
+      final ok = out as SyncAgentConfigOk;
+      expect(ok.result.portabilityWarnings, isEmpty);
+      expect(ok.result.hasWarnings, isFalse);
     });
 
     test('401 — SyncAgentConfigUnauthorized', () async {
@@ -232,6 +315,55 @@ void main() {
     });
   });
 
+  group('AgentConfigSyncService.syncImport', () {
+    test('conversationId provided — body carries conversation_id', () async {
+      final adapter = _CapturingAdapter((opts) async {
+        return _json(<String, Object>{
+          'synced': {'rules': 1, 'skills': 0, 'mcp_servers': 0},
+          'skipped': {'duplicate': 0, 'non_portable': 0},
+          'errors': <String>[],
+          'portability_warnings': <String>[],
+          'timestamp': '2026-06-11T00:00:00Z',
+        });
+      });
+      final svc = AgentConfigSyncService(dio: _buildDio(adapter));
+
+      final out = await svc.syncImport(
+        baseUrl: 'http://example.test',
+        repoPath: '/workspace/project/OpenHandApp',
+        conversationId: 'deadbeef-aaaa-bbbb-cccc-000011112222',
+        dryRun: true,
+      );
+
+      expect(out, isA<RepoImportOk>());
+      expect(adapter.lastOptions!.data, {
+        'repo_path': '/workspace/project/OpenHandApp',
+        'conversation_id': 'deadbeef-aaaa-bbbb-cccc-000011112222',
+        'dry_run': true,
+      });
+    });
+
+    test('conversationId omitted — body has no conversation_id key', () async {
+      final adapter = _CapturingAdapter((opts) async {
+        return _json(<String, Object>{
+          'synced': {'rules': 0, 'skills': 0, 'mcp_servers': 0},
+          'skipped': {'duplicate': 0, 'non_portable': 0},
+          'errors': <String>[],
+        });
+      });
+      final svc = AgentConfigSyncService(dio: _buildDio(adapter));
+
+      final out = await svc.syncImport(
+        baseUrl: 'http://example.test',
+        repoPath: '/tmp/sandbox/manual-path',
+      );
+
+      expect(out, isA<RepoImportOk>());
+      expect(adapter.lastOptions!.data,
+          {'repo_path': '/tmp/sandbox/manual-path', 'dry_run': false});
+    });
+  });
+
   group('AgentConfigSyncService.getLastSyncStatus', () {
     test('200 — parses into LastSyncStatusOk', () async {
       final adapter = _CapturingAdapter((opts) async {
@@ -239,6 +371,7 @@ void main() {
           'synced': {'rules': 1, 'skills': 0, 'mcp_servers': 2},
           'skipped': {'duplicate': 0, 'non_portable': 0},
           'errors': <String>[],
+          'portability_warnings': <String>['skills detected (1): persisted'],
           'timestamp': '2026-05-19T20:00:00Z',
         });
       });
@@ -250,6 +383,12 @@ void main() {
       expect(ok.result.syncedMcpServers, 2);
       expect(ok.result.totalSynced, 3);
       expect(ok.result.timestampIso, '2026-05-19T20:00:00Z');
+      // The GET path shares _parse with POST — persisted warnings must
+      // survive the round-trip so the screen can replay them.
+      expect(
+        ok.result.portabilityWarnings,
+        ['skills detected (1): persisted'],
+      );
 
       expect(adapter.lastOptions!.method, 'GET');
       expect(adapter.lastOptions!.path,

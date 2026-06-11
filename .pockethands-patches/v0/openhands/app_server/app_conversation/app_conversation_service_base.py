@@ -13,6 +13,8 @@ from uuid import UUID
 if TYPE_CHECKING:
     import httpx
 
+    from openhands.server.agent_config_import.core import ImportResult
+
 import base62
 
 from openhands.app_server.app_conversation.app_conversation_models import (
@@ -58,17 +60,22 @@ _AUTO_IMPORT_FIXED_FILES: tuple[str, ...] = (
     '.cursor/mcp.json',
     '.claude/CLAUDE.md',
     'AGENTS.md',
+    'CLAUDE.md',
 )
-# Subdirectories whose *.md files we sweep into the staged mirror. Files inside
-# are filtered through _SAFE_AGENT_CONFIG_FILENAME before we touch them.
+# Subdirectories whose *.md / *.mdc files we sweep into the staged mirror.
+# Files inside are filtered through _SAFE_AGENT_CONFIG_FILENAME before we
+# touch them.
 _AUTO_IMPORT_SCAN_DIRS: tuple[str, ...] = (
     '.cursor/rules',
     '.openhands/microagents',
+    '.claude/rules',
 )
 # Strict filename allow-list — must start with alphanumeric (no leading '.' so
 # '..' and dotfiles can't slip through), only ASCII letters/digits/dot/dash/
 # underscore, length-capped to keep pathological filenames out of the stage.
-_SAFE_AGENT_CONFIG_FILENAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
+# Anchored with \Z (not $): $ would also match just before a trailing
+# newline, letting 'name.md\n' slip through.
+_SAFE_AGENT_CONFIG_FILENAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z')
 
 
 def _agent_config_state_base() -> Path:
@@ -83,10 +90,22 @@ def _agent_config_state_base() -> Path:
 def _safe_user_segment(user_id: str) -> str:
     """Sanitize a user id for use as a single filesystem path segment.
 
-    Drops any character outside `[A-Za-z0-9._-]` to guarantee no path-traversal
-    or unexpected separators, then caps length.
+    Drops any character outside `[A-Za-z0-9._-]` to guarantee no
+    path-traversal or unexpected separators, strips leading dots (so `.`,
+    `..` and dotfile-style segments can never be produced), caps length, and
+    rejects results made up entirely of dots/underscores (→ ``'_anon'``).
+
+    NOTE: this is deliberately STRICTER than the router-side sanitizer in
+    ``openhands/server/agent_config_import/router.py`` (``_last_sync_file`` /
+    ``_user_microagents_dir`` only do ``replace('/', '_')`` +
+    ``replace('..', '_')``). Exotic user ids may therefore map to different
+    segments on the two paths — keep that divergence in mind if the two
+    namespaces ever need to be reconciled.
     """
-    return re.sub(r'[^A-Za-z0-9._-]', '_', user_id)[:64] or '_anon'
+    cleaned = re.sub(r'[^A-Za-z0-9._-]', '_', user_id).lstrip('.')[:64]
+    if not cleaned or not cleaned.strip('._'):
+        return '_anon'
+    return cleaned
 
 
 def _agent_config_import_marker(user_id: str, selected_repository: str) -> Path:
@@ -435,6 +454,7 @@ class AppConversationServiceBase(AppConversationService, ABC):
 
             await self._stage_fixed_files(workspace, project_dir, tmp_root)
             await self._stage_scanned_md_files(workspace, project_dir, tmp_root)
+            await self._stage_skill_manifests(workspace, project_dir, tmp_root)
 
             # --- 4. Run the T-AP-E2 import core against the staged tree. ---
             try:
@@ -452,7 +472,10 @@ class AppConversationServiceBase(AppConversationService, ABC):
                 from openhands.app_server.settings.file_settings_store import (
                     FileSettingsStore,
                 )
-                settings_store = FileSettingsStore.get_instance(user_id=user_id)
+                # get_instance is an async classmethod — calling it without
+                # await was the patches-v71 bug ("'coroutine' object has no
+                # attribute 'load'").
+                settings_store = await FileSettingsStore.get_instance(user_id=user_id)
             except Exception:
                 _logger.warning(
                     'agent_config_import: FileSettingsStore unavailable; skipping',
@@ -462,7 +485,7 @@ class AppConversationServiceBase(AppConversationService, ABC):
 
             microagents_dir = _user_microagents_dir(user_id)
             try:
-                result = import_agent_config_from_repo(
+                result = await import_agent_config_from_repo(
                     repo_path=tmp_root,
                     user_id=user_id,
                     settings_store=settings_store,
@@ -518,7 +541,7 @@ class AppConversationServiceBase(AppConversationService, ABC):
         attacker-controlled at the segment level (project_dir derives from
         ``selected_repository`` upstream which is already sanitized for git
         clone, and the relative segments are module constants). Missing files
-        are normal — most repos won't have all three.
+        are normal — most repos won't have all of them.
         """
         for rel in _AUTO_IMPORT_FIXED_FILES:
             dst = (tmp_root / rel).resolve()
@@ -560,12 +583,13 @@ class AppConversationServiceBase(AppConversationService, ABC):
         project_dir: str,
         tmp_root: Path,
     ) -> None:
-        """Stage ``*.md`` files from a small set of sandbox subdirectories.
+        """Stage ``*.md`` / ``*.mdc`` files from a small set of sandbox subdirs.
 
         For each subdir, run ``ls -1`` over a ``shlex.quote``'d path, parse the
         names line-by-line, and only download names matching
-        ``_SAFE_AGENT_CONFIG_FILENAME`` AND ending in ``.md``. Belt-and-suspenders
-        ``_is_within`` check on the resolved destination path.
+        ``_SAFE_AGENT_CONFIG_FILENAME`` AND ending in ``.md`` or ``.mdc``
+        (Cursor's rule extension). Belt-and-suspenders ``_is_within`` check on
+        the resolved destination path.
         """
         for sub in _AUTO_IMPORT_SCAN_DIRS:
             sub_abs = f'{project_dir}/{sub}'
@@ -596,7 +620,7 @@ class AppConversationServiceBase(AppConversationService, ABC):
 
             for raw_name in (result.stdout or '').splitlines():
                 name = raw_name.strip()
-                if not name or not name.endswith('.md'):
+                if not name or not (name.endswith('.md') or name.endswith('.mdc')):
                     continue
                 if not _SAFE_AGENT_CONFIG_FILENAME.match(name):
                     _logger.warning(
@@ -633,6 +657,109 @@ class AppConversationServiceBase(AppConversationService, ABC):
                         dst.unlink()
                     except OSError:
                         pass
+
+    async def _stage_skill_manifests(
+        self,
+        workspace: AsyncRemoteWorkspace,
+        project_dir: str,
+        tmp_root: Path,
+    ) -> None:
+        """Stage ``.claude/skills/<name>/SKILL.md`` manifests from the sandbox.
+
+        Lists ``{project_dir}/.claude/skills`` via ``ls -1`` over a
+        ``shlex.quote``'d path; each line matching
+        ``_SAFE_AGENT_CONFIG_FILENAME`` is treated as a skill DIRECTORY name and
+        its ``SKILL.md`` is downloaded to
+        ``tmp_root/.claude/skills/<name>/SKILL.md`` — mirroring the repo layout
+        so the import core can detect skills from the staged tree. Same
+        ``_is_within`` + cleanup-on-failure discipline as the other stage
+        helpers; everything here is best-effort and non-fatal.
+        """
+        skills_dir = f'{project_dir}/.claude/skills'
+        ls_cmd = f'ls -1 {shlex.quote(skills_dir)} 2>/dev/null'
+        try:
+            result = await workspace.execute_command(ls_cmd, workspace.working_dir)
+        except Exception:
+            _logger.debug(
+                'agent_config_import: ls(%s) raised; skipping skills',
+                skills_dir,
+                exc_info=True,
+            )
+            return
+        if result is None or getattr(result, 'exit_code', 1) != 0:
+            # No .claude/skills directory in the repo — expected for most.
+            return
+
+        for raw_name in (result.stdout or '').splitlines():
+            name = raw_name.strip()
+            if not name:
+                continue
+            if not _SAFE_AGENT_CONFIG_FILENAME.match(name):
+                _logger.warning(
+                    'agent_config_import: rejected unsafe skill dir name %r',
+                    name,
+                )
+                continue
+            dst = (tmp_root / '.claude' / 'skills' / name / 'SKILL.md').resolve()
+            if not _is_within(dst, tmp_root):
+                _logger.error(
+                    'agent_config_import: BUG: skill dst=%s escapes tmp_root', dst
+                )
+                continue
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            src = f'{skills_dir}/{name}/SKILL.md'
+            try:
+                download_result = await workspace.file_download(src, str(dst))
+            except Exception:
+                _logger.debug(
+                    'agent_config_import: file_download(%s) raised',
+                    src,
+                    exc_info=True,
+                )
+                if dst.exists():
+                    try:
+                        dst.unlink()
+                    except OSError:
+                        pass
+                continue
+            if not getattr(download_result, 'success', False) and dst.exists():
+                # Entry was a stray file (or SKILL.md missing) — expected.
+                try:
+                    dst.unlink()
+                except OSError:
+                    pass
+
+    async def import_agent_config_for_conversation(
+        self,
+        *,
+        conversation_id: UUID,
+        user_id: str,
+        dry_run: bool = False,
+    ) -> 'ImportResult':
+        """Manual "Sync now" entry point (patches-v72 contract).
+
+        Stages agent-config files OUT of the conversation's sandbox and imports
+        them into the user's namespace. The real orchestration needs the
+        sandbox/spec/info services, which live on
+        ``LiveStatusAppConversationService`` — that subclass overrides this.
+        This base stub exists so the router can ``getattr`` the method on ANY
+        ``AppConversationService`` and always get an ``ImportResult`` back
+        instead of an ``AttributeError``/``NotImplementedError`` leaking out as
+        an opaque HTTP 500.
+        """
+        from datetime import datetime, timezone
+
+        from openhands.server.agent_config_import.core import ImportResult
+
+        result = ImportResult(
+            timestamp_iso=datetime.now(timezone.utc).isoformat()
+        )
+        result.errors.append(
+            'Conversation-scoped sync is not supported by this server '
+            f'configuration ({type(self).__name__} does not implement it) — '
+            'report this; the server build is missing the live-status service.'
+        )
+        return result
 
     async def _configure_git_user_settings(
         self,

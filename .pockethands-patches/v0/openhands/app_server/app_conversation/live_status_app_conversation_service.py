@@ -8,8 +8,12 @@ from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, AsyncGenerator, Sequence, cast
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, AsyncGenerator, Sequence, cast
 from uuid import UUID, uuid4
+
+if TYPE_CHECKING:
+    from openhands.server.agent_config_import.core import ImportResult
 
 import httpx
 from fastapi import Request
@@ -44,6 +48,7 @@ from openhands.app_server.app_conversation.app_conversation_service import (
 )
 from openhands.app_server.app_conversation.app_conversation_service_base import (
     AppConversationServiceBase,
+    _user_microagents_dir,
     get_project_dir,
 )
 from openhands.app_server.app_conversation.app_conversation_start_task_service import (
@@ -162,6 +167,22 @@ class LiveStatusAppConversationService(AppConversationServiceBase):
         user_info = await self.user_context.get_user_info()
         return user_info.sandbox_grouping_strategy
 
+    async def _resolve_conversation_working_dir(
+        self, base_working_dir: str, conversation_id: UUID
+    ) -> str:
+        """Apply the sandbox-grouping working-dir suffix for a conversation.
+
+        Single source of truth for the per-conversation directory layout:
+        with any grouping strategy other than NO_GROUPING, each conversation
+        works in ``{sandbox_spec.working_dir}/{conversation_id.hex}``. Used at
+        conversation start AND by ``import_agent_config_for_conversation``,
+        which must recompute the exact same path long after start.
+        """
+        sandbox_grouping_strategy = await self._get_sandbox_grouping_strategy()
+        if sandbox_grouping_strategy != SandboxGroupingStrategy.NO_GROUPING:
+            return f'{base_working_dir}/{conversation_id.hex}'
+        return base_working_dir
+
     async def search_app_conversations(
         self,
         title__contains: str | None = None,
@@ -228,6 +249,179 @@ class LiveStatusAppConversationService(AppConversationServiceBase):
         )
         conversations = await self._build_app_conversations(info)
         return conversations
+
+    async def import_agent_config_for_conversation(
+        self,
+        *,
+        conversation_id: UUID,
+        user_id: str,
+        dry_run: bool = False,
+    ) -> 'ImportResult':
+        """Manual "Sync now" (patches-v72): stage agent-config files OUT of the
+        conversation's sandbox and import them into the user's namespace.
+
+        The app-server container has NO mount of the per-conversation sandbox
+        filesystem — repos are cloned INSIDE the sandbox container — so a
+        server-local ``Path(repo_path)`` can never see them. This re-uses the
+        exact transport the auto-import at conversation start uses:
+        ``AsyncRemoteWorkspace.file_download`` into a host tmpdir, then the
+        T-AP-E2 import core against the staged tree.
+
+        Unlike the auto-import, there is deliberately NO ``(user, repo)``
+        marker read/write here — a manual sync must always re-run.
+
+        ALWAYS returns an ``ImportResult``; user-fixable states come back as
+        actionable strings in ``result.errors`` (never raised), so the router
+        can hand them to Flutter verbatim.
+        """
+        from datetime import datetime, timezone
+
+        from openhands.server.agent_config_import.core import (
+            ImportResult,
+            import_agent_config_from_repo,
+        )
+
+        def _fail(message: str) -> ImportResult:
+            res = ImportResult(
+                timestamp_iso=datetime.now(timezone.utc).isoformat()
+            )
+            res.errors.append(message)
+            return res
+
+        # --- 1. Resolve the conversation, scoped to the requesting user. ---
+        # SQLAppConversationInfoService._secure_select already gates every row
+        # on user_context.get_user_id() (PocketHands T-B2), so a foreign
+        # conversation_id normally comes back None here. The explicit
+        # created_by_user_id check below is belt-and-suspenders for non-SQL
+        # info services. Strict fail-closed ownership: the router guarantees
+        # a truthy user_id (it 401s otherwise), so a conversation whose
+        # created_by_user_id is NULL/empty also fails closed with the same
+        # "Conversation not found…" message — an owner mismatch and an
+        # ownerless row are deliberately indistinguishable to the caller.
+        try:
+            info = await self.app_conversation_info_service.get_app_conversation_info(
+                conversation_id
+            )
+        except Exception:
+            _logger.exception(
+                'agent_config_sync: get_app_conversation_info failed '
+                f'conversation_id={conversation_id}'
+            )
+            info = None
+        if info is None or info.created_by_user_id != user_id:
+            return _fail(
+                'Conversation not found (it may have been deleted) — open the '
+                'chat you want to import from and retry.'
+            )
+
+        # --- 2. The conversation must have a repo attached. ---
+        if not info.selected_repository:
+            return _fail(
+                'This chat has no repository attached — start a chat from a '
+                'repo, then sync.'
+            )
+
+        # --- 3. The sandbox must exist and be RUNNING. ---
+        try:
+            sandbox = await self.sandbox_service.get_sandbox(info.sandbox_id)
+        except Exception:
+            _logger.exception(
+                'agent_config_sync: get_sandbox failed '
+                f'sandbox_id={info.sandbox_id}'
+            )
+            sandbox = None
+        if sandbox is None or sandbox.status != SandboxStatus.RUNNING:
+            return _fail(
+                "The chat's sandbox is not running — open the chat in the app "
+                'so it wakes up, then press Sync now again.'
+            )
+
+        # --- 4. Rebuild the workspace transport exactly as at start. ---
+        try:
+            agent_server_url = self._get_agent_server_url(sandbox)
+            sandbox_spec = await self.sandbox_spec_service.get_sandbox_spec(
+                sandbox.sandbox_spec_id
+            )
+            if sandbox_spec is None:
+                raise SandboxError(
+                    f'sandbox spec {sandbox.sandbox_spec_id} not found'
+                )
+            working_dir = await self._resolve_conversation_working_dir(
+                sandbox_spec.working_dir, conversation_id
+            )
+            workspace = AsyncRemoteWorkspace(
+                host=agent_server_url,
+                api_key=sandbox.session_api_key,
+                working_dir=working_dir,
+            )
+            project_dir = get_project_dir(working_dir, info.selected_repository)
+        except Exception as exc:
+            _logger.exception(
+                'agent_config_sync: workspace setup failed '
+                f'conversation_id={conversation_id}'
+            )
+            return _fail(f'Could not read files from the chat sandbox: {exc}')
+
+        # --- 5. Stage the config files into a host tmpdir + run the core. ---
+        with tempfile.TemporaryDirectory(prefix='oh_agent_cfg_sync_') as tmp:
+            tmp_root = Path(tmp).resolve()
+            try:
+                await self._stage_fixed_files(workspace, project_dir, tmp_root)
+                await self._stage_scanned_md_files(
+                    workspace, project_dir, tmp_root
+                )
+                await self._stage_skill_manifests(
+                    workspace, project_dir, tmp_root
+                )
+            except Exception as exc:
+                _logger.exception(
+                    'agent_config_sync: staging failed '
+                    f'conversation_id={conversation_id}'
+                )
+                return _fail(
+                    f'Could not read files from the chat sandbox: {exc}'
+                )
+
+            try:
+                from openhands.app_server.settings.file_settings_store import (
+                    FileSettingsStore,
+                )
+
+                settings_store = await FileSettingsStore.get_instance(
+                    user_id=user_id
+                )
+                result = await import_agent_config_from_repo(
+                    repo_path=tmp_root,
+                    user_id=user_id,
+                    settings_store=settings_store,
+                    user_microagents_dir=_user_microagents_dir(user_id),
+                    dry_run=dry_run,
+                )
+            except Exception as exc:
+                # Not user-fixable, but still honour the "always return an
+                # ImportResult" contract so Flutter shows something actionable
+                # instead of an opaque 500.
+                _logger.exception(
+                    'agent_config_sync: import core raised '
+                    f'conversation_id={conversation_id}'
+                )
+                return _fail(f'Import failed on the server: {exc}')
+
+        _logger.info(
+            'agent_config_sync: conversation_id=%s user=%s repo=%s dry_run=%s '
+            'synced_rules=%d synced_skills=%d synced_mcp=%d skipped_dup=%d '
+            'errors=%d',
+            conversation_id,
+            user_id,
+            info.selected_repository,
+            dry_run,
+            result.synced_rules,
+            result.synced_skills,
+            result.synced_mcp_servers,
+            result.skipped_duplicate,
+            len(result.errors),
+        )
+        return result
 
     async def start_app_conversation(
         self, request: AppConversationStartRequest
@@ -323,11 +517,11 @@ class LiveStatusAppConversationService(AppConversationServiceBase):
             # Set up conversation id
             conversation_id = request.conversation_id or uuid4()
 
-            # Setup working dir based on grouping
-            working_dir = sandbox_spec.working_dir
-            sandbox_grouping_strategy = await self._get_sandbox_grouping_strategy()
-            if sandbox_grouping_strategy != SandboxGroupingStrategy.NO_GROUPING:
-                working_dir = f'{working_dir}/{conversation_id.hex}'
+            # Setup working dir based on grouping (shared helper — also used by
+            # the manual agent-config sync to re-derive this path later).
+            working_dir = await self._resolve_conversation_working_dir(
+                sandbox_spec.working_dir, conversation_id
+            )
 
             # Run setup scripts
             remote_workspace = AsyncRemoteWorkspace(

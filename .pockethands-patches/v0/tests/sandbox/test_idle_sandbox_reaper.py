@@ -12,7 +12,18 @@ openhands is not importable on the Mac, so this runs inside the agent image:
     pytest tests/sandbox/test_idle_sandbox_reaper.py -q
 """
 
-from openhands.app_server.sandbox.idle_sandbox_reaper import (
+import pytest
+
+# Per the docstring above: openhands' app_server sandbox stack (and its
+# upstream-only deps) is not importable on the Mac — skip cleanly during a
+# local full-suite run instead of erroring collection; inside the agent image
+# the import succeeds and the suite runs in full.
+pytest.importorskip(
+    "openhands.app_server.sandbox.idle_sandbox_reaper",
+    reason="upstream-only deps; this suite runs inside the agent image",
+)
+
+from openhands.app_server.sandbox.idle_sandbox_reaper import (  # noqa: E402
     CONTAINER_NAME_PREFIX,
     DEFAULT_REAPER_IDLE_SECONDS,
     DEFAULT_REAPER_INTERVAL_SECONDS,

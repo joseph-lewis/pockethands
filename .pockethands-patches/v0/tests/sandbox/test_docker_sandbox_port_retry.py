@@ -24,16 +24,34 @@ Mac, so this runs inside the agent image:
 
 import asyncio
 
-from docker.errors import APIError, NotFound
+import pytest
 
-from openhands.app_server.errors import SandboxError
-from openhands.app_server.sandbox.docker_sandbox_service import (
+# Per the docstring above: the docker SDK + openhands' app_server sandbox
+# stack are not importable on the Mac — skip cleanly during a local
+# full-suite run instead of erroring collection; inside the agent image both
+# imports succeed and the suite runs in full.
+pytest.importorskip(
+    "docker",
+    reason="docker SDK absent; this suite runs inside the agent image",
+)
+pytest.importorskip(
+    "openhands.app_server.errors",
+    reason="upstream-only deps; this suite runs inside the agent image",
+)
+
+from docker.errors import APIError, NotFound  # noqa: E402
+
+from openhands.app_server.errors import SandboxError  # noqa: E402
+from openhands.app_server.sandbox.docker_sandbox_service import (  # noqa: E402
     _PORT_BIND_RETRY_ATTEMPTS,
     DockerSandboxService,
     ExposedPort,
     _is_port_bind_error,
 )
-from openhands.app_server.sandbox.sandbox_models import AGENT_SERVER, SandboxStatus
+from openhands.app_server.sandbox.sandbox_models import (  # noqa: E402
+    AGENT_SERVER,
+    SandboxStatus,
+)
 
 # The exact daemon message observed live on the Windows host.
 _WINNAT_MESSAGE = (

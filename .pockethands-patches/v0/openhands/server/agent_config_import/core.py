@@ -1,23 +1,41 @@
 """Agent config import — PocketHands Phase E.
 
 Reads from the cloned repo:
-  - <repo>/.cursor/mcp.json            → mcp servers
-  - <repo>/.cursor/rules/*.md          → rules (filename = stem)
-  - <repo>/.claude/CLAUDE.md           → fold into user's global system prompt
-  - <repo>/.openhands/microagents/*.md → already auto-loaded by upstream;
-                                          we copy to the user's namespace so
-                                          they survive past this repo
-  - <repo>/AGENTS.md                   → fold into user's global system prompt
+  - <repo>/.cursor/mcp.json              → mcp servers
+  - <repo>/.openhands/microagents/*.md   → rules (filename = stem; priority 1)
+  - <repo>/.claude/rules/*.md|*.mdc      → rules (priority 2)
+  - <repo>/.cursor/rules/*.md|*.mdc      → rules (priority 3)
+  - <repo>/AGENTS.md, <repo>/CLAUDE.md, <repo>/.claude/CLAUDE.md
+                                         → system-prompt fragments (counted)
+  - <repo>/.claude/skills/*/SKILL.md     → skills (detected + reported only)
 
 Writes to (per-user-namespaced server-side):
-  - User's `agent_settings.mcp_config.servers` (dedup by `name`)
+  - User's `agent_settings.mcp_config.mcpServers` (the SDK-canonical
+    name-keyed map the conversation builder injects via
+    `_merge_custom_mcp_config`; dedup by name — ALSO against the separate
+    PocketHands catalog map `mcp_config.servers`, which this importer never
+    writes: PRD §3.1 "do not merge them")
   - User's `~/.openhands/users/<user_id>/microagents/*.md` (dedup by filename)
-  - User's `agent_settings.global_system_prompt` (append blocks, dedup by
-    repo-path-prefixed heading)
+
+The settings store handed in is an ALREADY-AWAITED ``FileSettingsStore``
+instance; its REAL interface is ``await load() -> Settings | None`` and
+``await store(settings: Settings) -> None`` (pydantic ``Settings`` model —
+see app_server/settings/file_settings_store.py + settings_store.py). The MCP
+merge therefore round-trips ``agent_settings`` through the same
+dump→validate cycle ``Settings.update()`` uses, preserving every other field.
+Because the SDK agent-settings model is ``extra='ignore'``, dict-level
+``agent_settings`` keys OTHER subsystems write into the same settings.json
+(``mcp_opt_ins``, ``mcp_resources``, ``mcp_opt_in_history``,
+``memory_enabled``, profile defaults, ...) would be stripped by that
+round-trip — ``_store_preserving_agent_extras`` re-attaches them from a raw
+pre-store snapshot, under the same per-user flock the opt-in subsystem takes.
 
 Dedup rule: NEVER overwrite an existing entry. If `<name>` already exists
-in mcp_config.servers, skip with reason="duplicate". If `<filename>.md`
-already exists in user's microagents/, skip with reason="duplicate".
+in mcp_config.mcpServers (or in the catalog's mcp_config.servers map), skip
+with reason="duplicate". If `<filename>.md` already exists in user's
+microagents/, skip with reason="duplicate". Rule files with the same stem
+across source dirs are deduped in-batch (first dir in priority order wins)
+and counted as skipped duplicates.
 
 Portability filter for MCP (PRD §7.3 / §4.2 BLOCK semantics, tracker T19):
 non-portable servers are SKIPPED + reported (counted in
@@ -37,23 +55,65 @@ Shared importer contract (PRD §7.5, tracker T20):
   - `classify(entry)` is the §4.2 portability gate (alias of
     `classify_mcp_entry`).
   - `import_into_user_namespace(...)` is the ONE write path: it takes already
-    parsed MCP entries + microagents + system-prompt fragments and writes them
-    into the caller's namespace, returning an `ImportResult`.
+    parsed MCP entries + microagents + system-prompt fragments (+ detected
+    skill names) and writes them into the caller's namespace, returning an
+    `ImportResult`. It is ASYNC (patches-v72): the settings store's
+    load/store are coroutines, and calling them without await was the
+    patches-v71 prod bug ("'coroutine' object has no attribute 'load'").
 Both paste (§7.2) and repo (§7.3) import flow through the same core:
-`import_agent_config_from_repo` is now a thin caller that reads the repo and
-delegates to `import_into_user_namespace`.
+`import_agent_config_from_repo` is now a thin async caller that reads the
+repo and delegates to `import_into_user_namespace`.
 """
 
 from __future__ import annotations
 
+import fcntl
 import json
 import logging
 import os
+import random
+import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+# Pydantic is always present on the production stack (the settings models are
+# pydantic), but core.py itself must stay importable without it (it is
+# otherwise stdlib-only), so the ValidationError import is guarded.
+try:
+    from pydantic import ValidationError as _PydanticValidationError
+except ImportError:  # pragma: no cover — prod always ships pydantic
+    _PydanticValidationError = None  # type: ignore[assignment]
+
+# Exception classes the merged-agent-settings re-validation catches; an empty
+# tuple (pydantic absent) simply never matches.
+_VALIDATION_ERRORS: tuple[type[BaseException], ...] = (
+    (_PydanticValidationError,) if _PydanticValidationError is not None else ()
+)
+
+
+def _sanitized_validation_error(exc: Any) -> str:
+    """Sanitise a pydantic ValidationError to error types + field paths ONLY.
+
+    ``str(exc)`` embeds ``input=...`` reprs — for MCP entries those carry the
+    entry's ``env`` values (secrets), and the resulting message is returned to
+    the client in ``ImportResult.errors`` — so the raw message must never
+    escape. ``errors(include_input=False, include_url=False)`` keeps only the
+    structural facts (which field, which error type).
+    """
+    try:
+        errors = exc.errors(include_input=False, include_url=False)
+    except Exception:  # noqa: BLE001 — sanitiser must never raise
+        return "validation failed"
+    parts: list[str] = []
+    for err in errors:
+        loc = ".".join(str(seg) for seg in (err.get("loc") or ()))
+        parts.append(f"{loc or '<root>'}: {err.get('type', 'invalid')}")
+    return "; ".join(parts) or "validation failed"
 
 
 @dataclass
@@ -435,33 +495,92 @@ def _load_repo_mcp(repo_path: Path) -> list[dict[str, Any]]:
     return parse_mcp_json(text)
 
 
-def _load_repo_microagents(repo_path: Path) -> list[tuple[str, str]]:
-    """Returns list of (filename_without_ext, content). Reads BOTH:
-      - <repo>/.openhands/microagents/*.md (preferred — already OpenHands format)
-      - <repo>/.cursor/rules/*.md          (fallback; treated as always-on rules)
+def _is_unsafe_repo_path(p: Path, repo_root: Path) -> bool:
+    """True when ``p`` is a symlink or resolves outside ``repo_root``.
+
+    Symlink hardening for the on-host repo loaders: a crafted repo must never
+    make the importer read a file outside its own clone (e.g. a rule symlinked
+    at ``~/.ssh/id_rsa`` or ``/etc/passwd`` whose contents would then be
+    written into the user's microagents dir / surfaced in results).
+    ``repo_root`` must already be ``repo_path.resolve()``.
+    """
+    try:
+        if p.is_symlink():
+            return True
+        return not p.resolve().is_relative_to(repo_root)
+    except OSError:
+        return True
+
+
+# Rule-source dirs, highest priority first: when the same stem appears in
+# several dirs, the first dir's copy wins and the later ones count as
+# in-batch duplicates (a Cursor-and-Claude dual-config repo typically mirrors
+# the same rules under both .claude/rules and .cursor/rules).
+_RULE_DIRS: tuple[str, ...] = (
+    ".openhands/microagents",
+    ".claude/rules",
+    ".cursor/rules",
+)
+
+# Both Markdown rule extensions: Cursor uses .mdc (with frontmatter), the
+# others plain .md. Frontmatter is copied verbatim — OpenHands microagents
+# tolerate (and themselves use) YAML frontmatter.
+_RULE_GLOBS: tuple[str, ...] = ("*.md", "*.mdc")
+
+
+def _load_repo_microagents(repo_path: Path) -> tuple[list[tuple[str, str]], int]:
+    """Returns ``(rules, in_batch_dup_count)``.
+
+    ``rules`` is a list of ``(filename_without_ext, content)`` collected from
+    `_RULE_DIRS` in priority order, globbing `_RULE_GLOBS`. Within the batch,
+    stems are deduped — first occurrence wins — and every skipped later
+    occurrence is counted in ``in_batch_dup_count`` so the caller can fold it
+    into ``ImportResult.skipped_duplicate``.
     """
     out: list[tuple[str, str]] = []
-    for sub in (".openhands/microagents", ".cursor/rules"):
+    seen_stems: set[str] = set()
+    dup_count = 0
+    repo_root = repo_path.resolve()
+    for sub in _RULE_DIRS:
         d = repo_path / sub
         if not d.is_dir():
             continue
-        for md in sorted(d.glob("*.md")):
+        files = sorted(
+            (p for g in _RULE_GLOBS for p in d.glob(g)),
+            key=lambda p: p.name,
+        )
+        for md in files:
+            if _is_unsafe_repo_path(md, repo_root):
+                logger.warning(
+                    "Skipping symlinked/out-of-tree rule %s", md
+                )
+                continue
+            if md.stem in seen_stems:
+                dup_count += 1
+                continue
             try:
                 content = md.read_text(encoding="utf-8")
             except Exception as e:
                 logger.warning("Could not read %s: %s", md, e)
                 continue
+            seen_stems.add(md.stem)
             out.append((md.stem, content))
-    return out
+    return out, dup_count
 
 
 def _load_repo_system_prompt_fragments(repo_path: Path) -> list[tuple[str, str]]:
     """Returns list of (source_label, content) for system-prompt-folding.
-    Sources: AGENTS.md, .claude/CLAUDE.md."""
+    Sources: AGENTS.md, CLAUDE.md, .claude/CLAUDE.md."""
     out: list[tuple[str, str]] = []
-    for rel in ("AGENTS.md", ".claude/CLAUDE.md"):
+    repo_root = repo_path.resolve()
+    for rel in ("AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"):
         p = repo_path / rel
         if p.exists():
+            if _is_unsafe_repo_path(p, repo_root):
+                logger.warning(
+                    "Skipping symlinked/out-of-tree prompt fragment %s", p
+                )
+                continue
             try:
                 out.append((rel, p.read_text(encoding="utf-8")))
             except Exception as e:
@@ -469,16 +588,290 @@ def _load_repo_system_prompt_fragments(repo_path: Path) -> list[tuple[str, str]]
     return out
 
 
-def import_into_user_namespace(
+def _load_repo_skills(repo_path: Path) -> list[str]:
+    """Names of dirs under ``<repo>/.claude/skills/`` that contain a SKILL.md.
+
+    Detection only: skills are NOT imported (no server-side skill namespace
+    yet) — `import_into_user_namespace` reports them in ONE portability
+    warning and `synced.skills` stays honestly at 0. They still auto-load
+    inside chats started from this repo, because the sandbox clones the repo
+    with its `.claude/skills/` tree intact.
+    """
+    skills_dir = repo_path / ".claude" / "skills"
+    if not skills_dir.is_dir():
+        return []
+    names: list[str] = []
+    repo_root = repo_path.resolve()
+    try:
+        children = sorted(skills_dir.iterdir(), key=lambda p: p.name)
+    except Exception as e:
+        logger.warning("Could not list %s: %s", skills_dir, e)
+        return []
+    for child in children:
+        if _is_unsafe_repo_path(child, repo_root):
+            logger.warning(
+                "Skipping symlinked/out-of-tree skill dir %s", child
+            )
+            continue
+        skill_md = child / "SKILL.md"
+        if (
+            child.is_dir()
+            and skill_md.is_file()
+            and not _is_unsafe_repo_path(skill_md, repo_root)
+        ):
+            names.append(child.name)
+    return names
+
+
+def _catalog_server_names(mcp_dump: dict[str, Any]) -> set[str]:
+    """Names already taken by the PocketHands catalog map
+    ``mcp_config.servers`` (PRD §3.1 — a SEPARATE subsystem this importer
+    never writes to, but must not collide with). Tolerates both the §4.3
+    name-keyed map shape and the legacy list-of-{name,...} shape."""
+    raw = mcp_dump.get("servers")
+    names: set[str] = set()
+    if isinstance(raw, dict):
+        names.update(str(k) for k in raw)
+    elif isinstance(raw, list):
+        for entry in raw:
+            if isinstance(entry, dict) and isinstance(entry.get("name"), str):
+                names.add(entry["name"])
+    return names
+
+
+# ─── Per-user settings flock + agent_settings extras preservation ─────────────
+#
+# The MCP merge persists through the pydantic ``Settings`` model. The SDK
+# ``OpenHandsAgentSettings`` model defaults to ``extra='ignore'``, so dict-level
+# keys OTHER PocketHands subsystems write into the SAME
+# ``users/<id>/settings.json`` ``agent_settings`` block — ``mcp_opt_ins`` /
+# ``mcp_resources`` / ``mcp_opt_in_history`` (mcp_opt_ins/router.py),
+# ``memory_enabled`` (app_server/memory_setting.py),
+# ``default_ralph_runner_profile`` / ``default_sentinel_review_profile`` — are
+# stripped at ``load()`` and a plain ``store()`` would rewrite the file without
+# them (catalog opt-in state erased → the reconciler would DEPROVISION the
+# user's MCP containers). ``_store_preserving_agent_extras`` is the
+# store-then-restore hybrid fix: the model-based ``store()`` runs unchanged
+# (OH_SECRET_KEY encryption handling stays inside the store), then any
+# top-level ``agent_settings`` keys present in the raw pre-store snapshot but
+# missing afterwards are re-attached verbatim and the file is atomically
+# rewritten — all under the SAME per-user flock the opt-in subsystem takes, so
+# a concurrent opt-in toggle cannot race this read-modify-write.
+
+# Lock-file convention — byte-compatible replicas of
+# ``openhands/server/mcp_opt_ins/router.py`` (``LOCKS_DIR_ENV`` /
+# ``DEFAULT_LOCKS_DIR`` / ``_USER_SAFE_ID_RE`` / ``_sanitize_user_safe_id`` /
+# ``_user_lock``). Replicated rather than imported because that module drags in
+# fastapi + yaml + the opt-in queue; if the original ever changes its path
+# convention this copy MUST change with it, or the two subsystems stop
+# excluding each other.
+_LOCKS_DIR_ENV = "OH_USER_LOCKS_DIR"
+_DEFAULT_LOCKS_DIR = Path("/data/openhands/.locks")
+_USER_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,31}$")
+
+
+def _sanitize_user_safe_id(user_id: str) -> str | None:
+    """Replica of mcp_opt_ins/router.py::_sanitize_user_safe_id — DO NOT DRIFT.
+
+    ``[^A-Za-z0-9-]`` → ``-``, truncated to 32 chars; None when the result is
+    not a valid safe id. The SAME sanitiser the opt-in endpoints apply to the
+    SAME raw auth ``user_id`` (e.g. ``github:42229769``), so both subsystems
+    derive the SAME lock-file name for the same user.
+    """
+    if not isinstance(user_id, str) or not user_id:
+        return None
+    safe = re.sub(r"[^A-Za-z0-9-]", "-", user_id)[:32]
+    if not _USER_SAFE_ID_RE.fullmatch(safe):
+        return None
+    return safe
+
+
+@contextmanager
+def _user_lock(user_safe_id: str) -> Iterator[None]:
+    """Replica of mcp_opt_ins/router.py::_user_lock — DO NOT DRIFT.
+
+    Exclusive ``fcntl.flock`` on ``<locks_dir>/<user_safe_id>.lock`` (PRD
+    §8.4) — the SAME lock file the opt-in read-modify-write holds.
+    """
+    locks_dir = Path(os.environ.get(_LOCKS_DIR_ENV, str(_DEFAULT_LOCKS_DIR)))
+    locks_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = locks_dir / f"{user_safe_id}.lock"
+    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+@contextmanager
+def _best_effort_user_lock(user_id: str) -> Iterator[None]:
+    """``_user_lock`` keyed by the sanitised caller id; degrades to unlocked.
+
+    Unsanitisable ids never contend with the opt-in subsystem (its endpoints
+    400 on them before touching disk), and a locks-dir failure must not turn
+    an otherwise-good import into an error — the snapshot/restore still runs,
+    just without the flock belt (logged). Lock holders are short-lived file
+    RMWs, so the brief synchronous ``flock`` wait is acceptable on the loop
+    (the opt-in endpoints offload theirs to a thread for the same reason).
+    """
+    safe_id = _sanitize_user_safe_id(user_id)
+    if safe_id is None:
+        yield
+        return
+    lock = _user_lock(safe_id)
+    try:
+        lock.__enter__()
+    except OSError as exc:
+        logger.warning(
+            "agent_config_import: could not take per-user settings lock for "
+            "%s (%s) — continuing unlocked",
+            safe_id,
+            exc,
+        )
+        yield
+        return
+    try:
+        yield
+    finally:
+        lock.__exit__(None, None, None)
+
+
+def _raw_settings_path(settings_store: Any) -> Path | None:
+    """Absolute on-disk path of the store's settings.json, or None.
+
+    The REAL ``FileSettingsStore`` carries ``path`` (relative, e.g.
+    ``users/<safe_id>/settings.json``) + ``file_store``; the upstream
+    ``LocalFileStore`` exposes ``get_full_path(path)`` (root-joined, leading
+    ``/`` stripped) and a ``root``. Stores with no on-disk file (unit-test
+    fakes; S3/GCS file stores) expose neither → None, and the caller falls
+    back to a plain model-based ``store()`` with nothing to snapshot.
+    """
+    rel = getattr(settings_store, "path", None)
+    if not isinstance(rel, str) or not rel:
+        return None
+    file_store = getattr(settings_store, "file_store", None)
+    if file_store is None:
+        return None
+    get_full_path = getattr(file_store, "get_full_path", None)
+    if callable(get_full_path):
+        try:
+            return Path(get_full_path(rel))
+        except Exception:  # noqa: BLE001 — remote stores may raise anything
+            return None
+    root = getattr(file_store, "root", None)
+    if isinstance(root, (str, Path)):
+        # Mirror LocalFileStore.get_full_path: a leading '/' is stripped.
+        return Path(root) / rel.lstrip("/")
+    return None
+
+
+def _read_raw_settings(path: Path) -> dict[str, Any] | None:
+    """JSON-parse ``path``: ``{}`` when missing, None when unreadable/garbage."""
+    try:
+        raw = json.loads(path.read_bytes())
+    except FileNotFoundError:
+        return {}
+    except Exception:  # noqa: BLE001 — unreadable/corrupt raw file
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def _atomic_rewrite_settings(path: Path, data: dict[str, Any]) -> None:
+    """Rewrite the settings file via temp file + ``fsync`` + ``os.replace``.
+
+    Mode 0600 — the file holds ``llm_api_key``. Mirrors
+    mcp_opt_ins/router.py::_atomic_write_settings: a crash mid-write leaves
+    either the prior file or the fully-written new file.
+    """
+    tmp = path.parent / (
+        f".{path.name}.{os.getpid()}.{random.randint(0, 1_000_000)}.tmp"
+    )
+    try:
+        fd = os.open(str(tmp), os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600)
+        os.fchmod(fd, 0o600)  # umask-proof
+        with os.fdopen(fd, "w") as fh:
+            json.dump(data, fh)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    finally:
+        try:
+            tmp.unlink()
+        except FileNotFoundError:
+            pass
+
+
+async def _store_preserving_agent_extras(
+    settings_store: Any, current_settings: Any, user_id: str
+) -> None:
+    """Persist via the store, then re-attach dropped ``agent_settings`` keys.
+
+    The store-then-restore hybrid (see the block comment above): under the
+    SAME per-user flock the opt-in subsystem uses,
+      1. snapshot the raw settings.json (missing/unreadable → ``{}``),
+      2. run the model-based ``await settings_store.store(...)`` unchanged
+         (keeps OH_SECRET_KEY encryption handling inside the store),
+      3. re-read the raw file; any top-level ``agent_settings`` key present
+         before but missing after (stripped by the model's ``extra='ignore'``)
+         is re-attached verbatim and the file atomically rewritten —
+         everything else in the post-store file is preserved as-is.
+    """
+    raw_path = _raw_settings_path(settings_store)
+    if raw_path is None:
+        # No on-disk file to snapshot (unit fakes / remote stores): the model
+        # round-trip is the only writer, so a plain store() is all there is.
+        await settings_store.store(current_settings)
+        return
+
+    with _best_effort_user_lock(user_id):
+        raw_before = _read_raw_settings(raw_path) or {}
+        before_agent = raw_before.get("agent_settings")
+        if not isinstance(before_agent, dict):
+            before_agent = {}
+
+        await settings_store.store(current_settings)
+
+        if not before_agent:
+            return  # first-ever write / no prior agent block: nothing to lose
+        raw_after = _read_raw_settings(raw_path)
+        if raw_after is None:
+            logger.warning(
+                "agent_config_import: settings file %s unreadable after "
+                "store() — cannot verify agent_settings extras survived",
+                raw_path,
+            )
+            return
+        after_agent = raw_after.get("agent_settings")
+        if not isinstance(after_agent, dict):
+            return
+        dropped = {k: v for k, v in before_agent.items() if k not in after_agent}
+        if not dropped:
+            return
+        after_agent.update(dropped)
+        _atomic_rewrite_settings(raw_path, raw_after)
+        logger.info(
+            "agent_config_import: re-attached %d agent_settings key(s) the "
+            "settings model round-trip dropped: %s",
+            len(dropped),
+            ", ".join(sorted(dropped)),
+        )
+
+
+async def import_into_user_namespace(
     user_id: str,
     entries: list[dict[str, Any]],
     microagents: list[tuple[str, str]],
     prompts: list[tuple[str, str]],
-    settings_store: Any,   # FileSettingsStore (per-user-namespaced post-patches-v3)
+    settings_store: Any,   # ALREADY-AWAITED FileSettingsStore instance
     user_microagents_dir: Path,  # ~/.openhands/users/<user_id>/microagents/
     dry_run: bool = False,
+    skills: list[str] | None = None,
 ) -> ImportResult:
-    """Shared importer core (PRD §7.5, tracker T20).
+    """Shared importer core (PRD §7.5, tracker T20). ASYNC since patches-v72.
 
     The ONE write path both paste (§7.2) and repo (§7.3) import flow through.
     Takes already-parsed inputs:
@@ -487,50 +880,137 @@ def import_into_user_namespace(
       - `microagents` — list of `(stem, content)`; written as user microagents.
       - `prompts`     — list of `(label, content)` system-prompt fragments;
                         folding is deferred until T-E2 (counted only).
+      - `skills`      — optional list of detected skill names (repo flow only);
+                        reported in ONE portability warning, never imported,
+                        `synced.skills` stays 0.
+
+    ``settings_store`` is an ALREADY-AWAITED ``FileSettingsStore``:
+    ``await settings_store.load()`` returns the user's pydantic ``Settings``
+    model (or ``None`` when no settings file exists yet) and
+    ``await settings_store.store(settings)`` persists it. The patches-v71
+    prod bug was calling these as sync functions ("'coroutine' object has no
+    attribute 'load'") AND treating the result as a raw dict — neither ever
+    worked. The merge below mutates ``agent_settings`` through the same
+    dump→validate→``object.__setattr__`` cycle ``Settings.update()`` uses
+    (settings_models.py), so every sibling field (llm, profiles, opt-ins,
+    catalog servers map, global_system_prompt, ...) round-trips untouched.
 
     Writes ONLY to the caller's own namespace (settings_store + the user's
-    microagents dir). Idempotent; NEVER overwrites — dedup by MCP `name` and by
-    microagent filename. Non-portable MCPs are SKIPPED + reported (§4.2 BLOCK,
-    T19). Each section is independently guarded so one failure can't abort the
-    others.
+    microagents dir). Idempotent; NEVER overwrites — dedup by MCP `name`
+    (against BOTH `mcp_config.mcpServers` and the catalog's
+    `mcp_config.servers` map) and by microagent filename. Non-portable MCPs
+    are SKIPPED + reported (§4.2 BLOCK, T19). Each section is independently
+    guarded so one failure can't abort the others.
     """
     from datetime import datetime, timezone
     result = ImportResult(timestamp_iso=datetime.now(timezone.utc).isoformat())
 
     # --- 1. MCP servers ---
-    try:
-        # Pull current user settings to read existing servers
-        current_settings = settings_store.load() or {}
-        agent_settings = current_settings.setdefault("agent_settings", {})
-        mcp_config = agent_settings.setdefault("mcp_config", {})
-        existing_servers = mcp_config.setdefault("servers", [])
-        existing_names = {s.get("name") for s in existing_servers if isinstance(s, dict)}
+    # Skip the settings round-trip entirely when there is nothing to merge:
+    # rules-only imports must not touch (or create) the settings file.
+    if entries:
+        try:
+            current_settings = await settings_store.load()
+            if current_settings is None:
+                # First-ever settings write for this user. Lazy import: the
+                # Settings model drags in the whole SDK — keep it out of
+                # module import time (and out of unit-test envs that fake
+                # the store and never hit this branch).
+                from openhands.app_server.settings.settings_models import (
+                    Settings,
+                )
+                current_settings = Settings()
 
-        for server in entries:
-            name = server.get("name")
-            if not name:
-                continue
-            if name in existing_names:
-                result.skipped_duplicate += 1
-                continue
-            reason = _is_non_portable_mcp(server)
-            if reason:
-                # §7.3 / §4.2 BLOCK semantics (T19): non-portable entries are
-                # SKIPPED + reported, never imported. A dead entry that can't
-                # run in the server sandbox must not land in the user's
-                # settings. The reason is surfaced so the UI can offer
-                # "enable Recommended MCPs" / "Request them".
-                result.skipped_non_portable += 1
-                result.portability_warnings.append(f"{name}: {reason}")
-                continue
-            if not dry_run:
-                existing_servers.append(server)
-            result.synced_mcp_servers += 1
+            agent_settings = current_settings.agent_settings
+            if "mcp_config" not in type(agent_settings).model_fields:
+                # ACPAgentSettings has no mcp_config — there is nowhere to
+                # put user MCP servers for that agent kind.
+                raise RuntimeError(
+                    "current agent settings "
+                    f"(agent_kind={getattr(agent_settings, 'agent_kind', '?')!r}) "
+                    "do not support MCP servers"
+                )
 
-        if not dry_run:
-            settings_store.save(current_settings)
-    except Exception as e:
-        result.errors.append(f"mcp import failed: {e}")
+            # Same dump context Settings.update() uses — secrets round-trip
+            # as plain values so re-validation can't corrupt them.
+            agent_dump = agent_settings.model_dump(
+                mode="json", context={"expose_secrets": True}
+            )
+            mcp_dump = agent_dump.get("mcp_config")
+            if not isinstance(mcp_dump, dict):
+                mcp_dump = {}
+            mcp_servers = mcp_dump.get("mcpServers")
+            if not isinstance(mcp_servers, dict):
+                mcp_servers = {}
+            mcp_dump["mcpServers"] = mcp_servers
+
+            existing_names: set[str] = (
+                {str(k) for k in mcp_servers} | _catalog_server_names(mcp_dump)
+            )
+
+            added = 0
+            for server in entries:
+                name = server.get("name")
+                if not name:
+                    continue
+                if name in existing_names:
+                    result.skipped_duplicate += 1
+                    continue
+                reason = _is_non_portable_mcp(server)
+                if reason:
+                    # §7.3 / §4.2 BLOCK semantics (T19): non-portable entries
+                    # are SKIPPED + reported, never imported. A dead entry
+                    # that can't run in the server sandbox must not land in
+                    # the user's settings. The reason is surfaced so the UI
+                    # can offer "enable Recommended MCPs" / "Request them".
+                    result.skipped_non_portable += 1
+                    result.portability_warnings.append(f"{name}: {reason}")
+                    continue
+                # The entry's `name` becomes the map key (fastmcp shape);
+                # the rest ({command,args,env} | {url,headers}) validates as
+                # Stdio/RemoteMCPServer when the model re-validates below.
+                mcp_servers[name] = {
+                    k: v for k, v in server.items() if k != "name"
+                }
+                existing_names.add(name)
+                added += 1
+                result.synced_mcp_servers += 1
+
+            if added and not dry_run:
+                agent_dump["mcp_config"] = mcp_dump
+                try:
+                    new_agent_settings = type(agent_settings).model_validate(
+                        agent_dump
+                    )
+                except _VALIDATION_ERRORS as exc:
+                    # Full detail (with inputs) stays server-side; the client
+                    # only ever sees error types + field paths — a raw
+                    # str(ValidationError) embeds input reprs, which for MCP
+                    # entries can carry env secrets.
+                    logger.exception(
+                        "agent_config_import: merged agent settings failed "
+                        "re-validation"
+                    )
+                    raise RuntimeError(
+                        "merged agent settings failed re-validation: "
+                        + _sanitized_validation_error(exc)
+                    ) from None
+                # object.__setattr__ mirrors Settings.update(): plain
+                # assignment could trip validate_assignment side-effects.
+                object.__setattr__(
+                    current_settings, "agent_settings", new_agent_settings
+                )
+                # REAL persistence method is `store` (SettingsStore ABC); all
+                # in-tree fakes use it too (the legacy `save` fallback is
+                # gone). The helper wraps store() in the per-user flock +
+                # raw snapshot/restore so dict-level agent_settings keys
+                # other subsystems wrote are never stripped by the model
+                # round-trip.
+                await _store_preserving_agent_extras(
+                    settings_store, current_settings, user_id
+                )
+        except Exception as e:
+            result.errors.append(f"mcp import failed: {e}")
 
     # --- 2. Microagents / rules ---
     try:
@@ -562,22 +1042,35 @@ def import_into_user_namespace(
     except Exception as e:
         result.errors.append(f"system-prompt scan failed: {e}")
 
+    # --- 4. Skills (detected, reported, NOT imported) ---
+    # ONE warning for the whole batch; synced.skills stays honestly at 0.
+    if skills:
+        result.portability_warnings.append(
+            f"skills detected ({len(skills)}): {', '.join(skills)} — skills "
+            "import is not yet supported here; they still auto-load inside "
+            "chats started from this repo."
+        )
+
     return result
 
 
-def import_agent_config_from_repo(
+async def import_agent_config_from_repo(
     repo_path: str | Path,
     user_id: str,
-    settings_store: Any,   # FileSettingsStore (per-user-namespaced post-patches-v3)
+    settings_store: Any,   # ALREADY-AWAITED FileSettingsStore instance
     user_microagents_dir: Path,  # ~/.openhands/users/<user_id>/microagents/
     dry_run: bool = False,
 ) -> ImportResult:
-    """Top-level repo entry point (PRD §7.3). Idempotent. Never overwrites.
+    """Top-level repo entry point (PRD §7.3). ASYNC since patches-v72.
+    Idempotent. Never overwrites.
 
     Now a THIN caller of the shared `import_into_user_namespace` (§7.5, T20):
-    it reads the MCP / microagent / system-prompt sources out of the cloned
-    repo, then delegates ALL write/dedup/classify logic to the shared core so
-    paste (§7.2) and repo (§7.3) produce an identical `ImportResult`.
+    it reads the MCP / microagent / system-prompt / skill sources out of the
+    cloned (or sandbox-staged) repo tree, then delegates ALL
+    write/dedup/classify logic to the shared core so paste (§7.2) and repo
+    (§7.3) produce an identical `ImportResult`. In-batch rule duplicates
+    (same stem mirrored across .openhands/.claude/.cursor rule dirs) are
+    folded into ``skipped_duplicate``.
     """
     repo_path = Path(repo_path)
     if not repo_path.is_dir():
@@ -587,10 +1080,11 @@ def import_agent_config_from_repo(
         return result
 
     entries = _load_repo_mcp(repo_path)
-    microagents = _load_repo_microagents(repo_path)
+    microagents, in_batch_dups = _load_repo_microagents(repo_path)
     prompts = _load_repo_system_prompt_fragments(repo_path)
+    skills = _load_repo_skills(repo_path)
 
-    return import_into_user_namespace(
+    result = await import_into_user_namespace(
         user_id=user_id,
         entries=entries,
         microagents=microagents,
@@ -598,4 +1092,7 @@ def import_agent_config_from_repo(
         settings_store=settings_store,
         user_microagents_dir=user_microagents_dir,
         dry_run=dry_run,
+        skills=skills,
     )
+    result.skipped_duplicate += in_batch_dups
+    return result

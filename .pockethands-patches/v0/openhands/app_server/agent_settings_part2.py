@@ -1,8 +1,12 @@
 """Part 2 agent_settings additions (T-AP2-S1, PRD §7).
 
 Part 1 stores per-user settings as a plain JSON dict via FileSettingsStore;
-agent_config_import/core.py reads/writes them at the dict level and that
-remains the source-of-truth shape.
+this module (and the opt-in engine) reads/writes them at the dict level and
+that remains the source-of-truth shape. (agent_config_import/core.py used to
+share the dict-level pattern; since patches-v72 it goes through the pydantic
+``Settings`` model returned by ``await FileSettingsStore.load()`` and writes
+the SDK-canonical ``mcp_config.mcpServers`` map — it never touches the
+catalog ``mcp_config.servers`` map this module documents.)
 
 Part 2 adds three new top-level keys under `agent_settings`:
 

@@ -70,15 +70,22 @@ class _FakeAgentConfigSyncService implements AgentConfigSyncService {
   int clearCalls = 0;
   String? lastRepoPath;
 
+  /// `conversation_id` forwarded on the most recent sync() call — null
+  /// both before any call and when the screen deliberately omitted it
+  /// (manual path override). Pair with [syncCalls] to disambiguate.
+  String? lastConversationId;
+
   @override
   Future<SyncAgentConfigResult> sync({
     required String baseUrl,
     required String repoPath,
+    String? conversationId,
     bool dryRun = false,
     CancelToken? cancelToken,
   }) async {
     syncCalls++;
     lastRepoPath = repoPath;
+    lastConversationId = conversationId;
     return syncResult ??
         const SyncAgentConfigError('test default — set syncResult');
   }
@@ -730,11 +737,14 @@ void main() {
   );
 
   testWidgets(
-    'the Errors collapsible expands to reveal the actual error text (T16)',
+    'the Errors section shows the actual error text WITHOUT any tap — '
+    'initiallyExpanded (T16, updated for the visibility fix)',
     (tester) async {
-      // The "Errors: N" tile is collapsed by default — its detail rows are
-      // offstage. Tapping it must reveal the verbatim server error string
-      // (not just the count), which is the whole point of T16(a).
+      // BEHAVIOUR CHANGE (2026-06-11): the "Errors: N" tile used to be
+      // collapsed by default, which hid the only copy of the message —
+      // users read "Sync complete — 0 items imported" and never tapped.
+      // The tile is now initiallyExpanded whenever errors exist, so the
+      // verbatim server error must be findable with NO interaction.
       final conversations =
           _FakeAppConversationsService(const AppConversationsOk(<AppConversation>[]));
       const errorText = 'repo_path /workspace/project does not exist';
@@ -763,20 +773,420 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // Collapsed: the detail row is offstage, so the default (skipOffstage)
-      // finder must NOT see the error text yet.
-      expect(find.text(errorText), findsNothing);
-
-      // Expand the collapsible.
-      await tester.tap(find.text('Errors: 1'));
-      await tester.pumpAndSettle();
-
-      // Now the actual server message is visible.
+      // Visible immediately — zero taps.
       expect(
         find.text(errorText),
         findsOneWidget,
-        reason: 'expanding the Errors tile must show the real error detail',
+        reason: 'the error detail must be visible without expanding anything',
       );
+
+      // The tile is still a collapsible: tapping the header hides the
+      // detail rows again (and the Dismiss button with them).
+      await tester.tap(find.text('Errors: 1'));
+      await tester.pumpAndSettle();
+      expect(find.text(errorText), findsNothing,
+          reason: 'collapsing the tile must still work');
+    },
+  );
+
+  // ─── conversation_id transport + error-visibility (2026-06-11) ────
+
+  testWidgets(
+    'sync POST carries conversation_id while the auto-filled path is '
+    'untouched',
+    (tester) async {
+      // The screen resolves the newest active conversation, auto-fills
+      // /workspace/project/<repo> AND remembers the conversation id. As
+      // long as the field still equals that auto-resolved path, the sync
+      // must ride the new sandbox-staging transport (conversation_id in
+      // the body) — repo_path stays for old-server back-compat.
+      final conversations = _FakeAppConversationsService(
+        AppConversationsOk(<AppConversation>[
+          _conv(
+            id: 'conv-older',
+            title: 'Older chat',
+            selectedRepository: 'some-org/older-repo',
+            updatedAt: DateTime.utc(2026, 5, 20, 10),
+          ),
+          _conv(
+            id: 'conv-newer',
+            title: 'My active chat',
+            selectedRepository: 'pockethands/OpenHandApp',
+            updatedAt: DateTime.utc(2026, 6, 10, 17),
+          ),
+        ]),
+      );
+      final syncSvc = _FakeAgentConfigSyncService(
+        syncResult: const SyncAgentConfigOk(
+          AgentConfigSyncResult(
+            syncedRules: 1,
+            syncedSkills: 0,
+            syncedMcpServers: 0,
+            skippedDuplicates: 0,
+            skippedNonPortable: 0,
+            errors: [],
+            timestampIso: '2026-06-11T01:00:00Z',
+          ),
+        ),
+      );
+
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(_wrap(
+        convsService: conversations,
+        syncService: syncSvc,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('agent-config-sync-run')),
+      );
+      await tester.tap(find.byKey(const ValueKey('agent-config-sync-run')));
+      await tester.pumpAndSettle();
+
+      expect(syncSvc.syncCalls, 1);
+      expect(syncSvc.lastRepoPath, '/workspace/project/OpenHandApp');
+      expect(
+        syncSvc.lastConversationId,
+        'conv-newer',
+        reason: 'untouched auto-fill must send the id of the conversation '
+            'the path was derived from (the most-recently-updated one)',
+      );
+    },
+  );
+
+  testWidgets(
+    'manually editing the path field omits conversation_id — explicit '
+    'override falls back to the legacy repo_path transport',
+    (tester) async {
+      final conversations = _FakeAppConversationsService(
+        AppConversationsOk(<AppConversation>[
+          _conv(
+            id: 'conv-auto',
+            title: 'My active chat',
+            selectedRepository: 'pockethands/OpenHandApp',
+            updatedAt: DateTime.utc(2026, 6, 10, 17),
+          ),
+        ]),
+      );
+      final syncSvc = _FakeAgentConfigSyncService(
+        syncResult: const SyncAgentConfigOk(
+          AgentConfigSyncResult(
+            syncedRules: 0,
+            syncedSkills: 0,
+            syncedMcpServers: 0,
+            skippedDuplicates: 0,
+            skippedNonPortable: 0,
+            errors: [],
+            timestampIso: '2026-06-11T01:00:00Z',
+          ),
+        ),
+      );
+
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(_wrap(
+        convsService: conversations,
+        syncService: syncSvc,
+      ));
+      await tester.pumpAndSettle();
+
+      // The user replaces the auto-filled path with their own.
+      await tester.enterText(
+        find.byKey(const ValueKey('agent-config-sync-repo-path')),
+        '/tmp/sandbox/hand-typed-path',
+      );
+      await tester.pump();
+
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('agent-config-sync-run')),
+      );
+      await tester.tap(find.byKey(const ValueKey('agent-config-sync-run')));
+      await tester.pumpAndSettle();
+
+      expect(syncSvc.syncCalls, 1);
+      expect(syncSvc.lastRepoPath, '/tmp/sandbox/hand-typed-path');
+      expect(
+        syncSvc.lastConversationId,
+        isNull,
+        reason: 'a manual path edit is an explicit override — the body must '
+            'omit conversation_id so the server uses the typed repo_path',
+      );
+    },
+  );
+
+  testWidgets(
+    'a 200 sync whose errors[] is non-empty renders the first error '
+    'visibly with NO tap — and never claims "Sync complete"',
+    (tester) async {
+      // THE bug this change exists for: the server returns HTTP 200 with
+      // errors[] filled (e.g. the coroutine-await regression), the old UI
+      // toasted "Sync complete — 0 items imported" and buried the error
+      // in a collapsed tile. Now: red banner with the first error
+      // verbatim, expanded tile, and an honest snackbar.
+      const serverError =
+          'This chat has no repository attached — start a chat from a repo, '
+          'then sync.';
+      final conversations = _FakeAppConversationsService(
+        AppConversationsOk(<AppConversation>[
+          _conv(
+            id: 'conv-x',
+            title: 'My active chat',
+            selectedRepository: 'pockethands/OpenHandApp',
+            updatedAt: DateTime.utc(2026, 6, 10, 17),
+          ),
+        ]),
+      );
+      final syncSvc = _FakeAgentConfigSyncService(
+        syncResult: const SyncAgentConfigOk(
+          AgentConfigSyncResult(
+            syncedRules: 0,
+            syncedSkills: 0,
+            syncedMcpServers: 0,
+            skippedDuplicates: 0,
+            skippedNonPortable: 0,
+            errors: [serverError],
+            timestampIso: '2026-06-11T02:00:00Z',
+          ),
+        ),
+      );
+
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(_wrap(
+        convsService: conversations,
+        syncService: syncSvc,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('agent-config-sync-run')),
+      );
+      await tester.tap(find.byKey(const ValueKey('agent-config-sync-run')));
+      await tester.pumpAndSettle();
+
+      // The first error string is visible verbatim WITHOUT any tap —
+      // in the red banner and in the initiallyExpanded errors tile.
+      expect(
+        find.text(serverError),
+        findsWidgets,
+        reason: 'the first error must be readable with zero interaction',
+      );
+
+      // No success toast — anywhere.
+      expect(
+        find.textContaining('Sync complete'),
+        findsNothing,
+        reason: 'a result with errors must never read as a success',
+      );
+    },
+  );
+
+  // ─── Portability warnings → "Notes" section (2026-06-11) ──────────
+
+  testWidgets(
+    'a result carrying portability_warnings renders a "Notes: N" section '
+    'with the skills warning visible WITHOUT any tap — and no red error '
+    'styling',
+    (tester) async {
+      // The UX-coherence finding: the server warns
+      // "skills detected (N): … not yet supported here; they still
+      // auto-load inside chats started from this repo." while
+      // synced.skills stays 0. If that note is invisible, "Skills: 0"
+      // under a header claiming skills are imported reads as a bug. The
+      // Notes tile must be initiallyExpanded (zero taps) and must NOT
+      // wear the red error treatment — nothing failed.
+      const skillsWarning =
+          'skills detected (1): hub2-deploy — not yet supported here; '
+          'they still auto-load inside chats started from this repo.';
+      final conversations =
+          _FakeAppConversationsService(const AppConversationsOk(<AppConversation>[]));
+      final syncSvc = _FakeAgentConfigSyncService(
+        lastSyncResult: const LastSyncStatusOk(
+          AgentConfigSyncResult(
+            syncedRules: 2,
+            syncedSkills: 0,
+            syncedMcpServers: 0,
+            skippedDuplicates: 0,
+            skippedNonPortable: 0,
+            errors: [],
+            portabilityWarnings: [skillsWarning],
+            timestampIso: '2026-06-11T05:00:00Z',
+          ),
+        ),
+      );
+
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(_wrap(
+        convsService: conversations,
+        syncService: syncSvc,
+      ));
+      await tester.pumpAndSettle();
+
+      // Header + verbatim warning, both visible with zero interaction.
+      expect(find.text('Notes: 1'), findsOneWidget);
+      expect(
+        find.text(skillsWarning),
+        findsOneWidget,
+        reason: 'the skills explanation must be readable without expanding '
+            'anything — otherwise "Skills: 0" looks like a broken import',
+      );
+
+      // Informational, not a failure: no red error affordances anywhere.
+      expect(find.byIcon(Icons.error_outline), findsNothing,
+          reason: 'warnings must not render with error styling');
+      expect(find.textContaining('Errors:'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'no portability_warnings → no "Notes" section renders',
+    (tester) async {
+      final conversations =
+          _FakeAppConversationsService(const AppConversationsOk(<AppConversation>[]));
+      final syncSvc = _FakeAgentConfigSyncService(
+        lastSyncResult: const LastSyncStatusOk(
+          AgentConfigSyncResult(
+            syncedRules: 1,
+            syncedSkills: 0,
+            syncedMcpServers: 0,
+            skippedDuplicates: 0,
+            skippedNonPortable: 0,
+            errors: [],
+            timestampIso: '2026-06-11T05:30:00Z',
+          ),
+        ),
+      );
+
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(_wrap(
+        convsService: conversations,
+        syncService: syncSvc,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('Notes:'),
+        findsNothing,
+        reason: 'a clean result must not render an empty Notes section',
+      );
+    },
+  );
+
+  testWidgets(
+    'warnings and errors can coexist — both sections render, warning '
+    'text and error text each visible without taps',
+    (tester) async {
+      const skillsWarning =
+          'skills detected (2): a, b — not yet supported here; they still '
+          'auto-load inside chats started from this repo.';
+      const serverError = 'repo_path /workspace/project does not exist';
+      final conversations =
+          _FakeAppConversationsService(const AppConversationsOk(<AppConversation>[]));
+      final syncSvc = _FakeAgentConfigSyncService(
+        lastSyncResult: const LastSyncStatusOk(
+          AgentConfigSyncResult(
+            syncedRules: 0,
+            syncedSkills: 0,
+            syncedMcpServers: 0,
+            skippedDuplicates: 0,
+            skippedNonPortable: 0,
+            errors: [serverError],
+            portabilityWarnings: [skillsWarning],
+            timestampIso: '2026-06-11T06:00:00Z',
+          ),
+        ),
+      );
+
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(_wrap(
+        convsService: conversations,
+        syncService: syncSvc,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Errors: 1'), findsOneWidget);
+      expect(find.text('Notes: 1'), findsOneWidget);
+      expect(find.text(serverError), findsWidgets);
+      expect(find.text(skillsWarning), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'the snackbar for an errors-bearing result says "Sync finished with '
+    'N error(s)" — not "Sync complete"',
+    (tester) async {
+      const serverError =
+          "The chat's sandbox is not running — open the chat in the app so "
+          'it wakes up, then press Sync now again.';
+      final conversations = _FakeAppConversationsService(
+        AppConversationsOk(<AppConversation>[
+          _conv(
+            id: 'conv-y',
+            title: 'My active chat',
+            selectedRepository: 'pockethands/OpenHandApp',
+            updatedAt: DateTime.utc(2026, 6, 10, 17),
+          ),
+        ]),
+      );
+      final syncSvc = _FakeAgentConfigSyncService(
+        syncResult: const SyncAgentConfigOk(
+          AgentConfigSyncResult(
+            syncedRules: 0,
+            syncedSkills: 0,
+            syncedMcpServers: 0,
+            skippedDuplicates: 0,
+            skippedNonPortable: 0,
+            errors: [serverError],
+            timestampIso: '2026-06-11T03:00:00Z',
+          ),
+        ),
+      );
+
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(_wrap(
+        convsService: conversations,
+        syncService: syncSvc,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('agent-config-sync-run')),
+      );
+      await tester.tap(find.byKey(const ValueKey('agent-config-sync-run')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('Sync finished with 1 error'),
+        findsOneWidget,
+        reason: 'the snackbar must direct the user to the details below',
+      );
+      expect(find.textContaining('Sync complete'), findsNothing);
     },
   );
 }

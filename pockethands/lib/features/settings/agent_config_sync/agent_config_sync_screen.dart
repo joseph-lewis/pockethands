@@ -10,7 +10,7 @@
 //   - "Last synced: …" subtitle (read from
 //     `GET /api/v1/admin/agent-config/last-sync-status` on first build)
 //   - Three stat cards (rules / skills / MCP servers synced)
-//   - Skipped / errors collapsibles
+//   - Skipped / errors / notes (portability warnings) collapsibles
 //   - Repo-path text field (defaults blank; the server treats blank as
 //     "use the active conversation's cloned-repo root")
 //   - "Dry run" toggle — preview without writing
@@ -173,9 +173,21 @@ class AgentConfigSyncController
   /// POST a sync. On success, replaces [state.lastResult] with the
   /// fresh response (no need for a follow-up GET — the POST returns
   /// the same shape).
+  ///
+  /// [conversationId] (optional) rides along to the service so a new
+  /// server can stage files straight out of that conversation's sandbox.
+  /// Null = legacy repo_path-only body.
+  ///
+  /// An HTTP-200 body whose `errors` list is non-empty is a *failed*
+  /// import wearing a success status code (the server fills
+  /// `ImportResult.errors` instead of raising). Surface the FIRST error
+  /// verbatim via [AgentConfigSyncScreenState.lastError] so the red
+  /// [_ErrorBanner] renders it without the user having to expand
+  /// anything — this is the "Sync complete — 0 items imported" bug fix.
   Future<SyncAgentConfigResult> sync({
     required String repoPath,
     required bool dryRun,
+    String? conversationId,
   }) async {
     state = state.copyWith(
       isSyncing: true,
@@ -187,6 +199,7 @@ class AgentConfigSyncController
     final r = await service.sync(
       baseUrl: baseUrl,
       repoPath: repoPath,
+      conversationId: conversationId,
       dryRun: dryRun,
     );
     if (!mounted) return r;
@@ -197,6 +210,11 @@ class AgentConfigSyncController
           unauthorized: false,
           hasNeverSynced: false,
           lastResult: result,
+          // A 200 with errors is still a failure for the user — promote
+          // the first error into the red banner. (lastError was cleared
+          // at the top of this method, so passing null keeps it clear on
+          // the genuinely-clean path.)
+          lastError: result.hasErrors ? result.errors.first : null,
         );
       case SyncAgentConfigUnauthorized():
         state = state.copyWith(
@@ -293,9 +311,18 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
 
   /// Set once [_resolveDefaultRepoPath] returns. Used by the helper text
   /// to switch between "Detecting…" and "Auto-filled from `conv-title`"
-  /// vs "No active conversation found — enter a path."
+  /// vs "No active conversation found — enter a path." Doubles as the
+  /// auto-resolved path: [_onSync] compares the live field text against
+  /// it to decide whether the auto-fill is still untouched.
   String? _resolvedRepoPath;
   String? _resolvedFromConversationTitle;
+
+  /// Conversation id (server UUID) of the active conversation the
+  /// auto-resolved path came from. Sent as `conversation_id` in the sync
+  /// POST ONLY while the path field still equals [_resolvedRepoPath] —
+  /// a manual edit is an explicit override, so we omit it and the server
+  /// falls back to the legacy repo_path transport.
+  String? _resolvedConversationId;
   bool _resolveFinished = false;
   // True when the search returned active conversations but none of
   // them have a `selected_repository` (e.g. only freeform sandboxes
@@ -360,6 +387,7 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
     if (!mounted) return;
     String? resolvedPath;
     String? resolvedTitle;
+    String? resolvedConversationId;
     if (result is AppConversationsOk) {
       // Pick the most-recently-updated one. `lastUpdatedAt` may be null
       // when the server omits all timestamp fields — those rows go last.
@@ -378,6 +406,7 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
           if (repoName.isNotEmpty) {
             resolvedPath = '$kDefaultSandboxRoot/$repoName';
             resolvedTitle = conv.title;
+            resolvedConversationId = conv.id;
             break;
           }
         }
@@ -403,6 +432,7 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
         _resolveFinished = true;
         _resolvedRepoPath = resolvedPath;
         _resolvedFromConversationTitle = resolvedTitle;
+        _resolvedConversationId = resolvedConversationId;
         _activeConversationsHaveNoRepo = hadActiveButNoRepo;
       });
     } else {
@@ -412,6 +442,7 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
         _resolveFinished = true;
         _resolvedRepoPath = resolvedPath;
         _resolvedFromConversationTitle = resolvedTitle;
+        _resolvedConversationId = resolvedConversationId;
         _activeConversationsHaveNoRepo = false;
       });
     }
@@ -573,13 +604,38 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
       );
       return;
     }
+    // Send conversation_id ONLY while the field still holds the exact
+    // auto-resolved path. A manual edit (even to another valid path) is
+    // an explicit override — omit conversation_id so the server uses the
+    // legacy repo_path transport the user asked for.
+    final autoPath = _resolvedRepoPath;
+    final conversationId = (autoPath != null && entered == autoPath)
+        ? _resolvedConversationId
+        : null;
     final r = await ctrl.sync(
       repoPath: entered,
       dryRun: _dryRun,
+      conversationId: conversationId,
     );
     if (!context.mounted) return;
     switch (r) {
       case SyncAgentConfigOk(:final result):
+        if (result.hasErrors) {
+          // HTTP 200 + non-empty errors[] is a failed import, NOT a
+          // success — never show "Sync complete — 0 items imported."
+          // The controller already promoted errors.first into the red
+          // banner; point the user at it.
+          final n = result.errors.length;
+          messenger?.showSnackBar(
+            SnackBar(
+              content: Text(
+                'Sync finished with $n error${n == 1 ? '' : 's'} — '
+                'see details below.',
+              ),
+            ),
+          );
+          return;
+        }
         final label = _dryRun ? 'Dry run complete' : 'Sync complete';
         messenger?.showSnackBar(
           SnackBar(
@@ -799,7 +855,9 @@ class _SkippedAndErrors extends StatelessWidget {
   const _SkippedAndErrors({required this.result, this.onDismissErrors});
   final AgentConfigSyncResult result;
 
-  /// Tapped by the trailing "Dismiss" button on the "Errors: N" tile.
+  /// Tapped by the "Dismiss" button rendered BELOW the expanded error
+  /// list (deliberately not in the tile's title row, where it competed
+  /// with the expand gesture).
   /// Clears the *historical* persisted errors (from `/last-sync-status`),
   /// NOT the transient live-attempt [_ErrorBanner]. Null in contexts
   /// where dismissal isn't wired (none today, but keeps the widget
@@ -843,23 +901,23 @@ class _SkippedAndErrors extends StatelessWidget {
           ),
         if (result.hasErrors)
           ExpansionTile(
+            // Key on the result identity so a NEW errors payload resets the
+            // tile's internal expand/collapse state back to expanded even if
+            // the user collapsed the previous one (ExpansionTile keeps its
+            // State otherwise).
+            key: ValueKey(
+              'agent-config-sync-errors-tile-'
+              '${result.timestampIso}-${result.errors.length}',
+            ),
             tilePadding: EdgeInsets.zero,
-            title: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Errors: ${result.errors.length}',
-                    style: theme.textTheme.bodyMedium
-                        ?.copyWith(color: scheme.error),
-                  ),
-                ),
-                if (onDismissErrors != null)
-                  TextButton(
-                    key: const ValueKey('agent-config-sync-dismiss-errors'),
-                    onPressed: onDismissErrors,
-                    child: const Text('Dismiss'),
-                  ),
-              ],
+            // Errors must be readable WITHOUT a tap — a collapsed
+            // "Errors: 1" header hid the actual message and users walked
+            // away thinking the sync succeeded.
+            initiallyExpanded: true,
+            title: Text(
+              'Errors: ${result.errors.length}',
+              style:
+                  theme.textTheme.bodyMedium?.copyWith(color: scheme.error),
             ),
             children: [
               for (final e in result.errors)
@@ -873,6 +931,57 @@ class _SkippedAndErrors extends StatelessWidget {
                   ),
                   title: Text(
                     e,
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+              // Dismiss lives BELOW the error list (not in the title row)
+              // so expanding/collapsing the tile never competes with the
+              // button for the same tap target.
+              if (onDismissErrors != null)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    key: const ValueKey('agent-config-sync-dismiss-errors'),
+                    onPressed: onDismissErrors,
+                    child: const Text('Dismiss'),
+                  ),
+                ),
+            ],
+          ),
+        // Portability warnings ("Notes") — informational, NOT errors.
+        // Newer servers explain skipped-but-expected content here, e.g.
+        // "skills detected (N): … not yet supported here; they still
+        // auto-load inside chats started from this repo." Without this
+        // section the user sees "Skills: 0" under a header that claims
+        // skills are imported, with the explanation invisible — so the
+        // notes must be readable WITHOUT a tap (initiallyExpanded), but
+        // never wear the red error styling: nothing failed.
+        if (result.hasWarnings)
+          ExpansionTile(
+            // Same reset-on-new-payload trick as the errors tile above.
+            key: ValueKey(
+              'agent-config-sync-warnings-tile-'
+              '${result.timestampIso}-${result.portabilityWarnings.length}',
+            ),
+            tilePadding: EdgeInsets.zero,
+            initiallyExpanded: true,
+            title: Text(
+              'Notes: ${result.portabilityWarnings.length}',
+              style: theme.textTheme.bodyMedium
+                  ?.copyWith(color: scheme.tertiary),
+            ),
+            children: [
+              for (final w in result.portabilityWarnings)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    Icons.info_outline,
+                    color: scheme.tertiary,
+                    size: 18,
+                  ),
+                  title: Text(
+                    w,
                     style: theme.textTheme.bodySmall,
                   ),
                 ),
