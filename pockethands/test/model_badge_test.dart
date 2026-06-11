@@ -30,9 +30,13 @@ import 'package:pockethands/core/api/api_client.dart';
 import 'package:pockethands/core/auth/account.dart';
 import 'package:pockethands/core/auth/account_store.dart';
 import 'package:pockethands/core/auth/github_oauth_service.dart';
+import 'package:pockethands/core/cache/app_database.dart';
 import 'package:pockethands/features/conversations/chat_screen.dart';
 import 'package:pockethands/features/conversations/events_service.dart';
 import 'package:pockethands/features/conversations/profiles_service.dart';
+import 'package:pockethands/features/local_models/local_model_enabled_provider.dart';
+import 'package:pockethands/features/local_models/model_catalog.dart';
+import 'package:drift/native.dart';
 
 class _FakeAdapter implements HttpClientAdapter {
   _FakeAdapter();
@@ -578,6 +582,310 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('chat-model-sheet-retry')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('chat-model-sheet-row-opus')),
+          findsOneWidget);
+    });
+
+    // D2.1 widget tests — ModelBadge lists downloaded local models
+    testWidgets(
+        'when capable + downloaded, badge lists both cloud + local sections',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/settings/profiles', 200, _exampleProfilesBody);
+
+      // Create in-memory DB + seed a downloaded model
+      final db = AppDatabase(NativeDatabase.memory());
+      await db.localModelsDao.upsert(LocalModelsCompanion.insert(
+        id: 'gemma-2b',
+        path: '/tmp/gemma-2b.gguf',
+        bytes: 1000000,
+        sha256: 'abc123',
+      ));
+
+      final overrides = [
+        accountStoreProvider.overrideWithValue(store),
+        apiClientProvider.overrideWithValue(_StubApiClient()),
+        authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+        githubOAuthServiceProvider
+            .overrideWithValue(_StubGitHubOAuthService()),
+        chatEventsPollIntervalProvider
+            .overrideWithValue(const Duration(days: 1)),
+        localModelEnabledOverride(true),
+        modelCatalogProvider.overrideWith((_) async => ModelCatalog([
+              const LocalModelInfo(
+                id: 'gemma-2b',
+                displayName: 'Gemma 2B',
+                company: 'Google',
+                url: 'https://example.com/gemma.gguf',
+                sizeBytes: 1000000,
+                minRamMb: 2048,
+                tools: ModelToolSupport.basic,
+                tier: 'Recommended',
+                sha256: 'abc123',
+                recommended: true,
+              ),
+            ])),
+        appDatabaseProvider.overrideWith((_) => db),
+        goRouterProvider.overrideWith((ref) {
+          return GoRouter(
+            initialLocation: '/conversations/conv-1',
+            routes: [
+              GoRoute(
+                path: ChatScreen.routePath,
+                name: ChatScreen.routeName,
+                builder: (context, state) {
+                  final id = state.pathParameters['id'] ?? '';
+                  return ChatScreen(conversationId: id);
+                },
+              ),
+            ],
+          );
+        }),
+      ];
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: overrides,
+        child: const GoCodeApp(),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('chat-model-badge')));
+      await tester.pumpAndSettle();
+
+      // Cloud section has 2 profiles
+      expect(find.text('Cloud'), findsOneWidget);
+      expect(find.byKey(const ValueKey('model-entry-server-opus')),
+          findsOneWidget);
+      expect(find.byKey(const ValueKey('model-entry-server-haiku')),
+          findsOneWidget);
+
+      // On-device section has 1 local model
+      expect(find.text('On-device (read-only)'), findsOneWidget);
+      expect(find.byKey(const ValueKey('model-entry-local-gemma-2b')),
+          findsOneWidget);
+
+      await db.close();
+    });
+
+    testWidgets('tapping local model selects it WITHOUT switch_profile POST',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/settings/profiles', 200, _exampleProfilesBody);
+
+      final db = AppDatabase(NativeDatabase.memory());
+      await db.localModelsDao.upsert(LocalModelsCompanion.insert(
+        id: 'gemma-2b',
+        path: '/tmp/gemma-2b.gguf',
+        bytes: 1000000,
+        sha256: 'abc123',
+      ));
+
+      final overrides = [
+        accountStoreProvider.overrideWithValue(store),
+        apiClientProvider.overrideWithValue(_StubApiClient()),
+        authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+        githubOAuthServiceProvider
+            .overrideWithValue(_StubGitHubOAuthService()),
+        chatEventsPollIntervalProvider
+            .overrideWithValue(const Duration(days: 1)),
+        localModelEnabledOverride(true),
+        modelCatalogProvider.overrideWith((_) async => ModelCatalog([
+              const LocalModelInfo(
+                id: 'gemma-2b',
+                displayName: 'Gemma 2B',
+                company: 'Google',
+                url: 'https://example.com/gemma.gguf',
+                sizeBytes: 1000000,
+                minRamMb: 2048,
+                tools: ModelToolSupport.basic,
+                tier: 'Recommended',
+                sha256: 'abc123',
+                recommended: true,
+              ),
+            ])),
+        appDatabaseProvider.overrideWith((_) => db),
+        goRouterProvider.overrideWith((ref) {
+          return GoRouter(
+            initialLocation: '/conversations/conv-1',
+            routes: [
+              GoRoute(
+                path: ChatScreen.routePath,
+                name: ChatScreen.routeName,
+                builder: (context, state) {
+                  final id = state.pathParameters['id'] ?? '';
+                  return ChatScreen(conversationId: id);
+                },
+              ),
+            ],
+          );
+        }),
+      ];
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: overrides,
+        child: const GoCodeApp(),
+      ));
+      await tester.pumpAndSettle();
+
+      // Open the sheet and tap the local model
+      await tester.tap(find.byKey(const ValueKey('chat-model-badge')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('model-entry-local-gemma-2b')));
+      await tester.pumpAndSettle();
+
+      // Verify NO switch_profile POST was made
+      final switchRequests = adapter.requests
+          .where((r) => r.uri.path.endsWith('/switch_profile'));
+      expect(switchRequests, isEmpty,
+          reason: 'local model should NOT call switch_profile');
+
+      // Verify the badge now shows the local model with 🟢 glyph
+      expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('chat-model-badge')),
+            matching: find.textContaining('🟢'),
+          ),
+          findsOneWidget);
+      expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('chat-model-badge')),
+            matching: find.textContaining('Gemma 2B'),
+          ),
+          findsOneWidget);
+
+      await db.close();
+    });
+
+    testWidgets('tapping server model calls switch_profile', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/settings/profiles', 200, _exampleProfilesBody);
+      adapter.on('/switch_profile', 200, const {});
+
+      final db = AppDatabase(NativeDatabase.memory());
+      await db.localModelsDao.upsert(LocalModelsCompanion.insert(
+        id: 'gemma-2b',
+        path: '/tmp/gemma-2b.gguf',
+        bytes: 1000000,
+        sha256: 'abc123',
+      ));
+
+      final overrides = [
+        accountStoreProvider.overrideWithValue(store),
+        apiClientProvider.overrideWithValue(_StubApiClient()),
+        authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+        githubOAuthServiceProvider
+            .overrideWithValue(_StubGitHubOAuthService()),
+        chatEventsPollIntervalProvider
+            .overrideWithValue(const Duration(days: 1)),
+        localModelEnabledOverride(true),
+        modelCatalogProvider.overrideWith((_) async => ModelCatalog([
+              const LocalModelInfo(
+                id: 'gemma-2b',
+                displayName: 'Gemma 2B',
+                company: 'Google',
+                url: 'https://example.com/gemma.gguf',
+                sizeBytes: 1000000,
+                minRamMb: 2048,
+                tools: ModelToolSupport.basic,
+                tier: 'Recommended',
+                sha256: 'abc123',
+                recommended: true,
+              ),
+            ])),
+        appDatabaseProvider.overrideWith((_) => db),
+        goRouterProvider.overrideWith((ref) {
+          return GoRouter(
+            initialLocation: '/conversations/conv-1',
+            routes: [
+              GoRoute(
+                path: ChatScreen.routePath,
+                name: ChatScreen.routeName,
+                builder: (context, state) {
+                  final id = state.pathParameters['id'] ?? '';
+                  return ChatScreen(conversationId: id);
+                },
+              ),
+            ],
+          );
+        }),
+      ];
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: overrides,
+        child: const GoCodeApp(),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('chat-model-badge')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('model-entry-server-haiku')));
+      await tester.pumpAndSettle();
+
+      // Verify switch_profile WAS called
+      final switchRequests = adapter.requests
+          .where((r) => r.uri.path.endsWith('/switch_profile'));
+      expect(switchRequests, hasLength(1),
+          reason: 'server model SHOULD call switch_profile');
+
+      await db.close();
+    });
+
+    testWidgets('when not capable, only server models shown',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/settings/profiles', 200, _exampleProfilesBody);
+
+      final overrides = [
+        accountStoreProvider.overrideWithValue(store),
+        apiClientProvider.overrideWithValue(_StubApiClient()),
+        authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+        githubOAuthServiceProvider
+            .overrideWithValue(_StubGitHubOAuthService()),
+        chatEventsPollIntervalProvider
+            .overrideWithValue(const Duration(days: 1)),
+        // Local models NOT enabled
+        localModelEnabledOverride(false),
+        goRouterProvider.overrideWith((ref) {
+          return GoRouter(
+            initialLocation: '/conversations/conv-1',
+            routes: [
+              GoRoute(
+                path: ChatScreen.routePath,
+                name: ChatScreen.routeName,
+                builder: (context, state) {
+                  final id = state.pathParameters['id'] ?? '';
+                  return ChatScreen(conversationId: id);
+                },
+              ),
+            ],
+          );
+        }),
+      ];
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: overrides,
+        child: const GoCodeApp(),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('chat-model-badge')));
+      await tester.pumpAndSettle();
+
+      // Only Cloud section, no On-device
+      expect(find.text('Cloud'), findsOneWidget);
+      expect(find.text('On-device (read-only)'), findsNothing);
+      expect(find.byKey(const ValueKey('model-entry-server-opus')),
           findsOneWidget);
     });
   });
