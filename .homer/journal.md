@@ -26,3 +26,8 @@
 - Files changed: lib/core/cache/app_database.dart, lib/core/cache/app_database.g.dart, test/install_deploy_appbar/installed_targets_dao_test.dart
 - Commit: c5900ed5
 - Notes: Oracle Prime unblocked after spirals; drift codegen requires `--build-filter` due to pre-existing unrelated syntax errors.
+
+## iter-008 — 2026-06-12
+**Task:** A3 (dart): drift row => repo treated installable immediately
+**Result:** completed
+**Summary:** Created detect_deploy_target_service.dart (DetectResult + DetectDeployTargetService with drift pre-check via installedTargetsDaoProvider + cacheScopeProvider); install_deploy_widget.dart (ConsumerWidget on liveInstalledTargetProvider). 5 tests: known-repo short-circuits, unknown-repo falls-through, expired-row falls-through, widget Open, widget Install. flutter analyze: No issues. flutter test: 5/5 passed.
