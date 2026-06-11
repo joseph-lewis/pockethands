@@ -47,6 +47,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
+from openhands.server.mcp_catalog.per_user_mining import mine_user_now
 
 logger = logging.getLogger(__name__)
 
@@ -859,6 +860,53 @@ async def knowledge_health(request: Request) -> dict[str, Any]:
             content={
                 'schema_version': KNOWLEDGE_HEALTH_RESPONSE_SCHEMA_VERSION,
                 'error': 'knowledge_health_unavailable',
+                'detail': str(exc),
+            },
+        )
+
+@knowledge_health_router.post('/mine-now')
+async def mine_mempalace_now(request: Request) -> dict[str, Any]:
+    """Trigger an immediate MemPalace mine for the calling user (PRD §1.4).
+
+    User-scoped: the calling user's JWT is validated and their safe_id is
+    extracted; only THAT user's MemPalace container is mined. The call always
+    succeeds (HTTP 200) and returns a structured result (outcome + detail);
+    a failed mine does NOT raise (per `mine_user_now` contract) but returns
+    `outcome=mine_failed` with an error detail string.
+
+    Isolation: user A's JWT can never mine user B's container.
+
+    Returns 200 OK with:
+      {
+        "outcome": "mined" | "invalid_user" | "container_not_running" | "mine_failed" | "docker_unavailable",
+        "user_safe_id": str | None,
+        "container": str | None,
+        "detail": str
+      }
+
+    Returns 401 Unauthorized if JWT is missing/invalid.
+    """
+    try:
+        user_id = await _require_user_id(request)
+        # Normalize colon-form (github:id) to dash-form (github-id) for safe_id
+        user_safe_id = user_id.replace(':', '-') if ':' in user_id else user_id
+
+        result = await asyncio.to_thread(mine_user_now, user_safe_id)
+
+        return {
+            'outcome': result.outcome.value,
+            'user_safe_id': result.user_safe_id,
+            'container': result.container,
+            'detail': result.detail,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - intentional graceful degradation
+        logger.warning('knowledge_health.mine_mempalace_now: error: %s', exc)
+        return JSONResponse(
+            status_code=503,
+            content={
+                'error': 'mine_now_unavailable',
                 'detail': str(exc),
             },
         )
