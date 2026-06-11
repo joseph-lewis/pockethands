@@ -17,8 +17,9 @@
 // branch picker (`showNewChatBranchPicker`) — so "branch picker works" comes
 // for free by reusing that flow rather than duplicating it (§2.5 / §3 rule:
 // reuse existing new-chat path). The always-visible "New Project" row TAP enters
-// the LOCAL-FIRST flow (§2.6) by pushing [NewLocalProjectScreen]; the working
-// local-repo chat that screen leads into is built by the following §2.6 tasks.
+// the LOCAL-FIRST flow (§2.6) by going STRAIGHT to a working [ChatScreen] with
+// a no-repo handoff — the sandbox warms in the background and is `git init`-ed
+// once READY; no intermediate landing page.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -32,8 +33,9 @@ import '../../projects/app_conversations_service.dart';
 import '../../projects/git_repositories_service.dart';
 import '../../projects/repository.dart';
 import '../../settings/linked_providers/linked_providers_controller.dart';
-import 'new_chat_screen.dart';
-import 'new_local_project_screen.dart';
+import '../chat_screen.dart';
+import 'new_chat_screen.dart' show NewChatHandoff;
+import 'sandbox_warmup_controller.dart';
 
 /// The page opened from the Home "New chat" button. A pushed go_router
 /// route (registered in `app.dart`) so the device/app back button returns
@@ -87,32 +89,67 @@ class NewChatPickerScreen extends ConsumerWidget {
       body: NewChatPickerView(
         projects: orderedRepos,
         loading: reposLoading,
-        onSelectProject: (repo) => _openNewChatUnder(context, repo),
-        onNewProject: () => _enterLocalFirstFlow(context),
+        onSelectProject: (repo) => _openNewChatUnder(context, ref, repo),
+        onNewProject: () => _enterLocalFirstFlow(context, ref),
       ),
     );
   }
 
-  /// Enter the LOCAL-FIRST new-project flow (§2.6). Pushes
-  /// [NewLocalProjectScreen] — the landing page that introduces the local-first
-  /// project and (in the following §2.6 tasks) leads into a working chat backed
-  /// by a local git repo with no remote. A pushed route so back returns here.
-  static void _enterLocalFirstFlow(BuildContext context) {
-    GoRouter.of(context).pushNamed(NewLocalProjectScreen.routeName);
+  /// Enter the LOCAL-FIRST new-project flow (§2.6) — straight into the chat, no
+  /// intermediate landing page.
+  ///
+  /// Pre-mints the conversation id, kicks the BACKGROUND sandbox warmup with NO
+  /// repository (the sandbox boots empty), then `pushReplacement`s to the real
+  /// [ChatScreen] carrying a local-first [NewChatHandoff] (`repository == null`).
+  /// The chat `git init`s the sandbox once it reports READY (PRD §2.6). The
+  /// composer (text / voice / attachments) is usable immediately; a top "warming
+  /// up" pill shows while the empty sandbox boots, and the first send is held +
+  /// flushed on READY. `pushReplacement` so the device back button returns to
+  /// the picker, not a transient launcher.
+  static void _enterLocalFirstFlow(BuildContext context, WidgetRef ref) {
+    final conversationId = generateConversationUuidV4();
+    ref
+        .read(sandboxWarmupControllerProvider(conversationId).notifier)
+        .warmUp(
+          conversationId: conversationId,
+          // No repository → local-first; the sandbox boots empty.
+          selectedRepository: null,
+          gitProvider: 'github',
+        );
+    GoRouter.of(context).pushReplacementNamed(
+      ChatScreen.routeName,
+      pathParameters: {'id': conversationId},
+      extra: const NewChatHandoff(
+        // Null repository is the local-first signal (see NewChatHandoff).
+        repository: null,
+        gitProvider: 'github',
+      ),
+    );
   }
 
-  /// Open a new chat under [repo]. Reuses the existing new-chat path: push the
-  /// [NewChatScreen] route with the repo + its provider as query params (the
-  /// same way the home project row and the project-detail FAB do it). That
-  /// screen owns the branch picker, so "branch picker works" is inherited from
-  /// the existing flow rather than reimplemented here (§2.5).
-  static void _openNewChatUnder(BuildContext context, Repository repo) {
-    GoRouter.of(context).pushNamed(
-      NewChatScreen.routeName,
-      queryParameters: {
-        'repo': repo.fullName,
-        'gitProvider': repo.gitProvider,
-      },
+  /// Open a new chat under [repo] — straight into the chat, skipping the
+  /// per-repo launcher form.
+  ///
+  /// Mirrors the local-first path: pre-mint the id, kick background warmup for
+  /// [repo] (default branch — the chat's own branch chip lets the user change
+  /// it), then `pushReplacement` to the real [ChatScreen] with a repo-carrying
+  /// [NewChatHandoff]. The chat surfaces the warmup pill until READY and holds
+  /// the first send. `pushReplacement` so back returns to the picker.
+  static void _openNewChatUnder(
+      BuildContext context, WidgetRef ref, Repository repo) {
+    final conversationId = generateConversationUuidV4();
+    ref.read(sandboxWarmupControllerProvider(conversationId).notifier).warmUp(
+          conversationId: conversationId,
+          selectedRepository: repo.fullName,
+          gitProvider: repo.gitProvider,
+        );
+    GoRouter.of(context).pushReplacementNamed(
+      ChatScreen.routeName,
+      pathParameters: {'id': conversationId},
+      extra: NewChatHandoff(
+        repository: repo.fullName,
+        gitProvider: repo.gitProvider,
+      ),
     );
   }
 
@@ -153,15 +190,15 @@ class NewChatPickerView extends StatefulWidget {
   final bool loading;
 
   /// Invoked with the tapped project when the user picks a project row. The
-  /// screen supplies a handler that opens a new chat under that project (via
-  /// [NewChatScreen], which owns the branch picker). Optional so the pure view
-  /// can be widget-tested without a router; a null handler makes rows inert.
+  /// screen supplies a handler that opens a new chat under that project by going
+  /// straight to [ChatScreen] (warmup in the background). Optional so the pure
+  /// view can be widget-tested without a router; a null handler makes rows inert.
   final void Function(Repository repo)? onSelectProject;
 
   /// Invoked when the user taps the always-visible "New Project" row. The screen
-  /// supplies a handler that enters the local-first flow (§2.6) by pushing
-  /// [NewLocalProjectScreen]. Optional so the pure view can be widget-tested
-  /// without a router; a null handler makes the row inert.
+  /// supplies a handler that enters the local-first flow (§2.6) by opening a new
+  /// [ChatScreen] directly with a no-repo handoff. Optional so the pure view can
+  /// be widget-tested without a router; a null handler makes the row inert.
   final VoidCallback? onNewProject;
 
   /// Stable key for the search field.
@@ -260,9 +297,9 @@ class _NewChatPickerViewState extends State<NewChatPickerView> {
 }
 
 /// The always-visible "New Project" row at the top of the project list. Tapping
-/// it enters the local-first flow (§2.6) via [onTap] (the screen pushes
-/// [NewLocalProjectScreen]). A null [onTap] leaves the row inert (used by the
-/// pure-view widget tests).
+/// it enters the local-first flow (§2.6) via [onTap] (the screen opens a new
+/// [ChatScreen] directly with a no-repo handoff). A null [onTap] leaves the row
+/// inert (used by the pure-view widget tests).
 class _NewProjectRow extends StatelessWidget {
   const _NewProjectRow({this.onTap});
 

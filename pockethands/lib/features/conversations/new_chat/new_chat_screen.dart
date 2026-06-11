@@ -654,6 +654,7 @@ class NewChatHandoff {
     this.selectedBranch,
     this.initialMessage,
     this.llmModel,
+    this.localTitleHint,
   });
 
   /// `owner/repo` the sandbox is cloning — also used to (re)start warmup on a
@@ -682,6 +683,12 @@ class NewChatHandoff {
   /// picks the user's active profile. Carried so a warmup retry from inside the
   /// chat preserves the chosen model.
   final String? llmModel;
+
+  /// Instant, AI-free interim title (<=5 words, derived from [initialMessage])
+  /// to show in the chat app bar / list the moment the chat opens — before the
+  /// hidden server-side AI title callback lands. Display-only; the server title
+  /// supersedes it. Null when there was no first message to derive from.
+  final String? localTitleHint;
 }
 
 /// Show the new-chat branch picker (Issue 9) and return the chosen branch name

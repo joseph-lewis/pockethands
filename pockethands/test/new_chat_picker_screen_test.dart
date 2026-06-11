@@ -246,10 +246,11 @@ void main() {
     });
   });
 
-  // Tracker (§2.5): "Tapping a project opens a new chat under it (branch picker
-  // works)." The screen routes to NewChatScreen (which owns the branch picker);
-  // the pure view's job is to surface the tap with the exact repo — full name
-  // AND provider — so the route carries the right `repo`/`gitProvider`.
+  // Tracker (§2.5): "Tapping a project opens a new chat under it." The screen
+  // now routes STRAIGHT to ChatScreen (warmup in the background; the chat's own
+  // branch chip changes branch) — no intermediate launcher. The pure view's job
+  // is to surface the tap with the exact repo — full name AND provider — so the
+  // chat handoff carries the right `repo`/`gitProvider`.
   group('NewChatPickerView project tap (§2.5)', () {
     testWidgets('tapping a project invokes onSelectProject with that repo',
         (tester) async {
@@ -296,7 +297,8 @@ void main() {
 
   // Tracker (§2.5): "Tapping 'New Project' enters the local-first flow (2.6)."
   // The row taps a SEPARATE handler (onNewProject) from the project rows; the
-  // screen wires that handler to push NewLocalProjectScreen.
+  // screen wires that handler to go STRAIGHT to ChatScreen with a local-first
+  // (no-repo) handoff — no intermediate landing page.
   group('NewChatPickerView New Project tap (§2.5 → §2.6)', () {
     testWidgets('tapping the New Project row invokes onNewProject',
         (tester) async {

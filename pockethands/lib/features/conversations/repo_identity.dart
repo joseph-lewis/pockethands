@@ -35,6 +35,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/server/server_config.dart';
 import '../projects/app_conversation.dart';
 import '../projects/app_conversations_service.dart';
+import 'new_chat/local_chat_title.dart';
 
 /// A derived per-repo identity for a conversation, passed to [ChatBranchChip].
 @immutable
@@ -199,17 +200,30 @@ String fallbackConversationLabel(String conversationId) {
 /// Resolves the best display title for a conversation shown in the chat
 /// AppBar.
 ///
+/// Resolution order (best → worst):
+///   1. The matched row's real server `title` — the authoritative title,
+///      including the hidden server-side AI-generated one once it lands.
+///   2. The instant client-side hint from [localChatTitleProvider] — a `<=5`-word
+///      summary of the first message, shown immediately for a brand-new chat
+///      so the AppBar isn't a generic `Conversation <hex5>` for the few seconds
+///      before the server's AI title callback fires. Display-only; the server
+///      title in (1) supersedes it automatically once present.
+///   3. [fallbackConversationLabel] — generic `Conversation <hex5>`.
+///
 /// Reuses the same `/app-conversations/search` list as
-/// [conversationRepoIdentityProvider] (no per-id fetch surface exists) and
-/// returns the matched row's real `title`. Falls back to
-/// [fallbackConversationLabel] when the conversation isn't in the list yet
-/// (brand-new chat), the title is the generic "Untitled chat" placeholder, or
-/// the request fails — so the AppBar always shows something recognisable and
-/// never the raw `"Chat <full-uuid>"` that overflowed to "Chat d…".
+/// [conversationRepoIdentityProvider] (no per-id fetch surface exists). Any
+/// failure / no-match drops to (2) then (3) so the AppBar always shows
+/// something recognisable and never the raw `"Chat <full-uuid>"`.
 final conversationTitleProvider =
     FutureProvider.autoDispose.family<String, String>(
   (ref, conversationId) async {
-    final fallback = fallbackConversationLabel(conversationId);
+    // The instant local hint (if any) — used whenever we don't have a real
+    // server title yet. Watched so a hint set just after open re-resolves this.
+    final localHint =
+        ref.watch(localChatTitleProvider.select((m) => m[conversationId.trim()]));
+    final fallback = localHint?.trim().isNotEmpty == true
+        ? localHint!.trim()
+        : fallbackConversationLabel(conversationId);
     final baseUrl = ref.read(serverConfigProvider).baseUrl;
     final service = ref.read(appConversationsServiceProvider);
     final cancelToken = CancelToken();
@@ -222,6 +236,8 @@ final conversationTitleProvider =
     for (final c in result.items) {
       if (c.id == conversationId) {
         final t = c.title.trim();
+        // Generic server placeholder → prefer the instant local hint (or the
+        // generic fallback) until the real AI title lands.
         if (t.isEmpty || t == 'Untitled chat') return fallback;
         return t;
       }

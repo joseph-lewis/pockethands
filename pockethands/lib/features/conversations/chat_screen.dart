@@ -98,6 +98,7 @@ import '../../services/ralph_api.dart';
 import 'sandbox_actions_service.dart';
 import 'sandbox_fs_service.dart';
 import 'send_message_service.dart';
+import 'new_chat/local_chat_title.dart';
 import 'new_chat/new_chat_screen.dart' show NewChatHandoff;
 import 'new_chat/sandbox_warmup_controller.dart';
 import 'status_pill.dart';
@@ -904,6 +905,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       ref
           .read(foregroundedConversationIdProvider.notifier)
           .state = widget.conversationId;
+      // Instant local title (AI-free): when this chat was opened straight from
+      // the picker with a first message, show a <=5-word interim title in the
+      // app bar / list NOW — before the hidden server-side AI title callback
+      // lands and supersedes it. Prefer the precomputed handoff hint; else
+      // derive it here from the carried first message. Display-only; idempotent
+      // (first hint per id wins). See [conversationTitleProvider] resolution.
+      final handoff = widget.newChatHandoff;
+      if (handoff != null) {
+        final hint = handoff.localTitleHint?.trim().isNotEmpty == true
+            ? handoff.localTitleHint!.trim()
+            : deriveLocalChatTitle(handoff.initialMessage);
+        if (hint != null && hint.isNotEmpty) {
+          ref
+              .read(localChatTitleProvider.notifier)
+              .set(widget.conversationId, hint);
+        }
+      }
       // Phase 7: subscribe this device to the per-conversation FCM
       // topic (`conversations.<id>`) so the server-side Stop / ralph
       // hooks can fan a push out to every device interested in THIS
@@ -2412,6 +2430,17 @@ class _ComposerState extends ConsumerState<Composer> {
       await _handleSlashCommand(slash);
       return;
     }
+
+    // Instant local title (AI-free) from the FIRST real message the user sends.
+    // The store is idempotent (first hint per id wins), so this only "takes" for
+    // the first send of a brand-new chat — later sends no-op. This covers the
+    // PRIMARY flow (open an empty chat → type → send) that the handoff-time
+    // derivation can't, since there's no first message at open. Placed after the
+    // slash-command return so a `/ralph …` launch never becomes the title.
+    // Display-only; the hidden server-side AI title supersedes it within seconds.
+    ref
+        .read(localChatTitleProvider.notifier)
+        .set(widget.conversationId, deriveLocalChatTitle(composerText));
 
     // Hybrid auto-route on send (PRD §3): a pure Stage-1 heuristic decides
     // most messages instantly; only when it can't, one bounded Stage-2 LLM
@@ -4036,7 +4065,57 @@ class _MessageListState extends ConsumerState<_MessageList> {
           return;
         }
       }
-      _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+      // Land on the newest message. A single post-frame `jumpTo` is enough for
+      // SHORT transcripts (a new chat with 1–2 bubbles), but a RESUMED chat —
+      // especially a synced IDE chat with a long imported transcript — keeps
+      // growing `maxScrollExtent` for several frames as tall markdown / code /
+      // image bubbles finish measuring. A one-shot jump captures the extent
+      // BEFORE that settles and lands partway up (the "doesn't scroll all the
+      // way down" report). So re-assert the bottom across the next few frames
+      // until the extent stops growing. Bounded + idempotent; harmless on a
+      // short chat (the extent stabilises immediately).
+      final max0 = _scrollController.position.maxScrollExtent;
+      _scrollController.jumpTo(max0);
+      // Re-assert the bottom over the next few frames while a long transcript's
+      // tall bubbles finish measuring (extent keeps growing). Track the position
+      // we anchored to so we can tell "layout grew below us" (re-anchor) from
+      // "the user scrolled away to read history" (stop). See [_settleToBottom].
+      _settleToBottom(attemptsLeft: 8, lastExtent: max0, anchoredAt: max0);
+    });
+  }
+
+  /// Re-assert the bottom anchor on the next frame, repeating until the scroll
+  /// extent stops growing (a long transcript finished laying out) or the bounded
+  /// attempt budget runs out. Only ever runs as part of the one-shot open anchor
+  /// — never on poll-driven rebuilds.
+  ///
+  /// Distinguishing the two look-alike cases (both move the viewport "off the
+  /// bottom"):
+  ///   - **Layout grew below us** — `pixels` stays ≈ where we last anchored
+  ///     ([anchoredAt]) while `maxScrollExtent` grows. → re-anchor.
+  ///   - **User scrolled to read history** — `pixels` drops well BELOW
+  ///     [anchoredAt] (they dragged up). → stop, leave their offset alone.
+  /// A small tolerance absorbs sub-pixel/render jitter.
+  void _settleToBottom({
+    required int attemptsLeft,
+    required double lastExtent,
+    required double anchoredAt,
+  }) {
+    if (attemptsLeft <= 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      final pos = _scrollController.position;
+      // User dragged up to read history (pixels fell well below our anchor) →
+      // respect it and stop re-anchoring.
+      const tolerance = 24.0;
+      if (pos.pixels < anchoredAt - tolerance) return;
+      final extent = pos.maxScrollExtent;
+      // Extent stable → the transcript finished laying out; done.
+      if (extent <= lastExtent) return;
+      // Layout grew below us → re-anchor to the new bottom.
+      _scrollController.jumpTo(extent);
+      _settleToBottom(
+          attemptsLeft: attemptsLeft - 1, lastExtent: extent, anchoredAt: extent);
     });
   }
 
