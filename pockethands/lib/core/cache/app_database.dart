@@ -253,6 +253,24 @@ class LocalEvents extends Table {
   Set<Column> get primaryKey => {accountId, conversationId, eventId};
 }
 
+/// IdeChatCache (v7 / D4.1) — account-scoped cache of IDE chat transcripts.
+/// Stale-while-revalidate: the screen shows the cached transcript immediately
+/// then fires a background fetch and upserts on success.
+/// Per-user isolation: (id, account_id) composite PK — account A can never
+/// read account B's cached IDE chats (AGENTS.md rule 3).
+class IdeChatCache extends Table {
+  TextColumn get id => text()();
+  TextColumn get accountId => text()();
+  TextColumn get title => text().nullable()();
+  TextColumn get repoKey => text().nullable()();
+  TextColumn get transcriptJson => text()();
+  DateTimeColumn get updatedAt => dateTime()();
+  DateTimeColumn get cachedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id, accountId};
+}
+
 @DriftDatabase(
   tables: [
     CacheMeta,
@@ -268,6 +286,7 @@ class LocalEvents extends Table {
     OfflineEditRepos,
     LocalConversations,
     LocalEvents,
+    IdeChatCache,
   ],
   daos: [
     ConversationsDao,
@@ -281,6 +300,7 @@ class LocalEvents extends Table {
     OfflineEditReposDao,
     LocalConversationsDao,
     LocalEventsDao,
+    IdeChatCacheDao,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -290,7 +310,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
