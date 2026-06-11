@@ -60,6 +60,7 @@ class ApkBuildSheet extends ConsumerStatefulWidget {
     required this.gitProvider,
     this.ref,
     this.moduleDir,
+    this.resumeBuildId,
   });
 
   final String repo;
@@ -69,6 +70,9 @@ class ApkBuildSheet extends ConsumerStatefulWidget {
   /// The chosen module dir (from the multi-app picker, or the detect default).
   final String? moduleDir;
 
+  /// Existing server build id when re-opening a background job from the app bar.
+  final String? resumeBuildId;
+
   /// Open the sheet and resolve with the [ApkInstallOutcome] (or `null` if the
   /// platform popped it without a result).
   static Future<ApkInstallOutcome?> show(
@@ -77,6 +81,7 @@ class ApkBuildSheet extends ConsumerStatefulWidget {
     required String gitProvider,
     String? ref,
     String? moduleDir,
+    String? resumeBuildId,
   }) {
     return showModalBottomSheet<ApkInstallOutcome>(
       context: context,
@@ -88,6 +93,7 @@ class ApkBuildSheet extends ConsumerStatefulWidget {
         gitProvider: gitProvider,
         ref: ref,
         moduleDir: moduleDir,
+        resumeBuildId: resumeBuildId,
       ),
     );
   }
@@ -141,22 +147,26 @@ class _ApkBuildSheetState extends ConsumerState<ApkBuildSheet> {
     final installer = ref.read(apkInstallerProvider);
     final baseUrl = ref.read(serverConfigProvider).baseUrl;
 
-    // 1. start the build ----------------------------------------------------
+    // 1. start the build, or resume an existing background build -----------
     final String buildId;
-    try {
-      buildId = await buildService.startBuild(
-        baseUrl: baseUrl,
-        repo: widget.repo,
-        gitProvider: widget.gitProvider,
-        ref: widget.ref,
-        moduleDir: widget.moduleDir,
-      );
-    } on ApkBuildException catch (e) {
-      return _fail(
-        e.isInFlight
-            ? 'You already have a build running. Wait for it to finish.'
-            : e.message,
-      );
+    if (widget.resumeBuildId != null) {
+      buildId = widget.resumeBuildId!;
+    } else {
+      try {
+        buildId = await buildService.startBuild(
+          baseUrl: baseUrl,
+          repo: widget.repo,
+          gitProvider: widget.gitProvider,
+          ref: widget.ref,
+          moduleDir: widget.moduleDir,
+        );
+      } on ApkBuildException catch (e) {
+        return _fail(
+          e.isInFlight
+              ? 'You already have a build running. Wait for it to finish.'
+              : e.message,
+        );
+      }
     }
     if (!mounted) return;
     setState(() {

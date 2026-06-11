@@ -980,6 +980,19 @@ class InstalledTargetsDao extends DatabaseAccessor<AppDatabase>
                 t.repoFullName.equals(repoFullName)))
           .watch();
 
+  /// Reactive single live web row for one repo, account-fenced.
+  Stream<InstalledTarget?> watchInstalledTarget(
+    String accountId,
+    String repoFullName,
+  ) =>
+      (select(installedTargets)
+            ..where((t) =>
+                t.accountId.equals(accountId) &
+                t.repoFullName.equals(repoFullName) &
+                t.target.equals('web') &
+                t.status.equals('live')))
+          .watchSingleOrNull();
+
   /// One (repo, target) row, account-fenced. `null` if not installed/deployed.
   Future<InstalledTarget?> getByTarget(
     String accountId,
@@ -1058,6 +1071,19 @@ class BackgroundJobsDao extends DatabaseAccessor<AppDatabase>
             ..where((j) =>
                 j.accountId.equals(accountId) & j.status.equals('running')))
           .get();
+
+  /// Watch running jobs for an account/repo (B2 app-bar indicator).
+  Stream<List<BackgroundJob>> watchRunningJobsForRepo(
+    String accountId,
+    String repoFullName,
+  ) =>
+      (select(backgroundJobs)
+            ..where((j) =>
+                j.accountId.equals(accountId) &
+                j.repoFullName.equals(repoFullName) &
+                j.status.equals('running'))
+            ..orderBy([(j) => OrderingTerm.desc(j.startedAt)]))
+          .watch();
 
   /// Get a specific job by ID (for re-opening the sheet).
   Future<BackgroundJob?> getById(String accountId, String jobId) =>

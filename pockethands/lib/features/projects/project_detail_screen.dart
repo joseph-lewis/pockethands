@@ -28,7 +28,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/cache/app_database.dart';
+import '../../core/cache/cache_scope.dart';
 import '../../core/server/server_config.dart';
+import '../apk_install/apk_build_sheet.dart';
 import '../apk_install/install_app_bar_action.dart';
 import '../conversations/chat_screen.dart';
 import '../conversations/new_chat/new_chat_screen.dart';
@@ -37,6 +40,8 @@ import '../ide_chats/external_ide_chat_screen.dart';
 import '../ide_chats/ide_chats_service.dart';
 import '../local_models/offline_toggle_tile.dart';
 import '../settings/project_settings/project_settings_screen.dart';
+import '../web_install/background_jobs_provider.dart';
+import '../web_install/web_build_sheet.dart';
 import 'app_conversation.dart';
 import 'app_conversations_service.dart';
 
@@ -45,6 +50,76 @@ import 'app_conversations_service.dart';
 final projectDetailNowProvider = Provider<DateTime Function()>(
   (_) => DateTime.now,
 );
+
+class BackgroundJobIndicator extends ConsumerWidget {
+  const BackgroundJobIndicator({
+    super.key,
+    required this.repoFullName,
+    required this.gitProvider,
+    this.reopenJob,
+  });
+
+  final String repoFullName;
+  final String gitProvider;
+  final Future<void> Function(BuildContext context, BackgroundJob job)? reopenJob;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final accountId = ref.watch(activeAccountIdProvider);
+    final jobsAsync = ref.watch(
+      runningBackgroundJobsForRepoProvider(
+        (accountId: accountId, repoFullName: repoFullName),
+      ),
+    );
+    final jobs = jobsAsync.valueOrNull ?? const <BackgroundJob>[];
+    if (jobs.isEmpty) return const SizedBox.shrink();
+
+    final job = jobs.first;
+    final count = jobs.length;
+    final label = count == 1
+        ? _jobLabel(job)
+        : '$count background jobs running';
+    return IconButton(
+      key: const ValueKey('background-job-indicator'),
+      tooltip: '$label — tap to reopen',
+      icon: Badge.count(
+        isLabelVisible: count > 1,
+        count: count,
+        child: const Icon(Icons.cloud_sync_outlined),
+      ),
+      onPressed: () => (reopenJob ?? _reopen)(context, job),
+    );
+  }
+
+  String _jobLabel(BackgroundJob job) {
+    return switch (job.kind) {
+      'apk_build' => 'APK build running in background',
+      'web_deploy' => 'Web deploy running in background',
+      _ => 'Background job running',
+    };
+  }
+
+  Future<void> _reopen(BuildContext context, BackgroundJob job) {
+    if (job.kind == 'apk_build') {
+      return ApkBuildSheet.show(
+        context,
+        repo: job.repoFullName,
+        gitProvider: job.gitProvider,
+        ref: job.ref,
+        moduleDir: job.moduleDir,
+        resumeBuildId: job.jobId,
+      );
+    }
+    return WebBuildSheet.show(
+      context,
+      repo: job.repoFullName,
+      gitProvider: job.gitProvider,
+      ref: job.ref,
+      moduleDir: job.moduleDir,
+      resumeDeployId: job.jobId,
+    );
+  }
+}
 
 class ProjectDetailScreen extends ConsumerWidget {
   const ProjectDetailScreen({
@@ -92,6 +167,10 @@ class ProjectDetailScreen extends ConsumerWidget {
           // Install/Open action. Renders nothing unless the server's SOLID
           // detect gate says this repo produces an installable Android APK.
           InstallAppBarAction(fullName: fullName, gitProvider: gitProvider),
+          BackgroundJobIndicator(
+            repoFullName: fullName,
+            gitProvider: gitProvider,
+          ),
           // GoCode Project Settings PRD §5.1 — per-project entry point. Opens
           // the Project Settings surface scoped to THIS repo (effective merged
           // view + per-field override affordance). `repo`/`repoLabel` go as

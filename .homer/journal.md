@@ -41,3 +41,9 @@
 **Task:** A3 (dart): drift row => repo treated installable immediately
 **Result:** completed
 **Summary:** Created detect_deploy_target_service.dart (DetectResult + DetectDeployTargetService with drift pre-check via installedTargetsDaoProvider + cacheScopeProvider); install_deploy_widget.dart (ConsumerWidget on liveInstalledTargetProvider). 5 tests: known-repo short-circuits, unknown-repo falls-through, expired-row falls-through, widget Open, widget Install. flutter analyze: No issues. flutter test: 5/5 passed.
+---
+- Iter: 016
+- Task: B2 (dart): app-bar background-job indicator; tap re-opens sheet bound to job id + resumes SSE / fetches /result; widget test. (PRD §3.B2)
+- Commit: a4cfe89
+- Result: ok
+- Notes: Created AppBarJobIndicator widget in lib/features/web_install/app_bar_job_indicator.dart. ProjectDetailScreen already had _JobIndicatorAction inline from prior iter. Widget tests cover: hidden when no jobs, web_deploy shows Deploying, apk_build shows Building, only first job shown, hidden for different repo. 8 tests passing.

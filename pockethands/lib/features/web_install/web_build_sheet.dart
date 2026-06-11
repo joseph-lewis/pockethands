@@ -57,6 +57,7 @@ class WebBuildSheet extends ConsumerStatefulWidget {
     this.ref,
     this.moduleDir,
     this.slug,
+    this.resumeDeployId,
   });
 
   final String repo;
@@ -69,6 +70,9 @@ class WebBuildSheet extends ConsumerStatefulWidget {
   /// The suggested slug to request (the server allocates/collides as needed).
   final String? slug;
 
+  /// Existing server deploy id when re-opening a background job from the app bar.
+  final String? resumeDeployId;
+
   /// Open the sheet and resolve with the [WebDeployOutcome] (or `null` if the
   /// platform popped it without a result).
   static Future<WebDeployOutcome?> show(
@@ -78,6 +82,7 @@ class WebBuildSheet extends ConsumerStatefulWidget {
     String? ref,
     String? moduleDir,
     String? slug,
+    String? resumeDeployId,
   }) {
     return showModalBottomSheet<WebDeployOutcome>(
       context: context,
@@ -90,6 +95,7 @@ class WebBuildSheet extends ConsumerStatefulWidget {
         ref: ref,
         moduleDir: moduleDir,
         slug: slug,
+        resumeDeployId: resumeDeployId,
       ),
     );
   }
@@ -139,27 +145,32 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
     final buildService = ref.read(webBuildServiceProvider);
     final baseUrl = ref.read(serverConfigProvider).baseUrl;
 
-    // 1. start the deploy ---------------------------------------------------
-    final WebDeployHandle handle;
-    try {
-      handle = await buildService.startDeploy(
-        baseUrl: baseUrl,
-        repo: widget.repo,
-        gitProvider: widget.gitProvider,
-        ref: widget.ref,
-        moduleDir: widget.moduleDir,
-        slug: widget.slug,
-      );
-    } on WebBuildException catch (e) {
-      return _fail(
-        e.isInFlight
-            ? 'You already have a deploy running. Wait for it to finish.'
-            : e.message,
-      );
+    // 1. start the deploy, or resume an existing background deploy ----------
+    final String deployId;
+    if (widget.resumeDeployId != null) {
+      deployId = widget.resumeDeployId!;
+    } else {
+      try {
+        final handle = await buildService.startDeploy(
+          baseUrl: baseUrl,
+          repo: widget.repo,
+          gitProvider: widget.gitProvider,
+          ref: widget.ref,
+          moduleDir: widget.moduleDir,
+          slug: widget.slug,
+        );
+        deployId = handle.deployId;
+      } on WebBuildException catch (e) {
+        return _fail(
+          e.isInFlight
+              ? 'You already have a deploy running. Wait for it to finish.'
+              : e.message,
+        );
+      }
     }
     if (!mounted) return;
     setState(() {
-      _deployId = handle.deployId;
+      _deployId = deployId;
       _phase = _Phase.building;
       _currentStage = WebDeployStage.cloning;
     });
@@ -169,7 +180,7 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
     try {
       await for (final ev in buildService.streamDeploy(
         baseUrl: baseUrl,
-        deployId: handle.deployId,
+        deployId: deployId,
       )) {
         if (ev.isHeartbeat) continue;
         if (ev.isTerminal) {
@@ -179,10 +190,10 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
         _onStage(ev.stage);
       }
     } catch (e) {
-      terminal = await _safeResult(buildService, baseUrl, handle.deployId);
+      terminal = await _safeResult(buildService, baseUrl, deployId);
       if (terminal == null) return _fail('Lost the deploy connection.');
     }
-    terminal ??= await _safeResult(buildService, baseUrl, handle.deployId);
+    terminal ??= await _safeResult(buildService, baseUrl, deployId);
     if (terminal == null) return _fail('The deploy ended unexpectedly.');
     if (terminal.isError) return _failResult(terminal);
 

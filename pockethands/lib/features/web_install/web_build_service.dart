@@ -433,7 +433,7 @@ final webInstalledUrlOptimisticProvider =
 /// based on cache, then flips if revalidation differs.
 final webInstalledUrlProvider = Provider.family<String?, String>((ref, repo) {
   // A2: FIRST — hydrate from drift (synchronous, first-frame instant).
-  final driftRow = ref.watch(liveInstalledTargetProvider(repo));
+  final driftRow = ref.watch(liveInstalledTargetProvider(repo)).valueOrNull;
   if (driftRow != null && driftRow.target == 'web') {
     final driftUrl = driftRow.url;
     if (driftUrl != null && driftUrl.isNotEmpty) {
