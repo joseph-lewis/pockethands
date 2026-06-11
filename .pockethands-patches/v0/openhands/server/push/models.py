@@ -428,6 +428,11 @@ class ExternalTranscript(Base):
     status = Column(String(32), nullable=False, default="finished")
     messages_json = Column(Text, nullable=False, default="[]")
     autopilot = Column(Boolean, nullable=False, default=False)
+    repo_key = Column(String(64), nullable=True)
+    repo_label = Column(String(512), nullable=True)
+    git_provider = Column(String(32), nullable=True)
+    branch = Column(String(255), nullable=True)
+    synced = Column(Boolean, nullable=True)
     created_at = Column(
         DateTime(timezone=True),
         nullable=False,
