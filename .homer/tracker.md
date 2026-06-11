@@ -37,7 +37,7 @@ The loop will:
 - [x] Confirm a production `localModelEnabledProvider` exists and is NOT hardcoded `false`, so `resolveChatLane(profile, localModelEnabled)` can actually return `ChatLane.local` (PRD §0.1).
 - [x] Confirm `chat_screen.dart::_send()` routes `ChatLane.local` to `LocalAskAgent.ask()` AND persists the turn via `LocalChatRepository.appendTurn()` — not just the server `agent`/`autopilot` path (PRD §0.3).
 - [x] Confirm `applyProfileSelection` disposes/short-circuits the server sandbox boot for a chat switched to local (PRD §3 diagram).
-- [ ] Confirm `ModelBadge` offers downloaded local models via `UnifiedModelPicker`, not only server profiles via `switch_profile` (PRD §0.4).
+- [x] Confirm `ModelBadge` offers downloaded local models via `UnifiedModelPicker`, not only server profiles via `switch_profile` (PRD §0.4).
 - [ ] Confirm the local lane builds the COMPACT local system prompt + compacted history summary + project-files context, and strips the full server system prompt/tools (PRD §1). Confirm a NEW local chat under a project skips the history summary but still includes the compact prompt + project files.
 - [ ] Confirm the local lane is READ-ONLY (`ReadOnlyToolRegistry`); verify no write/run/fetch tool is reachable from `LocalAskAgent` (PRD §2).
 - [ ] Confirm synced IDE chats are cached to a drift table and render offline — `external_ide_chat_screen.dart` must not hard-depend on a fresh `/api/v1/ide-chats/{id}` fetch (PRD §0.5).
