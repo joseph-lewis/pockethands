@@ -443,6 +443,8 @@ class _AutopilotRoofBannerState extends ConsumerState<AutopilotRoofBanner> {
 
   /// Format "iter N" caption from loop status.
   /// E.g., "iter 5" or "iter 12".
+  /// NOTE: Branch information is not currently available in RalphStatus.
+  /// If added to the status model in a future update, it could be shown here.
   static String _formatIterInfo(RalphStatus? s) {
     final iter = s?.iterCurrent ?? 0;
     return 'iter $iter';

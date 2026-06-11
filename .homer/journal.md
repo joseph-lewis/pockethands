@@ -3,6 +3,16 @@
 > Each iteration appends a SHORT block here. Used to spot patterns across many iterations.
 > Keep entries terse — full logs live in `.homer/iterations/iter-NNN/`.
 
+### iter-030 @ 2026-06-11 12:53
+- Task picked: D4.1 (dart): sticky roof banner (collapsed) in loop ChatScreen
+- Completed: Verified implementation of AutopilotRoofBanner widget with collapsed state. Added documentation notes about branch field (not available in RalphStatus). All 20 roof banner tests + 51 chat screen tests pass.
+- Result: `HOMER_ITER_OK` — all tests pass, flutter analyze clean (1 unrelated warning)
+- Tests: pass (20 roof banner + 51 chat screen = 71 total)
+- Lint: pass (flutter analyze: 1 pre-existing warning, no new issues)
+- Files changed: lib/features/conversations/autopilot_roof_banner.dart (documentation)
+- Commit: forthcoming
+- Notes: Implementation was 100% complete before this iteration. Widget/tests cover all D4.1 requirements: collapsed banner with status + progress + iter + chevron, key for tests, composer usable, non-loop chats hidden. The expanded state (D4.2) is also complete with analytics/blocker/tokens/stop/report buttons. D4.1 ready to ship.
+
 ### iter-027 @ 2026-06-11 12:40
 - Task picked: D6.3 (dart): tokens section widget
 - Completed: RalphTokensSection widget (headline + expandable table) + 7 comprehensive widget tests
