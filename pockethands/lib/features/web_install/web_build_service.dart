@@ -19,6 +19,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
+import '../apk_install/installed_targets_providers.dart';
 import 'web_sites_service.dart';
 
 /// The deploy-job lifecycle stages, matching the server `WebDeployStatus`
@@ -418,20 +419,33 @@ final webInstalledUrlOptimisticProvider =
 /// an app restart instead of the old in-session-only `null` lie (PRD §0/§3.1).
 /// Keyed by repo `owner/repo`; `null` = not deployed (or expired) → show Install.
 ///
-/// Resolution order:
-///   1. The in-session optimistic URL ([webInstalledUrlOptimisticProvider]) if a
+/// Resolution order (A2: hydrate from drift FIRST, then revalidate):
+///   1. The on-device drift row ([liveInstalledTargetProvider]) — INSTANT
+///      first-frame Open if a `live` web row exists.
+///   2. The in-session optimistic URL ([webInstalledUrlOptimisticProvider]) if a
 ///      deploy/update happened this session — flips the button instantly.
-///   2. Otherwise the durable server list ([webSitesProvider]) joined by repo via
+///   3. Otherwise the durable server list ([webSitesProvider]) joined by repo via
 ///      `deployedSiteForRepo(repo)`, returning the URL only for a LIVE (not
 ///      expired) site so an expired record degrades to Install (PRD §3.2 row 4).
 ///
 /// While the server list is still loading (cold start) it falls back to the
-/// optimistic value (usually `null`), so the button shows Install until the fetch
-/// resolves, then flips to Open — no false "Open" on a failed/empty probe.
+/// drift value (or optimistic if none), so the button shows Open/Install instantly
+/// based on cache, then flips if revalidation differs.
 final webInstalledUrlProvider = Provider.family<String?, String>((ref, repo) {
+  // A2: FIRST — hydrate from drift (synchronous, first-frame instant).
+  final driftRow = ref.watch(liveInstalledTargetProvider(repo));
+  if (driftRow != null && driftRow.target == 'web') {
+    final driftUrl = driftRow.url;
+    if (driftUrl != null && driftUrl.isNotEmpty) {
+      return driftUrl;
+    }
+  }
+
+  // THEN — in-session optimistic URL.
   final optimistic = ref.watch(webInstalledUrlOptimisticProvider(repo));
   if (optimistic != null && optimistic.isNotEmpty) return optimistic;
 
+  // FINALLY — server list revalidation.
   final sites = ref.watch(webSitesProvider).maybeWhen(
         data: (list) => list,
         orElse: () => const <WebSiteRecord>[],

@@ -8,7 +8,7 @@
 
 <!-- TASKS_START -->
 - [x] A1 (dart): drift `installed_targets` table (account-scoped) + additive migration; upsert/read/expire; unit tests incl. isolation + legacy-DB migrate + expired-not-live. (PRD §2.A1)
-- [ ] A2 (dart): button hydrates from drift FIRST then revalidates; remove sole reliance on in-session optimistic provider; widget tests (Open present on first frame from drift; flips to Install on expired revalidate; apk mirror). (PRD §2.A2)
+- [x] A2 (dart): button hydrates from drift FIRST then revalidates; remove sole reliance on in-session optimistic provider; widget tests (Open present on first frame from drift; flips to Install on expired revalidate; apk mirror). (PRD §2.A2)
 - [ ] A3 (dart): drift row ⇒ repo treated installable immediately (detect never HIDES a known button); widget tests known vs unknown repo. (PRD §2.A3)
 - [ ] B3 (server): emit FCM `deploy_done/deploy_failed/build_done/build_failed` from deploy/build terminal state (best-effort, never block job); extend notify kinds; pytest incl. failing-POST-no-throw + isolation. (PRD §3.B3)
 - [ ] B1 (dart): "Run in background" button on web + apk sheets; `backgroundJobsProvider` + drift `background_jobs` persistence; widget test. (PRD §3.B1)
