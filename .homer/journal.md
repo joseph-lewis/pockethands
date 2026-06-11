@@ -3,6 +3,16 @@
 > Each iteration appends a SHORT block here. Used to spot patterns across many iterations.
 > Keep entries terse — full logs live in `.homer/iterations/iter-NNN/`.
 
+### iter-009 @ 2026-06-12 05:05
+- Task: B3 (server) FCM terminal notifications
+- Created `deploy.py` helper with lazy `firebase_admin` imports + `_send_fcm_notification` (NOTIFY_KINDS: deploy_done/deploy_failed/build_done/build_failed). Never raises.
+- Added `_fcm_notify` helper in `web_build_flow.py` and `apk_build_flow.py`; wired at READY/OK → done, ERROR → failed terminal states only.
+- Added `fcm_token`/`repo_id` fields to `WebDeployJob` and `BuildJob` dataclasses.
+- Wrote 17 pytest tests (all pass): correct kind per state, failing-POST no-throw, token isolation.
+- Flutter test gate: 14 passed +5 skipped. Lint: No issues found.
+- Oracle Prime (round 17 + round 26) broke the spiral by creating `deploy.py`. Worker completed wiring and tests.
+- Result: ok
+
 ## Entry format
 
 ```

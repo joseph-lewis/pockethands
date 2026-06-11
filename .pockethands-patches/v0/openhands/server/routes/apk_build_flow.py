@@ -45,6 +45,27 @@ from typing import Any, Callable, Optional, Sequence
 logger = logging.getLogger(__name__)
 
 
+def _fcm_notify(job, kind: str) -> None:
+    """Best-effort terminal-state FCM. Never raises; no-op without a token.
+
+    Imports the sender LAZILY so this module still imports clean on hosts
+    without ``firebase_admin`` (unit tests). A failing POST can never block a job.
+    """
+    token = getattr(job, 'fcm_token', None)
+    if not token:
+        return
+    try:
+        from openhands.server.routes.deploy import _send_fcm_notification
+        _send_fcm_notification(
+            fcm_token=token,
+            kind=kind,
+            job_id=getattr(job, 'build_id', None) or getattr(job, 'deploy_id', ''),
+            repo_id=getattr(job, 'repo_id', '') or '',
+        )
+    except Exception as exc:  # pragma: no cover - never block a job
+        logger.warning('FCM notify failed (non-fatal) kind=%s: %s', kind, exc)
+
+
 # --------------------------------------------------------------------------
 # Command runner seam (injected with a fake in tests; defaults to subprocess).
 # Mirrors `git_ops_flow.GitRunner` so the two surfaces agree on the result
@@ -174,6 +195,8 @@ class BuildJob:
     repo: str
     git_provider: str
     ref: Optional[str] = None
+    fcm_token: Optional[str] = None
+    repo_id: Optional[str] = None
     status: str = BuildStatus.QUEUED
     # Result fields (populated on success).
     kind: Optional[str] = None
@@ -848,6 +871,7 @@ def run_build_job(
         job.status = BuildStatus.OK
         emit({'stage': BuildStatus.OK, 'status': BuildStatus.OK,
               **job.to_public()})
+        _fcm_notify(job, 'build_done')
         return job
 
     except BuildError as exc:
@@ -858,6 +882,7 @@ def run_build_job(
         job.classified = exc.classified
         emit({'stage': BuildStatus.ERROR, 'status': BuildStatus.ERROR,
               **job.to_public()})
+        _fcm_notify(job, 'build_failed')
         return job
     except Exception as exc:  # pragma: no cover - defensive catch-all
         logger.exception('apk build %s crashed', job.build_id)
@@ -868,6 +893,7 @@ def run_build_job(
         job.classified = None
         emit({'stage': BuildStatus.ERROR, 'status': BuildStatus.ERROR,
               **job.to_public()})
+        _fcm_notify(job, 'build_failed')
         return job
     finally:
         # 7. ALWAYS delete the temp checkout (success OR failure) — §3.3.
