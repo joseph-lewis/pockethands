@@ -2489,6 +2489,18 @@ class _ComposerState extends ConsumerState<Composer> {
     final agent = LocalAskAgent(engine: engine, tools: tools);
     final result = await agent.ask(repoKey, text);
 
+    // Ensure the local conversation row exists before appending turns (D3.3).
+    // For a NEW local chat the row is absent, so appendTurn would persist
+    // events with no parent metadata (missing repoKey/modelId, invisible in the
+    // chat list). startConversation is an idempotent upsert: it creates the row
+    // for a new chat and preserves createdAt for an existing one.
+    await repo.startConversation(
+      accountId: accountId,
+      id: conversationId,
+      repoKey: repoKey,
+      modelId: modelId,
+    );
+
     // Persist user and assistant turns.
     final now = DateTime.now();
     final userSeq = now.millisecondsSinceEpoch;
