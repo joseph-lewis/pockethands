@@ -215,7 +215,15 @@ export function projectLabel(
   cwd: string,
 ): string | undefined {
   const label = repo?.repo_label?.trim();
-  if (label) return label;
+  // The user wants the plain project/folder name (e.g. "alerc8"), not the
+  // `owner/repo` form. `repo_label` from a git origin is `owner/repo`, and the
+  // `local:` fallback already strips the prefix in deriveRepoIdentity — so take
+  // the LAST path segment as the display name. Guard against a trailing slash.
+  if (label) {
+    const lastSeg = label.replace(/\/+$/, "").split("/").pop()?.trim();
+    if (lastSeg) return lastSeg;
+    return label;
+  }
   // Fall back to the cwd basename — but SKIP tool/config dot-dirs. The stop hook
   // can run with a cwd inside `.cursor` (or `.git`, `.vscode`, …), whose basename
   // would otherwise become the project name and render as "Cursor · .cursor"
@@ -231,6 +239,68 @@ export function projectLabel(
     dir = parent;
   }
   return undefined;
+}
+
+/**
+ * The project root the stop hook should reason about. Cursor (and Claude) run
+ * stop hooks with `process.cwd()` set to the IDE's hook/config dir (e.g.
+ * `~/.cursor`), NOT the user's open project — so deriving the repo from the bare
+ * cwd yields ".cursor" instead of the real repo (the bug in the 2026-06-12
+ * screenshot). The hook stdin, however, carries the real workspace root. Prefer
+ * it (mirrors what `@trygocode/sync` already does), falling back to the cwd only
+ * when the stdin omits it.
+ *
+ * Accepts the same field spellings sync consumes:
+ * `workspace_path` / `workspaceRoots[0]` / `workspace_roots[0]` / `cwd` /
+ * `workspaceFolders[0].path|uri`. Returns undefined when nothing usable is
+ * present, so the caller keeps the process cwd.
+ */
+export function workspaceRootFromHookStdin(
+  hookStdin: string | undefined,
+): string | undefined {
+  if (!hookStdin || hookStdin.trim() === "") return undefined;
+  let p: Record<string, unknown>;
+  try {
+    p = JSON.parse(hookStdin) as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+  const str = (v: unknown): string | undefined =>
+    typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
+  const firstOf = (v: unknown): string | undefined => {
+    if (Array.isArray(v) && v.length > 0) {
+      const f = v[0];
+      if (typeof f === "string") return str(f);
+      if (f && typeof f === "object") {
+        const o = f as Record<string, unknown>;
+        // VS Code/Cursor sometimes use {path} or {uri: "file:///…"}.
+        return str(o.path) ?? str(o.fsPath) ?? fromFileUri(str(o.uri));
+      }
+    }
+    return undefined;
+  };
+  return (
+    str(p.workspace_path) ??
+    str(p.workspacePath) ??
+    firstOf(p.workspaceRoots) ??
+    firstOf(p.workspace_roots) ??
+    firstOf(p.workspaceFolders) ??
+    str(p.cwd) ??
+    undefined
+  );
+}
+
+/** Convert a `file:///abs/path` URI to a plain path; passthrough otherwise. */
+function fromFileUri(uri: string | undefined): string | undefined {
+  if (!uri) return undefined;
+  if (uri.startsWith("file://")) {
+    try {
+      return decodeURIComponent(new URL(uri).pathname) || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return uri;
 }
 
 /**
@@ -373,6 +443,11 @@ export async function chatTitleFromHookStdin(
       return assigned;
     }
   }
+  // Synthesis fallback (no IDE-assigned title): name the chat after the LAST
+  // user prompt — the one that JUST finished — not the first prompt of the
+  // conversation. This reminds the user where they left off (per 2026-06-12
+  // request). We keep the last good title and return it after the full scan.
+  let lastTitle: string | undefined;
   for (const line of raw.split("\n")) {
     const t = line.trim();
     if (!t) continue;
@@ -405,6 +480,7 @@ export async function chatTitleFromHookStdin(
     content = content
       .replace(/<timestamp(?:\s[^>]*)?>[\s\S]*?<\/timestamp>/gi, "")
       .replace(/<image_files(?:\s[^>]*)?>[\s\S]*?<\/image_files>/gi, "")
+      .replace(/<open_and_recently_viewed_files(?:\s[^>]*)?>[\s\S]*?<\/open_and_recently_viewed_files>/gi, "")
       .replace(/\[Image\](?!\()\s*/g, "")
       .replace(/<\/?user_query(?:\s[^>]*)?>/gi, "");
     const firstLine = content
@@ -415,9 +491,9 @@ export async function chatTitleFromHookStdin(
     let title = firstLine.replace(/^[#>\-*+\s]+/, "").replace(/[*_`]+/g, "").trim();
     if (title === "") continue;
     if (title.length > 80) title = title.slice(0, 79).trimEnd() + "…";
-    return title;
+    lastTitle = title; // keep scanning → LAST user prompt wins
   }
-  return undefined;
+  return lastTitle;
 }
 
 /**
@@ -460,7 +536,12 @@ export function autopilotOwnsTurn(env: NodeJS.ProcessEnv = process.env): boolean
  */
 export async function onStop(opts: OnStopOptions = {}): Promise<OnStopResult> {
   const source = opts.source ?? "unknown";
-  const cwd = opts.cwd ?? process.cwd();
+  // Effective project root: prefer the workspace the hook stdin names (Cursor &
+  // Claude run hooks from the IDE's config dir, so process.cwd() is e.g.
+  // `~/.cursor` — using it makes the project show as ".cursor"). An explicit
+  // --cwd flag still wins (tests / manual invocations). Falls back to cwd.
+  const rawCwd = opts.cwd ?? process.cwd();
+  const cwd = opts.cwd ?? workspaceRootFromHookStdin(opts.hookStdin) ?? rawCwd;
   const deriveRepo = opts.deriveRepo ?? deriveRepoIdentity;
   const resolveSettings = opts.resolveSettings ?? resolveNotifySettings;
 

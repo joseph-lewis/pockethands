@@ -11,6 +11,7 @@ import {
   deriveIdeChatId,
   ideChatIdFromHookStdin,
   chatTitleFromHookStdin,
+  workspaceRootFromHookStdin,
 } from "../src/on_stop.js";
 
 // Re-implementation of gocode-sync's deriveExternalChatId — the deep-link id
@@ -103,17 +104,42 @@ test("chatTitleFromHookStdin: prefers Claude's LAST ai-title over first-user-lin
   assert.equal(title, "Stripe webhook retry handling");
 });
 
-test("chatTitleFromHookStdin: no ai-title (Cursor) → falls back to first user line", async () => {
+test("chatTitleFromHookStdin: no ai-title (Cursor) → uses the LAST user prompt, not the first", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "gcnotify-"));
   const file = path.join(dir, "t.jsonl");
   // Cursor agent transcripts carry only role/message — no ai-title record.
+  // The notification should name the chat after the prompt that JUST finished
+  // (the LAST user turn), so it reminds the user where they left off.
   const lines = [
     JSON.stringify({ role: "user", content: "Add a dark mode toggle" }),
+    JSON.stringify({ role: "assistant", content: "done" }),
+    JSON.stringify({ role: "user", content: "Now fix the broken login redirect" }),
     JSON.stringify({ role: "assistant", content: "ok" }),
   ].join("\n");
   await fs.writeFile(file, lines);
   const title = await chatTitleFromHookStdin(JSON.stringify({ transcript_path: file }));
-  assert.equal(title, "Add a dark mode toggle");
+  assert.equal(title, "Now fix the broken login redirect");
+});
+
+test("workspaceRootFromHookStdin: prefers workspace_path / roots over cwd", () => {
+  assert.equal(
+    workspaceRootFromHookStdin(JSON.stringify({ workspace_path: "/Users/me/src/alerc8", cwd: "/Users/me/.cursor" })),
+    "/Users/me/src/alerc8",
+  );
+  assert.equal(
+    workspaceRootFromHookStdin(JSON.stringify({ workspaceRoots: ["/Users/me/src/alerc8"] })),
+    "/Users/me/src/alerc8",
+  );
+  assert.equal(
+    workspaceRootFromHookStdin(JSON.stringify({ workspaceFolders: [{ uri: "file:///Users/me/src/alerc8" }] })),
+    "/Users/me/src/alerc8",
+  );
+  // cwd is the last resort (still better than process.cwd() inside .cursor).
+  assert.equal(workspaceRootFromHookStdin(JSON.stringify({ cwd: "/Users/me/src/alerc8" })), "/Users/me/src/alerc8");
+  // No usable field → undefined (caller keeps process cwd).
+  assert.equal(workspaceRootFromHookStdin(JSON.stringify({})), undefined);
+  assert.equal(workspaceRootFromHookStdin(undefined), undefined);
+  assert.equal(workspaceRootFromHookStdin("not json"), undefined);
 });
 
 test("chatTitleFromHookStdin: missing/garbage → undefined", async () => {

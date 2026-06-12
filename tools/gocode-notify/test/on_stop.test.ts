@@ -83,7 +83,7 @@ test("auto-push ON → push flow owns the notification; plain send never fires",
   assert.equal(pushCalls.length, 1, "push flow ran once");
   assert.equal(sendCalls.length, 0, "plain send suppressed when auto-push owns the turn");
   // The dispatcher forwards identity + per-turn key to the push flow.
-  assert.equal(pushCalls[0].project, "owner/repo");
+  assert.equal(pushCalls[0].project, "repo");
   assert.equal(pushCalls[0].dedupeKey, "cursor-stop");
   assert.equal(pushCalls[0].source, "cursor");
   // And the resolved settings are passed down (auto-push enabled slice).
@@ -115,7 +115,7 @@ test("auto-push OFF → exactly one plain `finished` send; push never runs", asy
   assert.deepEqual(sendCalls[0], {
     kind: "finished",
     source: "claude_code",
-    project: "owner/repo",
+    project: "repo",
     dedupe_key: "sess-stop",
   });
 });
@@ -210,8 +210,9 @@ test("dispatcher never throws — a thrown resolveSettings degrades to a no-op",
 
 // ── T-N4: project label always carries a name (cwd-basename fallback) ───────────
 
-test("projectLabel prefers a non-empty repo_label over the cwd basename", () => {
-  assert.equal(projectLabel(REPO, "/tmp/some-dir"), "owner/repo");
+test("projectLabel prefers the repo NAME (last segment) over the cwd basename", () => {
+  // repo_label is `owner/repo`; the phone shows just the project/folder name.
+  assert.equal(projectLabel(REPO, "/tmp/some-dir"), "repo");
 });
 
 test("projectLabel falls back to the cwd basename when repo is undefined", () => {
