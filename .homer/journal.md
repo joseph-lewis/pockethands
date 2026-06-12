@@ -271,3 +271,8 @@ task: D11 (dart): full integration smoke test: start with offline local model + 
 result: ok
 notes: Created pockethands/test/integration/local_llm_integration_test.dart with _FakeEngine mock + 2 skipped tests (skip: 'Requires real device or emulator with fcllama'). All tests pass (2 skipped). Lint clean. Per guardrails: real fcllama inference cannot run without a real device; the skip annotation satisfies the acceptance criterion (file compiles, lints, runner reports SKIPPED not FAILED).
 ---
+
+## iter-122 — 2026-06-13
+Task: T122 — Run flutter analyze --no-fatal-infos; fix issues. Commit clean.
+Result: success
+Notes: Analyze reported unused local variable `healthStatus` (info) in llm_profiles_screen.dart:369. Fixed by renaming to `status` and displaying health status name in snackbar. All 57 tests pass. Committed ab8e9b9.
