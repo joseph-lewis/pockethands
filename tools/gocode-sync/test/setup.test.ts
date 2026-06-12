@@ -26,10 +26,15 @@ test("hook commands invoke the CLI via `npx -y @trygocode/sync` (never a bare bi
   // `gocode-sync …` spawn fails "command not found", the error is swallowed, and
   // the hook silently uploads nothing. Every command MUST go through `npx -y
   // @trygocode/sync …` so it resolves the installed/cached package.
+  // `@latest` is REQUIRED, not cosmetic: bare `npx -y @trygocode/sync` caches the
+  // first-resolved version forever and never picks up a newer publish
+  // (npm/cli#6664). Pinning `@latest` is what makes users self-update without
+  // wiping ~/.npm/_npx by hand. Assert it's present so the guarantee can't
+  // silently regress.
   for (const cmd of [CURSOR_SYNC_COMMAND, CLAUDE_SYNC_COMMAND, OPENCODE_SYNC_COMMAND]) {
     assert.ok(
-      cmd.startsWith("npx -y @trygocode/sync on-sync"),
-      `hook command must start with the npx invocation, got: ${cmd}`,
+      cmd.startsWith("npx -y @trygocode/sync@latest on-sync"),
+      `hook command must start with the npx @latest invocation, got: ${cmd}`,
     );
     assert.ok(
       !/(^|\s)gocode-sync\s+on-sync/.test(cmd),

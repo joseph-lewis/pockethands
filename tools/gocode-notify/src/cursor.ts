@@ -59,8 +59,16 @@ export const MCP_SERVER_ENTRY = {
  * both old and new commands contain the {@link HOOK_MARKERS} tokens, so an old
  * install still upgrades idempotently and uninstalls cleanly (PRD §2.2).
  */
+// `@latest` is REQUIRED, not cosmetic: bare `npx -y @trygocode/notify` caches the
+// first-resolved version FOREVER and never picks up a newer publish (documented
+// npx behaviour — npm/cli#6664; the whole `clear-npx-cache` package exists for
+// this). Without `@latest`, a user who installed an old version would keep
+// running it after we ship a fix, with no way to update short of wiping
+// ~/.npm/_npx by hand. Pinning `@latest` forces npx to resolve the newest
+// version on every turn, so users self-update seamlessly. (Matchers below key on
+// the `@trygocode/notify` substring, which `@latest` preserves.)
 export const CURSOR_STOP_COMMAND =
-  "npx -y @trygocode/notify on-stop --source cursor --dedupe-key cursor-stop || true";
+  "npx -y @trygocode/notify@latest on-stop --source cursor --dedupe-key cursor-stop || true";
 
 /**
  * Substrings that together identify a `stop` hook entry as OURS. Used for

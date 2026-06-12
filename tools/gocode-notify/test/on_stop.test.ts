@@ -313,13 +313,18 @@ test("the installed Cursor/Claude stop command calls on-stop via npx", () => {
   // bare binary): IDE hooks spawn from a detached child that doesn't inherit a
   // login PATH, so a bare `gocode-notify …` fails "command not found" and the
   // ping is silently lost. (Fixed 2026-06-04, mirrors @trygocode/sync.)
-  assert.match(CURSOR_STOP_COMMAND, /^npx -y @trygocode\/notify on-stop --source cursor/);
+  // `@latest` is REQUIRED (not cosmetic): bare `npx -y @trygocode/notify` caches
+  // the first-resolved version forever and never picks up a newer publish
+  // (npm/cli#6664). Pinning `@latest` is what makes users self-update without
+  // ever clearing their npx cache by hand. Assert it's present on every hook so
+  // the guarantee can't silently regress.
+  assert.match(CURSOR_STOP_COMMAND, /^npx -y @trygocode\/notify@latest on-stop --source cursor/);
   assert.match(CURSOR_STOP_COMMAND, /--dedupe-key cursor-stop/);
   assert.ok(CURSOR_STOP_COMMAND.endsWith("|| true"));
-  assert.match(CLAUDE_HOOK_COMMANDS.Stop, /^npx -y @trygocode\/notify on-stop --source claude_code/);
+  assert.match(CLAUDE_HOOK_COMMANDS.Stop, /^npx -y @trygocode\/notify@latest on-stop --source claude_code/);
   assert.ok(CLAUDE_HOOK_COMMANDS.Stop.endsWith("|| true"));
-  // Non-turn-completion events stay on the plain send (also via npx).
-  assert.match(CLAUDE_HOOK_COMMANDS.Notification, /^npx -y @trygocode\/notify send --kind awaiting_input/);
+  // Non-turn-completion events stay on the plain send (also via npx, also @latest).
+  assert.match(CLAUDE_HOOK_COMMANDS.Notification, /^npx -y @trygocode\/notify@latest send --kind awaiting_input/);
   // SubagentStop is intentionally NOT registered — a notify fires only when the
   // MAIN agent finishes, never per internal subagent.
   assert.equal(CLAUDE_HOOK_COMMANDS.SubagentStop, undefined);

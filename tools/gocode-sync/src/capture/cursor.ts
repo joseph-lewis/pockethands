@@ -42,6 +42,16 @@ export interface CursorHookPayload {
   /** Workspace root. */
   workspace_path?: string;
   workspaceRoots?: string[];
+  /**
+   * Cursor's REAL stop-hook field (per cursor.com/docs/hooks): the workspace
+   * root list is delivered as snake_case `workspace_roots`, NOT camelCase
+   * `workspaceRoots` nor `workspace_path`. Missing this meant we fell through to
+   * `process.cwd()` (= ~/.cursor when Cursor runs the hook from its config dir),
+   * so the synced chat's workspace/repo_label became ".cursor" AND the deep-link
+   * external_chat_id (which hashes the workspace) was wrong → "Chat not found"
+   * on tap. Read it first. (2026-06-12 fix; mirrors @trygocode/notify.)
+   */
+  workspace_roots?: string[];
   cwd?: string;
   /** Optional conversation title. */
   title?: string;
@@ -236,6 +246,10 @@ export async function captureCursor(
 
   const workspace = firstString(
     payload.workspace_path,
+    // Cursor's REAL field is snake_case `workspace_roots` (see type doc above).
+    // Read both spellings so we work across Cursor versions; `workspace_roots`
+    // is what current Cursor actually sends.
+    payload.workspace_roots?.[0],
     payload.workspaceRoots?.[0],
     payload.cwd,
     fallbackCwd,

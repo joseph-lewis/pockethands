@@ -95,6 +95,32 @@ test("captureCursor reads from the hook payload (legacy inline shape)", async ()
   assert.equal(await captureCursor({ conversation_id: "c" }), null);
 });
 
+// 2026-06-12 fix: Cursor's REAL stop-hook field is snake_case `workspace_roots`
+// (per cursor.com/docs/hooks), NOT `workspace_path`/`workspaceRoots`. Before this,
+// captureCursor fell through to process.cwd() (= ~/.cursor when Cursor runs the
+// hook), so the synced chat's workspace_path/repo_label became ".cursor" AND its
+// external_chat_id (which hashes the workspace) didn't match the notify deep-link
+// id → "Chat not found" on tap. Pin that `workspace_roots` is read, and that the
+// fallback cwd is IGNORED when it's present.
+test("captureCursor resolves Cursor's REAL workspace_roots (not the ~/.cursor fallback cwd)", async () => {
+  const ok = await captureCursor(
+    {
+      conversation_id: "conv-ws-roots",
+      // The exact field Cursor sends — and DELIBERATELY no workspace_path.
+      workspace_roots: ["/work/realproject"],
+      messages: [{ role: "user", content: "hello" }],
+    } as never,
+    "/Users/bigsms/.cursor", // fallbackCwd = the buggy cwd; must be ignored.
+  );
+  assert.ok(ok);
+  // workspace_path is path.resolve'd from workspace_roots[0], NOT ~/.cursor.
+  assert.equal(ok!.workspace_path, path.resolve("/work/realproject"));
+  assert.ok(
+    !ok!.workspace_path.includes(".cursor"),
+    `synced workspace must not be the ~/.cursor fallback, got ${ok!.workspace_path}`,
+  );
+});
+
 test("captureCursor reads a Cursor 3.x transcript_path JSONL file", async () => {
   // Cursor 3.x stop-hook payload carries a transcript_path (no inline messages).
   // Each JSONL line: { role, message: { content: [ {type:"text",text} ] } }.

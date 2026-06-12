@@ -114,10 +114,12 @@ test("fresh install writes the mcp entry (OpenCode shape) and the session.idle p
   // lost — exactly the bug fixed in @trygocode/sync. The literal string
   // `gocode-notify` still appears in the file HEADER (managed-by comment), so we
   // assert specifically on the COMMAND, not the whole file.
+  // `@latest` REQUIRED so the plugin self-updates (bare npx caches forever —
+  // npm/cli#6664).
   assert.match(
     OPENCODE_STOP_COMMAND,
-    /^npx -y @trygocode\/notify on-stop --source opencode/,
-    "OpenCode plugin must call the CLI via npx, not a bare binary",
+    /^npx -y @trygocode\/notify@latest on-stop --source opencode/,
+    "OpenCode plugin must call the CLI via npx @latest, not a bare/unpinned binary",
   );
   assert.ok(
     !/(^|\s)gocode-notify\s/.test(OPENCODE_STOP_COMMAND),

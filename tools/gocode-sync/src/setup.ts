@@ -39,17 +39,26 @@ export const MCP_SERVER_ENTRY = {
 // installed/ cached package (or fetches it once) so the hook actually runs.
 // Verified empirically 2026-06-04 on a Mac with creds but no global bin.
 
+// `@latest` is REQUIRED on every command below, not cosmetic: bare
+// `npx -y @trygocode/sync` caches the first-resolved version FOREVER and never
+// picks up a newer publish (documented npx behaviour — npm/cli#6664; the whole
+// `clear-npx-cache` package exists for this). Without it, a user on an old
+// version keeps running it after we ship a fix, with no remedy short of wiping
+// ~/.npm/_npx by hand. `@latest` forces npx to resolve the newest version each
+// run so users self-update seamlessly. Markers below key on the `@trygocode/sync`
+// substring, which `@latest` preserves, so detection/uninstall still match.
+
 /** Cursor stop-hook command: pass the hook payload on stdin to on-sync. */
 export const CURSOR_SYNC_COMMAND =
-  "npx -y @trygocode/sync on-sync --source cursor --stdin || true";
+  "npx -y @trygocode/sync@latest on-sync --source cursor --stdin || true";
 
 /** Claude Stop-hook command: session id + transcript path come from env/stdin. */
 export const CLAUDE_SYNC_COMMAND =
-  'npx -y @trygocode/sync on-sync --source claude_code --session "$CLAUDE_SESSION_ID" --stdin || true';
+  'npx -y @trygocode/sync@latest on-sync --source claude_code --session "$CLAUDE_SESSION_ID" --stdin || true';
 
 /** OpenCode plugin's shell-out: the current session's messages arrive on stdin. */
 export const OPENCODE_SYNC_COMMAND =
-  "npx -y @trygocode/sync on-sync --source opencode --stdin || true";
+  "npx -y @trygocode/sync@latest on-sync --source opencode --stdin || true";
 
 // Markers identify OUR entries for idempotent merge + surgical uninstall. Both
 // strings in a tuple must be present. We key on `@trygocode/sync` (the package

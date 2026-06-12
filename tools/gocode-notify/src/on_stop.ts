@@ -367,12 +367,24 @@ export function ideChatIdFromHookStdin(
     sessionFromPath,
   );
   if (!ideSessionId) return undefined;
-  const workspacePath = str(
-    p.workspace_path,
-    Array.isArray(p.workspaceRoots) ? (p.workspaceRoots[0] as string) : undefined,
-    p.cwd,
-    cwd,
-  );
+  // CRITICAL parity: the deep-link id hashes the workspace, and gocode-sync hashes
+  // the SAME workspace when it stores the chat — they MUST agree or a tapped push
+  // hits "Chat not found". gocode-sync resolves the workspace from Cursor's REAL
+  // field `workspace_roots` (snake_case), so we MUST read it here too. Reuse
+  // workspaceRootFromHookStdin (which already prefers workspace_roots and every
+  // spelling) so the two packages can never drift. Fall back to camelCase / cwd
+  // for older Cursor builds, then the process cwd.
+  const workspacePath =
+    workspaceRootFromHookStdin(hookStdin) ??
+    str(
+      p.workspace_path,
+      Array.isArray((p as Record<string, unknown>).workspace_roots)
+        ? ((p as Record<string, unknown>).workspace_roots as string[])[0]
+        : undefined,
+      Array.isArray(p.workspaceRoots) ? (p.workspaceRoots[0] as string) : undefined,
+      p.cwd,
+      cwd,
+    );
   if (!workspacePath) return undefined;
   // The capture side stores `source: "cursor" | "claude_code"`; the hook passes
   // `--source cursor|claude_code`, so they already match. Normalise just in case.

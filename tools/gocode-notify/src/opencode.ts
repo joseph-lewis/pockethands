@@ -77,8 +77,11 @@ export const OPENCODE_MCP_ENTRY = {
  * Claude/Cursor. Ends in `|| true` so a failure can never block the session, and
  * carries a `--dedupe-key` so overlapping triggers coalesce server-side.
  */
+// `@latest` is REQUIRED: bare `npx -y @trygocode/notify` caches the first
+// resolved version forever and never auto-updates (npm/cli#6664). Pinning
+// `@latest` makes the hook always fetch the newest publish so users self-update.
 export const OPENCODE_STOP_COMMAND =
-  "npx -y @trygocode/notify on-stop --source opencode --dedupe-key opencode-idle || true";
+  "npx -y @trygocode/notify@latest on-stop --source opencode --dedupe-key opencode-idle || true";
 
 /**
  * Substrings that together identify our plugin file as OURS. Used to keep

@@ -66,10 +66,15 @@ export const MCP_SERVER_ENTRY = {
  * We intentionally register ONLY `Stop` + `Notification`. `SubagentStop` is NOT
  * here on purpose — see {@link SUBAGENT_STOP_EVENT}.
  */
+// `@latest` is REQUIRED: bare `npx -y @trygocode/notify` caches the
+// first-resolved version forever and never auto-updates (npm/cli#6664). Pinning
+// `@latest` makes every hook fire the newest published version, so users get our
+// fixes without ever clearing their npx cache by hand. Matchers below key on the
+// `@trygocode/notify` substring, which `@latest` preserves.
 export const CLAUDE_HOOK_COMMANDS: Readonly<Record<string, string>> = {
-  Stop: 'npx -y @trygocode/notify on-stop --source claude_code --dedupe-key "$CLAUDE_SESSION_ID-stop" || true',
+  Stop: 'npx -y @trygocode/notify@latest on-stop --source claude_code --dedupe-key "$CLAUDE_SESSION_ID-stop" || true',
   Notification:
-    'npx -y @trygocode/notify send --kind awaiting_input --source claude_code --title "Agent needs you" --dedupe-key "$CLAUDE_SESSION_ID-notify" || true',
+    'npx -y @trygocode/notify@latest send --kind awaiting_input --source claude_code --title "Agent needs you" --dedupe-key "$CLAUDE_SESSION_ID-notify" || true',
 };
 
 /**
