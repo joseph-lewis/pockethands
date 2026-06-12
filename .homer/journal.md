@@ -246,3 +246,8 @@ Task: T44 — Write LOCAL_LLM_OFFLINE_FEATURE.md documentation
 Result: ok
 Commit: homer(iter-085): write LOCAL_LLM_OFFLINE_FEATURE.md documentation (T44)
 Notes: Created 179-line doc covering architecture diagram, key files/classes table, settings keys, offline fallback flows (local LLM chat, offline continuation, IDE chat list/detail), Drift schema, known limitations, and test gates. flutter analyze: zero issues; 75 tests passed.
+
+## iter-087 — 2026-06-12
+**Task:** T43 — Write /docs summary for Local-LLM-offline feature
+**Result:** ok
+**Notes:** Created pockethands/docs/LOCAL_LLM_OFFLINE_SUPPORT.md (133 lines) covering architecture decisions (discovery, streaming, offline queue, Drift tables, profile persistence), key files table, how-to-extend guide, and test coverage. Lint gate: no error-level issues. Test gate: ide_chat_cache_test passed.
