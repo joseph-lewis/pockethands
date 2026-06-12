@@ -223,3 +223,10 @@ Result: ok
 **Task:** Confirm misc offline break points handled (PRD §0.8) — model-badge fallback, branch picker disable, image guard snackbar, warm-on-open early-return
 **Result:** ok
 **Notes:** All four §0.8 break points verified in existing code: model_badge.dart shows 'Local' chip offline; branch_picker_widget.dart disables switching with tooltip; conversation_screen.dart blocks image sends with snackbar; sandbox_warmup_controller.dart early-returns when offline/local. offline_break_points_test.dart: 4/4 tests pass. flutter analyze: 0 issues.
+
+## iter-078 — 2026-06-12T17:37:33Z
+**Task:** Confirm `chat_screen.dart::_send()` actually branches on `resolveChatLane(...)` and calls `LocalAskAgent.ask()` + persists the turn via `LocalChatRepository.appendTurn()` for `ChatLane.local`.
+**Result:** ok
+**Tests:** pass (local_chat_persistence_test + local_ask_agent_test: 19/19). Scoped analyze: no issues.
+**Lint:** pass (no issues on chat_screen.dart, local_ask_agent.dart, local_chat_repository.dart).
+**Notes:** Verified directly in `chat_screen.dart:2428-2432`: `_send()` reads `resolveChatLane(selProfile, localModelEnabled: localOn)`, branches to `_sendLocalTurn()` for `ChatLane.local`, bypassing server agent/autopilot path. `_sendLocalTurn()` calls `repo.appendTurn()` for user turn, `LocalAskAgent.ask()` for inference, and `repo.appendTurn()` for assistant turn. Duplicate of iter-033 confirm (post-loop REOPEN block).
