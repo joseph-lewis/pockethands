@@ -286,3 +286,9 @@ Notes: Analyze reported unused local variable `healthStatus` (info) in llm_profi
 Task: D3.7 — Regression sweep (flutter analyze + flutter test test/)
 Result: ok
 Notes: flutter analyze: no issues. flutter test test/: 60 tests passed (cascade_fallback, llm_profile_repository, local_ask_agent, local_model_catalog, read_only_tools, resolve_chat_lane, offline_continuation, llm_profiles). No regressions found. Stashed a dirty guardrails.md from prior iter at start (auto-stash).
+
+## iter-150 — 2026-06-13
+
+Task: T43 — Unit-test compactLocalSystemPrompt(): add compact_local_system_prompt_test.dart
+Result: ok
+Notes: Created test/features/local_models/compact_local_system_prompt_test.dart with 7 tests covering all 3 ModelToolSupport variants (full/basic/weak), length constraints (full/basic <= 300 chars, weak <= 150 chars), tool listing presence/absence, full==basic same-case-branch assertion, and projectName in output. 8/8 tests pass. Tracker T43 checked.
