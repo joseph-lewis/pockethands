@@ -216,3 +216,13 @@ When adding new Dart 3.8 syntax (null-aware elements `?expr`) in Homer runs, not
   - Confirm the NEW-chat path skips the history summary but still includes the compact prompt + project files (look at `LocalAskAgent.ask` / `resume_compaction_builder.dart` — empty history => no summary head).
   - Confirm the full server system prompt/tools are NOT injected on the local lane.
 - **Then:** run ONLY the configured `commands.test`/`commands.lint` gates (do NOT run the full `flutter test` suite), flip tracker.md:41 `- [ ]`->`- [x]`, commit `homer(iter-038): confirm local lane compact-prompt + compaction + project-files (PRD §1)`, journal it, exit `HOMER_ITER_OK`. Do NOT edit any `.dart` files — if a grep shows a piece is genuinely MISSING, then (and only then) reopen as a code task.
+
+### 2026-06-12 LESSON (Oracle Prime, round 6) — tracker.md:45 (PRD §0.7) is a CONFIRM-BY-READING task; do NOT re-read prd.md in a loop
+- **Trigger:** worker called `read_file` on `.homer/prd.md` 3× in a row without progress, and earlier wasted turns on `model_download_service.dart` (WRONG PATH — does not exist).
+- **Root cause:** the first-unchecked box (tracker.md:45, "Confirm 'Continue in GoCode' can target a local model and persists the seed") is a verify-by-grep task like iter-035/038, NOT a code task. The PRD facts were already resolved; re-reading prd.md added nothing.
+- **Correct approach for tracker.md:45 — do these greps, do NOT write production code:**
+  - File is `lib/features/ide_chats/continue_in_gocode.dart` (NOT `services/model_download_service.dart`). It EXISTS.
+  - `grep -n 'PendingIdeSeed\|pendingIdeSeedProvider\|buildIdeSeedMessage\|repoFullName\|seed' lib/features/ide_chats/continue_in_gocode.dart` -> confirm the seed is staged + tied to repo + consumed by NewChatScreen.
+  - Confirm the seed can target a local model: trace `pendingIdeSeedProvider` consumer (NewChatScreen) -> confirm it routes through the local lane when a local profile is active/offline (grep NewChatScreen for the local-routing branch already wired in T06).
+  - The seed is transient (one-shot StateProvider, NOT persisted across restart by design — per the file's own doc comment line 46). "Persists the seed" in PRD §0.7 means it survives the hop into NewChatScreen, which the `repoFullName`-match gate already guarantees.
+- **Then:** run ONLY `commands.test`/`commands.lint`, flip tracker.md:45 `- [ ]`->`- [x]`, commit `homer(iter-NNN): confirm Continue-in-GoCode targets local model + seed persists (PRD §0.7)`, journal it, exit `HOMER_ITER_OK`. Do NOT edit `.dart` files unless a grep shows a piece is genuinely MISSING.
