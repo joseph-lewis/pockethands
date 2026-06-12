@@ -340,6 +340,39 @@ export async function chatTitleFromHookStdin(
   } catch {
     return undefined;
   }
+  // Prefer the IDE's OWN assigned chat name when the transcript carries one, so
+  // the push names the chat exactly as the user sees it in the sidebar (rather
+  // than a synthesized first-line title). Verified empirically (2026-06-12):
+  //   - Claude Code writes `{"type":"ai-title","aiTitle":"<sidebar name>"}`
+  //     records, refined over the chat's life — so take the LAST one.
+  //   - Cursor agent transcripts carry NO title record (only role/message), so
+  //     this scan no-ops for Cursor and we fall through to synthesis below.
+  // Defensive: also accept a legacy Claude `{"type":"summary","summary":"…"}`
+  // record so an older/newer format degrades gracefully instead of throwing.
+  {
+    let assigned: string | undefined;
+    for (const line of raw.split("\n")) {
+      const t = line.trim();
+      if (!t || (!t.includes("ai-title") && !t.includes("summary"))) continue;
+      let rec: Record<string, unknown>;
+      try {
+        rec = JSON.parse(t) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      const type = String(rec.type ?? "");
+      let cand: unknown;
+      if (type === "ai-title") cand = rec.aiTitle ?? rec.ai_title;
+      else if (type === "summary") cand = rec.summary;
+      if (typeof cand === "string" && cand.trim() !== "") {
+        assigned = cand.trim(); // keep scanning → last assigned title wins
+      }
+    }
+    if (assigned) {
+      if (assigned.length > 80) assigned = assigned.slice(0, 79).trimEnd() + "…";
+      return assigned;
+    }
+  }
   for (const line of raw.split("\n")) {
     const t = line.trim();
     if (!t) continue;

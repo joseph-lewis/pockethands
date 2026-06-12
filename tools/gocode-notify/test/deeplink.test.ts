@@ -85,6 +85,37 @@ test("chatTitleFromHookStdin: first user line, plumbing stripped", async () => {
   assert.equal(title, "Fix the payment method issue");
 });
 
+test("chatTitleFromHookStdin: prefers Claude's LAST ai-title over first-user-line", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "gcnotify-"));
+  const file = path.join(dir, "t.jsonl");
+  const lines = [
+    JSON.stringify({
+      type: "user",
+      message: { role: "user", content: "Fix the payment method issue" },
+    }),
+    // ai-title is refined over the chat's life — the LAST one is the real name.
+    JSON.stringify({ type: "ai-title", aiTitle: "Payment work (early)" }),
+    JSON.stringify({ type: "assistant", message: { role: "assistant", content: "ok" } }),
+    JSON.stringify({ type: "ai-title", aiTitle: "Stripe webhook retry handling" }),
+  ].join("\n");
+  await fs.writeFile(file, lines);
+  const title = await chatTitleFromHookStdin(JSON.stringify({ transcript_path: file }));
+  assert.equal(title, "Stripe webhook retry handling");
+});
+
+test("chatTitleFromHookStdin: no ai-title (Cursor) → falls back to first user line", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "gcnotify-"));
+  const file = path.join(dir, "t.jsonl");
+  // Cursor agent transcripts carry only role/message — no ai-title record.
+  const lines = [
+    JSON.stringify({ role: "user", content: "Add a dark mode toggle" }),
+    JSON.stringify({ role: "assistant", content: "ok" }),
+  ].join("\n");
+  await fs.writeFile(file, lines);
+  const title = await chatTitleFromHookStdin(JSON.stringify({ transcript_path: file }));
+  assert.equal(title, "Add a dark mode toggle");
+});
+
 test("chatTitleFromHookStdin: missing/garbage → undefined", async () => {
   assert.equal(await chatTitleFromHookStdin(undefined), undefined);
   assert.equal(await chatTitleFromHookStdin(JSON.stringify({})), undefined);

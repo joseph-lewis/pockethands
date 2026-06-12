@@ -131,14 +131,39 @@ export async function captureClaude(
   }
 
   const messages: TranscriptMessage[] = [];
+  // Claude Code writes its OWN assigned chat name as `{"type":"ai-title",
+  // "aiTitle":"<sidebar name>"}` records, refined over the chat's life — keep
+  // the LAST one so the synced chat is named exactly as the user sees it in the
+  // IDE sidebar. Falls back to first-user-line synthesis when absent (older
+  // formats / Cursor). Verified empirically 2026-06-12.
+  let assignedTitle: string | undefined;
   for (const line of raw.split("\n")) {
     const msg = parseLine(line);
-    if (msg) messages.push(msg);
+    if (msg) {
+      messages.push(msg);
+      continue;
+    }
+    // parseLine returns null for non-user/assistant records (e.g. ai-title), so
+    // scan those here for the IDE-assigned title without a second file read.
+    const t = line.trim();
+    if (!t || (!t.includes("ai-title") && !t.includes("summary"))) continue;
+    let rec: Record<string, unknown>;
+    try {
+      rec = JSON.parse(t) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    const recType = String(rec.type ?? "");
+    let cand: unknown;
+    if (recType === "ai-title") cand = rec.aiTitle ?? rec.ai_title;
+    else if (recType === "summary") cand = rec.summary;
+    if (typeof cand === "string" && cand.trim() !== "") assignedTitle = cand.trim();
   }
   if (messages.length === 0) return null;
 
-  // Best-effort title from the first (already-sanitized) user message.
-  const title = deriveTitleFromMessages(messages);
+  // Prefer the IDE-assigned title; fall back to first-user-line synthesis.
+  let title = assignedTitle ?? deriveTitleFromMessages(messages);
+  if (title && title.length > 80) title = title.slice(0, 79).trimEnd() + "\u2026";
 
   // Git fields: best-effort repo identity + branch (PRD §2.1, §2.2).
   const resolvedCwd = path.resolve(input.cwd);

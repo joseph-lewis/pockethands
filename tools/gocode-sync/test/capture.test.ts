@@ -47,6 +47,26 @@ test("captureClaude reads ONLY the current session file", async () => {
   assert.ok(!res!.messages.some((m) => m.content.includes("OTHER CHAT")));
 });
 
+test("captureClaude prefers the LAST ai-title over first-user-line synthesis", async () => {
+  const home = await tmpHome();
+  const cwd = "/work/proj";
+  const dir = path.join(home, ".claude", "projects", encodeProjectDir(cwd));
+  await fs.mkdir(dir, { recursive: true });
+  const lines = [
+    JSON.stringify({ type: "user", message: { role: "user", content: "Hello world" } }),
+    JSON.stringify({ type: "ai-title", aiTitle: "Early refined title" }),
+    JSON.stringify({ type: "assistant", message: { role: "assistant", content: "ok" } }),
+    JSON.stringify({ type: "ai-title", aiTitle: "Stripe webhook retry handling" }),
+  ].join("\n");
+  await fs.writeFile(path.join(dir, "sess-3.jsonl"), lines);
+
+  const res = await captureClaude({ sessionId: "sess-3", cwd }, { home });
+  assert.ok(res);
+  // The IDE-assigned title wins; the ai-title records are NOT treated as messages.
+  assert.equal(res!.title, "Stripe webhook retry handling");
+  assert.equal(res!.messages.length, 2); // only user + assistant
+});
+
 test("captureClaude returns null when the session file is missing", async () => {
   const home = await tmpHome();
   const res = await captureClaude({ sessionId: "nope", cwd: "/x" }, { home });
