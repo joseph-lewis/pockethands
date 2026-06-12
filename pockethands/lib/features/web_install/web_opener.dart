@@ -23,14 +23,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 /// Opens [url] for the user. Returns `true` if it was handled.
 typedef WebSiteOpener = Future<bool> Function(BuildContext context, String url);
 
-/// Default opener: copy to clipboard + SnackBar (the app's no-`url_launcher`
-/// convention). [context] may be unmounted by the time the clipboard write
-/// completes, so the mounted check guards the SnackBar.
+/// Default opener: tries `launchUrl` (external browser); falls back to
+/// clipboard-copy + SnackBar when the URL cannot be launched.
 Future<bool> defaultWebSiteOpener(BuildContext context, String url) async {
+  final uri = Uri.tryParse(url);
+  if (uri != null && await canLaunchUrl(uri)) {
+    return launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+  // Fallback when url_launcher cannot handle the URL.
   await Clipboard.setData(ClipboardData(text: url));
   if (!context.mounted) return true;
   ScaffoldMessenger.of(context).showSnackBar(
