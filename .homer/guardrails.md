@@ -286,3 +286,15 @@ When a tracker row begins with 'Confirm ...' but the underlying PRD feature is s
 _Auto-recorded by Homer from `Q-20260612T161332Z-iter125-nomarker.md` so the next iter does not re-spiral on this blocker._
 
 A tracker row that begins with 'Confirm …' but names behavior the PRD lists as a known gap is an IMPLEMENTATION task, not a check — it must be split into ≤1-iter sub-tasks, and the worker must call done() after each sub-task rather than chaining them.
+
+### 2026-06-13 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260612T173733Z-iter129-nomarker.md)
+
+_Auto-recorded by Homer from `Q-20260612T173733Z-iter129-nomarker.md` so the next iter does not re-spiral on this blocker._
+
+*"Do not write a 'Confirm X' task when X is not yet implemented. Split into 'Implement X' (one iter) then 'Verify X' (next iter). A worker that must both build and confirm in one iter will always exhaust its rounds."*
+
+### 2026-06-13 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260612T180445Z-iter131-nomarker.md)
+
+_Auto-recorded by Homer from `Q-20260612T180445Z-iter131-nomarker.md` so the next iter does not re-spiral on this blocker._
+
+A tracker row that says 'Confirm X' but maps to an unbuilt PRD MISSING item is an implementation task, not a verification — split it into build + persist + verify rows before working it. A worker that exits 3x without calling done() is over-scoped per iter; split rather than retry.

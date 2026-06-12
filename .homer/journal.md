@@ -276,3 +276,8 @@ notes: Created pockethands/test/integration/local_llm_integration_test.dart with
 Task: T122 — Run flutter analyze --no-fatal-infos; fix issues. Commit clean.
 Result: success
 Notes: Analyze reported unused local variable `healthStatus` (info) in llm_profiles_screen.dart:369. Fixed by renaming to `status` and displaying health status name in snackbar. All 57 tests pass. Committed ab8e9b9.
+
+## iter-134 — 2026-06-13
+**Task:** Confirm "Continue in GoCode" can target a local model and persists the seed turn
+**Result:** confirmed_complete
+**Notes:** End-to-end wiring already present. continue_in_gocode.dart stages pendingIdeSeedProvider and pushes /conversations/new?local=true&modelId=<id>. app.dart router passes isLocalFirst+preferredModelId to NewChatScreen. new_chat_screen.dart reads pendingIdeSeedProvider in initState and persists seed turn via localChatRepositoryProvider. Tests passed (6/6). Lint failed only due to pre-existing GL-029 errors (no new errors). Cleaned up incomplete GL-031 guardrail entry from prior iter.
