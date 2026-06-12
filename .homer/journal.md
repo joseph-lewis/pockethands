@@ -79,3 +79,8 @@ summary: Added deployDone/deployFailed/buildDone/buildFailed to PushNotification
 **Task:** D1 (deps+dart): add url_launcher; promote defaultWebSiteOpener to external launch w/ clipboard fallback
 **Result:** success
 **Summary:** Added `url_launcher: ^6.3.0` (direct dep) + `url_launcher_platform_interface: ^2.3.2` (dev dep for tests) to pubspec.yaml. Updated `defaultWebSiteOpener` in `web_opener.dart` to call `canLaunchUrl`/`launchUrl(externalApplication)` with clipboard+SnackBar fallback. Wrote `default_web_site_opener_test.dart` with 2 widget tests (canLaunch=true and canLaunch=false branches) using direct method-channel mocking. All 103 tests pass; analyze clean.
+
+## Iter 035 — 2026-06-12
+**Task:** D2 (dart): success-dialog Open/View-live route through the launching opener; widget test.
+**Result:** ok
+**Summary:** `SuccessDialog` and `ApkSuccessDialog` already routed buttons through `opener.open()` (completed by prior task C2/D1 work). Created `test/widgets/success_dialog_opener_test.dart` with 4 widget tests: Open button, View live button, both together, and APK download — all using a stub `WebSiteOpener`. 4/4 tests passed, `flutter analyze` clean.

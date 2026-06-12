@@ -18,7 +18,7 @@
 - [x] C1 (dart): single failure dialog (drop the intermediate Close-only card); rename AI button "Fix with AI"; infra kinds stay non-AI; widget tests (one dialog, seed still fires). (PRD §4.C1)
 - [x] C2 (dart): single success dialog with build time (client + server timings) + Open + View live; apk variant; widget tests. (PRD §4.C2)
 - [x] D1 (deps+dart): add `url_launcher`; promote `defaultWebSiteOpener` to external launch w/ clipboard fallback; keep provider seam + A2HS coach; widget test + clean analyze. (PRD §5.D1)
-- [ ] D2 (dart): success-dialog Open/View-live route through the launching opener; widget test. (PRD §5.D2)
+- [x] D2 (dart): success-dialog Open/View-live route through the launching opener; widget test. (PRD §5.D2)
 - [ ] E1 (server): per-stage timing instrumentation (clone/detect/install/build/publish) + structured log line + result JSON + dialog breakdown; pytest. (PRD §6.E1)
 - [ ] E2 (server+builds): persistent pm cache volume (pnpm store / npm / yarn / nuget), per-user mutable caches; README; unit asserts docker argv has cache mounts+env; operator does live rebuild. (PRD §6.E2)
 - [ ] E3 (server): warm builder pool (min/max/ttl/reap, concurrency-safe); pytest acquire/refill/reap/fallback. (PRD §6.E3)
