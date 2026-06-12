@@ -67,3 +67,10 @@ summary: Added deployDone/deployFailed/buildDone/buildFailed to PushNotification
 - **Action:** Created `pockethands/lib/features/web_install/deploy_result_dialogs.dart` with `DeployFailedDialog` (title, error, optional onFixWithAI; close-only when null) and `DeploySuccessDialog` (title, url, buildTime, Open + View live buttons). Both B4 and B5 test files imported this missing file. 4/4 B4 tests + 2/2 B5 tests now pass. Flutter analyze: No issues found.
 - **Result:** success
 - **Commit:** ffc5ce1
+
+## iter-033
+
+- **Task:** C2 (dart): single success dialog with build time (client + server timings) + Open + View live; apk variant; widget tests. (PRD §4.C2)
+- **Started:** 2026-06-12T14:08:40Z
+- **Result:** success
+- **Notes:** Implementation (`job_result_dialog.dart` + test) was already present and passing — iter-032 incorrectly reverted it believing `findsNothingWidget` was invalid, but it's a valid alias in transitive deps. Tests: 5 passed. Analyze: No issues found. Checked box and committed.
