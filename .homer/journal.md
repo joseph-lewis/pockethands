@@ -281,3 +281,8 @@ Notes: Analyze reported unused local variable `healthStatus` (info) in llm_profi
 **Task:** Confirm "Continue in GoCode" can target a local model and persists the seed turn
 **Result:** confirmed_complete
 **Notes:** End-to-end wiring already present. continue_in_gocode.dart stages pendingIdeSeedProvider and pushes /conversations/new?local=true&modelId=<id>. app.dart router passes isLocalFirst+preferredModelId to NewChatScreen. new_chat_screen.dart reads pendingIdeSeedProvider in initState and persists seed turn via localChatRepositoryProvider. Tests passed (6/6). Lint failed only due to pre-existing GL-029 errors (no new errors). Cleaned up incomplete GL-031 guardrail entry from prior iter.
+
+## iter-145 — 2026-06-13T07:04:53Z
+Task: D3.7 — Regression sweep (flutter analyze + flutter test test/)
+Result: ok
+Notes: flutter analyze: no issues. flutter test test/: 60 tests passed (cascade_fallback, llm_profile_repository, local_ask_agent, local_model_catalog, read_only_tools, resolve_chat_lane, offline_continuation, llm_profiles). No regressions found. Stashed a dirty guardrails.md from prior iter at start (auto-stash).
