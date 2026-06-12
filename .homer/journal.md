@@ -129,3 +129,8 @@ Note: accidentally edited wrong deploy.py (v0/openhands/server/routes/deploy.py)
 **Result:** ok
 **Commit:** bf10c4d
 **Notes:** Created build_cache.py (compute_lockfile_hash, check_install_cache, record_install_done, clear_cache). Wired into web_build_flow.py Stage 3: cache HIT skips install + emits install_skipped:true, MISS runs install then records key (user+repo+module_dir+lockfile_hash+builder_image). 11 new pytest pass, 47 web_deploy total pass. flutter analyze clean.
+
+## iter-107 — 2026-06-13
+- **Task:** F2 (dart) branch chip + service fix
+- **What changed:** chat_branch_chip.dart — initial _branch changed from hardcoded 'current' to '' with fallback via SharedPreferences then project.defaultBranch ?? 'main'; _BranchPickerSheet now accepts and uses a GitBranchesService passed from parent (so auth token is included); wrote 3 widget tests covering prefs-seeded branch, fallback-to-default, and picker-selection-updates-prefs.
+- **Result:** success — all 3 new tests pass, flutter analyze clean.
