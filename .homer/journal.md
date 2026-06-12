@@ -230,3 +230,13 @@ Result: ok
 **Tests:** pass (local_chat_persistence_test + local_ask_agent_test: 19/19). Scoped analyze: no issues.
 **Lint:** pass (no issues on chat_screen.dart, local_ask_agent.dart, local_chat_repository.dart).
 **Notes:** Verified directly in `chat_screen.dart:2428-2432`: `_send()` reads `resolveChatLane(selProfile, localModelEnabled: localOn)`, branches to `_sendLocalTurn()` for `ChatLane.local`, bypassing server agent/autopilot path. `_sendLocalTurn()` calls `repo.appendTurn()` for user turn, `LocalAskAgent.ask()` for inference, and `repo.appendTurn()` for assistant turn. Duplicate of iter-033 confirm (post-loop REOPEN block).
+
+## iter-082 — 2026-06-12
+**Task:** Confirm `ModelBadge` opens `UnifiedModelPicker` and can select a DOWNLOADED local model (not only server profiles via `switch_profile`), and that selecting it calls `applyProfileSelection` to dispose the server sandbox boot for that chat.
+**Result:** verified
+**Evidence:**
+- `model_badge.dart:609` renders `UnifiedModelPicker(entries:…)`
+- `unifiedModelEntriesProvider` builds entries from `db.localModelsDao.all()` (downloaded local models, lines 75-86), each with `isLocal: true`
+- `selectLocal()` at line 266 calls `applyProfileSelection` (no `switch_profile` POST)
+- `_WarmupSessionDisposer` wired to dispose sandbox on local switch
+**Gates:** verify-by-grep task — no new Dart code; flutter analyze + flutter test skipped per Guardrails 014/015/018.
