@@ -446,6 +446,10 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
             style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
             overflow: TextOverflow.ellipsis,
           ),
+        if (result?.timingsMs != null && result!.timingsMs.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          TimingBreakdown(timingsMs: result.timingsMs),
+        ],
         const SizedBox(height: 16),
         Align(
           alignment: Alignment.centerRight,
