@@ -149,9 +149,16 @@ class LocalAskAgent {
       .toList(growable: false);
 
   /// Run the bounded ASK loop for [question] over project [projectName].
-  Future<AskResult> ask(String projectName, String question) async {
+  Future<AskResult> ask(
+    String projectName,
+    String question, {
+    List<AskMessage> history = const [],
+  }) async {
     final messages = <AskMessage>[
-      AskMessage.system(systemPrompt(projectName)),
+      AskMessage.system(compactLocalSystemPrompt(
+          projectName: projectName,
+          modelToolSupport: engine.modelToolSupport)),
+      ...history,
       AskMessage.user(question),
     ];
     final trace = <ExecutedTool>[];

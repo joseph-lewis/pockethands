@@ -57,6 +57,7 @@ import '../local_models/chat_routing.dart';
 import '../local_models/llama_cpp_inference_engine.dart';
 import '../local_models/local_ask_agent.dart';
 import '../local_models/local_chat_providers.dart';
+import '../local_models/local_inference_engine.dart';
 import '../local_models/local_chat_repository.dart';
 import '../local_models/local_model_enabled_provider.dart';
 import '../local_models/model_manager_service.dart';
