@@ -20,7 +20,7 @@
 - [x] D1 (deps+dart): add `url_launcher`; promote `defaultWebSiteOpener` to external launch w/ clipboard fallback; keep provider seam + A2HS coach; widget test + clean analyze. (PRD §5.D1)
 - [x] D2 (dart): success-dialog Open/View-live route through the launching opener; widget test. (PRD §5.D2)
 - [x] E1-a (server): add per-stage timing hooks (clone/detect/install/build/publish) in the deploy pipeline; emit ONE structured log line `deploy_timing: {stage: ms, ...}` / `build_timing: {...}` at end of run. pytest: verify all 5 stages appear in log output. (PRD §6.E1)
-- [ ] E1-b (server): expose timing dict in the existing deploy result JSON response (`timings` key); pytest: assert key present and all stages non-negative. (PRD §6.E1)
+- [x] E1-b (server): expose timing dict in the existing deploy result JSON response (`timings` key); pytest: assert key present and all stages non-negative. (PRD §6.E1)
 - [ ] E1-c (dart): add a `TimingBreakdown` widget that parses `result.timings` and shows per-stage rows in the result dialog; widget test. (PRD §6.E1)
 - [ ] E1-d (dart/server): end-to-end: full deploy mock returns timings → dialog shows breakdown; `flutter analyze` green. (PRD §6.E1)
 - [ ] E2 (server+builds): persistent pm cache volume (pnpm store / npm / yarn / nuget), per-user mutable caches; README; unit asserts docker argv has cache mounts+env; operator does live rebuild. (PRD §6.E2)

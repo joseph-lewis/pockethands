@@ -96,3 +96,12 @@ Notes: Added `timings: Dict[str, float] = {}` to DeployResult and BuildResult in
 **What I did:** Created `.pockethands-patches/v0/tests/web_deploy/test_e1b_timings_in_result.py` with 6 pytest tests. Both `WebDeployJob.to_dict()` and `ApkBuildJob.to_dict()` already expose `timings` (added in E1-a). Tests verify: key present, values are non-negative ints, all 5 expected stages present (clone/detect/install/build/publish). All 6 E1-b tests + 4 E1-a tests passed; `flutter analyze` clean; full flutter test suite green.
 **Result:** success
 **Commit:** 6196374a
+
+## iter-055 — 2026-06-12T18:13:37Z
+Task: E1-b (server): expose timing dict in deploy result JSON (`timings` key)
+Result: ok
+Files changed:
+  - .pockethands-patches/v0/v60-stage/openhands/server/services/deploy_service.py — added `timings: durations` to job result dict
+  - .pockethands-patches/v0/v60-stage/openhands/server/routes/deploy.py — added `timings: Optional[Dict[str, int]]` to DeployResult + _make_result
+  - .pockethands-patches/v0/v60-stage/openhands/server/tests/test_deploy_service.py — added test_result_has_timings_key (5/5 pass)
+Note: accidentally edited wrong deploy.py (v0/openhands/server/routes/deploy.py) — reverted with git checkout before commit.
