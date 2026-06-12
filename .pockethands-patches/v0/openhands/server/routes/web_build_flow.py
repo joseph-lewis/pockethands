@@ -251,6 +251,7 @@ class WebDeployJob:
             'slug': self.slug,
             'moduleDir': self.module_dir,
             'timingsMs': dict(self.timings_ms),
+            'timings': dict(self.timings_ms),
         }
         if self.status == WebDeployStatus.READY:
             out.update(

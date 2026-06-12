@@ -224,6 +224,7 @@ class BuildJob:
             'gitProvider': self.git_provider,
             'ref': self.ref,
             'timingsMs': dict(self.timings_ms),
+            'timings': dict(self.timings_ms),
         }
         if self.status == BuildStatus.OK:
             out.update(
