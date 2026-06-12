@@ -27,7 +27,7 @@
 - [x] E3 (server): warm builder pool (min/max/ttl/reap, concurrency-safe); pytest acquire/refill/reap/fallback. (PRD §6.E3)
 - [x] E4 (server): lockfile-hash incremental build cache (exact-match reuse, never cross user/repo); pytest skip-on-match + isolation. (PRD §6.E4)
 - [x] E5 (verify): real cold+warm deploy timings report under docs/test-reports/<date>-deploy-speed/ with before/after + honest operator-blocked notes. (PRD §6.E5)
-- [ ] F1 (server): fix `/git/branches/search` 422 (empty query lists; default provider github; missing repository ⇒ clear 400); pytest. (PRD §7.F1)
+- [x] F1 (server): fix `/git/branches/search` 422 (empty query lists; default provider github; missing repository ⇒ clear 400); pytest. (PRD §7.F1)
 - [ ] F2 (dart): branch service always sends repository+provider; chip shows REAL branch not "current"; selecting writes shared default; widget tests (no 422, shows `dev`). (PRD §7.F0/F2)
 - [ ] F3 (dart): simplify `_BranchPickerSheet` (compact auto-push line, keep search/use-current/list+check); widget test. (PRD §7.F3)
 - [ ] F4 (dart): install-screen branch dropdown — defaults to project default, threads `gitRef`, writes back shared default, feeds Fix-with-AI handoff branch; widget tests. (PRD §7.F4)
