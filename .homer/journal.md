@@ -240,3 +240,9 @@ Result: ok
 - `selectLocal()` at line 266 calls `applyProfileSelection` (no `switch_profile` POST)
 - `_WarmupSessionDisposer` wired to dispose sandbox on local switch
 **Gates:** verify-by-grep task — no new Dart code; flutter analyze + flutter test skipped per Guardrails 014/015/018.
+
+## iter-085 — 2026-06-12T18:23:18Z
+Task: T44 — Write LOCAL_LLM_OFFLINE_FEATURE.md documentation
+Result: ok
+Commit: homer(iter-085): write LOCAL_LLM_OFFLINE_FEATURE.md documentation (T44)
+Notes: Created 179-line doc covering architecture diagram, key files/classes table, settings keys, offline fallback flows (local LLM chat, offline continuation, IDE chat list/detail), Drift schema, known limitations, and test gates. flutter analyze: zero issues; 75 tests passed.
