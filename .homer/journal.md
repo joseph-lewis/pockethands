@@ -251,3 +251,9 @@ Notes: Created 179-line doc covering architecture diagram, key files/classes tab
 **Task:** T43 — Write /docs summary for Local-LLM-offline feature
 **Result:** ok
 **Notes:** Created pockethands/docs/LOCAL_LLM_OFFLINE_SUPPORT.md (133 lines) covering architecture decisions (discovery, streaming, offline queue, Drift tables, profile persistence), key files table, how-to-extend guide, and test coverage. Lint gate: no error-level issues. Test gate: ide_chat_cache_test passed.
+
+---
+iter: 094
+task: T5.5 (test): Verify SandboxWarmupController.warmUp() not called for ChatLane.local
+result: ok
+notes: §5.5 test group already existed in local_llm_offline_test.dart with 3 tests covering the guard. Lint clean (0 issues), 16 tests pass (1 skipped). Checked box and committed.
