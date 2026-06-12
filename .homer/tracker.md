@@ -47,7 +47,7 @@ The loop will:
 - [x] Confirm `flutter analyze` is clean and the full test suite passes on the worktree before declaring SATISFIED.
 
 <!-- post-loop verification REOPEN (20260612-144927): oracle found 8 unmet requirement(s) -->
-- [ ] Confirm `localModelEnabledProvider` exists as a production provider (not a `false` default/stub) and that `resolveChatLane` consumes it — grep `localModelEnabledProvider` in `pockethands/lib/features/local_models/` and verify it can return `true`.
+- [x] Confirm `localModelEnabledProvider` exists as a production provider (not a `false` default/stub) and that `resolveChatLane` consumes it — grep `localModelEnabledProvider` in `pockethands/lib/features/local_models/` and verify it can return `true`.
 - [ ] Confirm `chat_screen.dart::_send()` actually branches on `resolveChatLane(...)` and calls `LocalAskAgent.ask()` + persists the turn via `LocalChatRepository.appendTurn()` for `ChatLane.local` (not just the server `agent`/`autopilot` path).
 - [ ] Confirm `ModelBadge` opens `UnifiedModelPicker` and can select a DOWNLOADED local model (not only server profiles via `switch_profile`), and that selecting it calls `applyProfileSelection` to dispose the server sandbox boot for that chat.
 - [ ] Confirm synced IDE chats are cached to a drift table (so they render offline) instead of always re-fetching `/api/v1/ide-chats/{id}` in `external_ide_chat_screen.dart`.
