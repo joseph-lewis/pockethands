@@ -206,3 +206,9 @@ Result: ok
 **Summary:** Tracker says "Confirm" (verification) but code review shows `continueInGoCode()` does NOT capture or persist the LLM profile or random seed from the source IDE chat. The function only carries the transcript text. PRD §0.7 doesn't exist (likely meant D4.2). Raised blocking question: should I implement the missing profile+seed persistence, write a test assuming it works, or mark complete as-is?
 
 **Files changed:** `.homer/questions/pending/Q-20260612124100.md`, `.homer/journal.md`
+
+## iter-057 — 2026-06-12
+
+Task: T57 — Confirm 'Continue in GoCode' targets local model and persists seed
+Result: ok
+Notes: Tests already existed from prior iters (group 'continueInGoCode integration' in test/local_llm_offline_test.dart lines 1023-1085). Both tests pass: (1) continueInGoCode with local profile stages PendingIdeSeed, (2) seed persists until NewChatScreen consumes it (navigation simulation). No code changes needed. Test gate: 0 failures. Lint gate: no issues.
