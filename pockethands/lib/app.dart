@@ -139,9 +139,15 @@ final goRouterProvider = Provider<GoRouter>((ref) {
     },
     routes: <RouteBase>[
       GoRoute(
+        // The `/` route hosts the persistent tabbed shell (Home / Projects /
+        // Autopilot / Settings) behind one bottom NavigationBar. Tapping a tab
+        // swaps the body in place (IndexedStack, state preserved) — it does NOT
+        // push a page. ChatScreen + every detail route below remain SEPARATE
+        // top-level routes pushed ON TOP of this shell, so the bottom nav bar
+        // is hidden on the chat page (full screen for the conversation).
         path: kHomeRoute,
         name: 'home',
-        builder: (context, state) => const HomeScreen(),
+        builder: (context, state) => const HomeShell(),
       ),
       GoRoute(
         path: kSignInRoute,

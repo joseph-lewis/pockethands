@@ -58,7 +58,14 @@ final projectProviderFilterProvider =
     StateProvider<ProjectProviderFilter>((_) => ProjectProviderFilter.all);
 
 class ProjectListScreen extends ConsumerStatefulWidget {
-  const ProjectListScreen({super.key});
+  const ProjectListScreen({super.key, this.embeddedInShell = false});
+
+  /// True when this screen is a tab body inside [HomeShell] (the persistent
+  /// bottom-nav shell) rather than a standalone pushed route. When embedded,
+  /// the AppBar suppresses its auto back-button (there is nothing to pop back
+  /// to — it's a root tab). The standalone route (still registered for deep
+  /// links) leaves this `false`, so its pushed AppBar keeps the back arrow.
+  final bool embeddedInShell;
 
   /// Route path — registered in `app.dart`.
   static const String routePath = '/projects';
@@ -132,6 +139,8 @@ class _ProjectListScreenState extends ConsumerState<ProjectListScreen> {
 
     return Scaffold(
       appBar: AppBar(
+        // No back arrow when this is a HomeShell tab root (nothing to pop).
+        automaticallyImplyLeading: !widget.embeddedInShell,
         title: const Text('Projects'),
       ),
       body: Column(

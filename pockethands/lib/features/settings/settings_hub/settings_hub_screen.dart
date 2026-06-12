@@ -240,7 +240,12 @@ const List<_Section> _kSections = [
 ];
 
 class SettingsHubScreen extends ConsumerWidget {
-  const SettingsHubScreen({super.key});
+  const SettingsHubScreen({super.key, this.embeddedInShell = false});
+
+  /// True when mounted as the Settings tab body inside [HomeShell] rather than
+  /// a standalone pushed route. When embedded the AppBar drops its auto
+  /// back-button (it's a root tab). The standalone route keeps `false`.
+  final bool embeddedInShell;
 
   static const String routePath = '/settings';
   static const String routeName = 'settingsHub';
@@ -249,6 +254,8 @@ class SettingsHubScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return Scaffold(
       appBar: AppBar(
+        // No back arrow when this is the Settings tab root in HomeShell.
+        automaticallyImplyLeading: !embeddedInShell,
         title: const Text('Settings'),
       ),
       // Responsive (T-NV-H3): one scrolling column on phones, two balanced

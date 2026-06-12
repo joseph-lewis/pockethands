@@ -237,7 +237,12 @@ final activeRunsControllerProvider =
 );
 
 class ActiveRunsScreen extends ConsumerWidget {
-  const ActiveRunsScreen({super.key});
+  const ActiveRunsScreen({super.key, this.embeddedInShell = false});
+
+  /// True when mounted as the Autopilot tab body inside [HomeShell] rather than
+  /// a standalone pushed route. When embedded the AppBar drops its auto
+  /// back-button (it's a root tab). The standalone route keeps `false`.
+  final bool embeddedInShell;
 
   /// Route path — registered in `app.dart`.
   static const String routePath = '/active';
@@ -250,6 +255,8 @@ class ActiveRunsScreen extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
+        // No back arrow when this is the Autopilot tab root in HomeShell.
+        automaticallyImplyLeading: !embeddedInShell,
         // Two-line title so this surface reads as "what's live right now",
         // distinct from Home's "all chats" history list.
         title: Column(

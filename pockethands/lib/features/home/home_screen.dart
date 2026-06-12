@@ -167,8 +167,106 @@ String? githubAvatarUrl(String userId, {int size = 80}) {
   return 'https://avatars.githubusercontent.com/u/$id?s=$size';
 }
 
-class HomeScreen extends ConsumerWidget {
+/// The persistent tabbed shell that hosts the four top-level destinations
+/// (Home / Projects / Autopilot / Settings) behind a single Material 3
+/// [NavigationBar].
+///
+/// GOCODE_HOME_UX §2.4 originally specified an `IndexedStack`-based tab shell
+/// ("the body swaps between the tab contents… use IndexedStack so the Home
+/// body's scroll position is preserved"). The first implementation diverged to
+/// `context.pushNamed(...)` for each destination, which (a) grew the navigation
+/// stack on every tap, (b) always highlighted "Home" in the bar regardless of
+/// where you were, and (c) showed a back arrow on each destination. This shell
+/// restores the intended behaviour:
+///
+///   - Tapping a destination SWAPS the visible tab in place (no page push, no
+///     growing stack). The selected tab highlights correctly.
+///   - The four tabs live in an [IndexedStack], so each tab keeps its scroll
+///     position + loaded state when you switch away and back.
+///   - The [NavigationBar] is hosted HERE, on the `/` route only. ChatScreen,
+///     ProjectDetail, and every other detail page remain SEPARATE full-screen
+///     routes pushed on top of this shell — so the nav bar is HIDDEN on the
+///     chat page (the user gets the full screen for the conversation), exactly
+///     as required. The device back button from a pushed page returns to the
+///     shell with its previously-selected tab intact.
+class HomeShell extends ConsumerStatefulWidget {
+  const HomeShell({super.key});
+
+  @override
+  ConsumerState<HomeShell> createState() => _HomeShellState();
+}
+
+class _HomeShellState extends ConsumerState<HomeShell> {
+  /// Currently-visible tab. 0 = Home, 1 = Projects, 2 = Autopilot, 3 = Settings.
+  int _index = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      // No AppBar here — each tab body provides its own (HomeTab, Projects,
+      // ActiveRuns and SettingsHub are full screens with their own AppBars).
+      // IndexedStack keeps all four alive so switching tabs preserves each
+      // tab's scroll position + already-loaded data (GOCODE_HOME_UX §2.4).
+      body: IndexedStack(
+        index: _index,
+        children: const [
+          HomeTab(),
+          ProjectListScreen(embeddedInShell: true),
+          ActiveRunsScreen(embeddedInShell: true),
+          SettingsHubScreen(embeddedInShell: true),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        key: const ValueKey('home-nav-bar'),
+        selectedIndex: _index,
+        onDestinationSelected: (index) {
+          if (index == _index) return; // re-tapping the active tab is a no-op.
+          setState(() => _index = index);
+        },
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.home_outlined),
+            selectedIcon: Icon(Icons.home),
+            label: 'Home',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.folder_outlined),
+            selectedIcon: Icon(Icons.folder),
+            label: 'Projects',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.smart_toy_outlined),
+            selectedIcon: Icon(Icons.smart_toy),
+            label: 'Autopilot',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.settings_outlined),
+            selectedIcon: Icon(Icons.settings),
+            label: 'Settings',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Backwards-compatible alias. `HomeScreen` used to BE the home surface
+/// (AppBar + body + its own bottom NavigationBar). It is now the **Home tab**
+/// content only — the bottom nav moved up to [HomeShell]. Kept as a named
+/// widget (rather than deleted) because tests + the `/` route history reference
+/// `HomeScreen`; new code should mount [HomeShell] (the `/` route does).
+class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) => const HomeShell();
+}
+
+/// The Home tab body: the "resume your work" surface (recent chats + greeting +
+/// search + new-chat). Formerly the whole `HomeScreen`; the bottom nav was
+/// lifted out into [HomeShell] so it can persist across all four tabs.
+class HomeTab extends ConsumerWidget {
+  const HomeTab({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -282,54 +380,9 @@ class HomeScreen extends ConsumerWidget {
           const Expanded(child: HomeBody()),
         ],
       ),
-      // GOCODE_HOME_UX §2.4: a Material 3 NavigationBar replaces the
-      // top-bar icon cluster. Home is the only persistent body (the
-      // Column above); Projects / Ralph / Settings are pushed routes
-      // that stay on the navigation stack, so the device back button
-      // returns here. The bar therefore always reflects "Home" as the
-      // selected destination — tapping the others navigates away and
-      // pops back to Home. The Ralph tab lands on the cross-project
-      // Active runs surface (there is no single "current project" on the
-      // home screen yet); a richer per-project dashboard / picker is a
-      // later step in this PRD.
-      bottomNavigationBar: NavigationBar(
-        key: const ValueKey('home-nav-bar'),
-        selectedIndex: 0,
-        onDestinationSelected: (index) {
-          switch (index) {
-            case 0:
-              break; // already Home.
-            case 1:
-              context.pushNamed(ProjectListScreen.routeName);
-            case 2:
-              context.pushNamed(ActiveRunsScreen.routeName);
-            case 3:
-              context.pushNamed(SettingsHubScreen.routeName);
-          }
-        },
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home),
-            label: 'Home',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.folder_outlined),
-            selectedIcon: Icon(Icons.folder),
-            label: 'Projects',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.smart_toy_outlined),
-            selectedIcon: Icon(Icons.smart_toy),
-            label: 'Autopilot',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings),
-            label: 'Settings',
-          ),
-        ],
-      ),
+      // NOTE: the bottom NavigationBar formerly lived here. It now lives in
+      // [HomeShell] so it persists across all four tabs (Home / Projects /
+      // Autopilot / Settings) instead of pushing each as a new page.
     );
   }
 }
