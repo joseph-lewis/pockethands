@@ -257,3 +257,10 @@ iter: 094
 task: T5.5 (test): Verify SandboxWarmupController.warmUp() not called for ChatLane.local
 result: ok
 notes: §5.5 test group already existed in local_llm_offline_test.dart with 3 tests covering the guard. Lint clean (0 issues), 16 tests pass (1 skipped). Checked box and committed.
+
+---
+**Iter:** 116
+**Task:** T116 · Smoke-test: ruff check on final homer_runner.py + python -m py_compile homer_runner.py
+**Result:** ok
+**Gates:** test ✅ lint ✅ self-review ✅
+**Notes:** `pipx run ruff check .homer/homer_runner.py` → all checks passed. `python3 -m py_compile` → OK. No issues found in final homer_runner.py. All tracker tasks now complete.

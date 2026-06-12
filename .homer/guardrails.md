@@ -244,3 +244,39 @@ _Auto-recorded by Homer from `Q-verify-20260612-144927.md` so the next iter does
 _Auto-recorded by Homer from `Q-20260612T112708Z-iter102-nomarker.md` so the next iter does not re-spiral on this blocker._
 
 A tracker row that says 'Confirm X' but whose underlying feature is still unbuilt (per PRD) is really implement+verify — split it into implement / persist / confirm rows. One iter = one row; call done() the instant that row's tests pass rather than continuing into the next row.
+
+### 2026-06-12 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260612T120725Z-iter105-nomarker.md)
+
+_Auto-recorded by Homer from `Q-20260612T120725Z-iter105-nomarker.md` so the next iter does not re-spiral on this blocker._
+
+A tracker row that says 'Confirm X and Y' but maps to an unbuilt PRD item is a BUILD task in disguise. If a worker ends 2+ iters without done(), split bundled-conjunction rows ('A and B') into separate checkboxes before retrying — do not skip or halt." Promote to guardrails.md if the human agrees.
+
+### 2026-06-12 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260612T122446Z-iter107-nomarker.md)
+
+_Auto-recorded by Homer from `Q-20260612T122446Z-iter107-nomarker.md` so the next iter does not re-spiral on this blocker._
+
+Tracker rows phrased as 'Confirm X…' that PRD says is NOT yet built are implementation tasks in disguise. If the underlying feature is unbuilt per the PRD, split into concrete build sub-tasks BEFORE attempting — a single iter cannot both build two features and verify them.
+
+### 2026-06-12 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260612T125730Z-iter109-nomarker.md)
+
+_Auto-recorded by Homer from `Q-20260612T125730Z-iter109-nomarker.md` so the next iter does not re-spiral on this blocker._
+
+If a worker fails to call done() 3 times on the same task, the oracle will always split — do not bundle routing changes and persistence verification into one task.
+
+### 2026-06-12 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260612T131604Z-iter111-nomarker.md)
+
+_Auto-recorded by Homer from `Q-20260612T131604Z-iter111-nomarker.md` so the next iter does not re-spiral on this blocker._
+
+A 'Confirm/verify X' tracker box whose underlying feature is still listed as MISSING in the PRD is an implementation task in disguise — split it into build + persist + verify sub-tasks BEFORE working, and end every iteration with an explicit done() call. Never let a 'Confirm' box absorb multi-iter build work; that causes the no-done() spiral.
+
+### 2026-06-12 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260612T134423Z-iter114-nomarker.md)
+
+_Auto-recorded by Homer from `Q-20260612T134423Z-iter114-nomarker.md` so the next iter does not re-spiral on this blocker._
+
+If a task involves both a routing change AND a persistence change, always split into two tracker tasks — one per concern — before starting implementation. Single-concern tasks reliably finish in one iter; dual-concern tasks frequently cause no-marker spirals.
+
+### 2026-06-13 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260612T143046Z-iter116-nomarker.md)
+
+_Auto-recorded by Homer from `Q-20260612T143046Z-iter116-nomarker.md` so the next iter does not re-spiral on this blocker._
+
+When a tracker row begins with 'Confirm ...' but the underlying PRD feature is still in the §0 MISSING list, treat it as build+verify and split into build sub-task(s) + a final confirm row BEFORE starting work — do not try to build and confirm a dormant feature in one iter.
