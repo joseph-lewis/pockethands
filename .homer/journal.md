@@ -105,3 +105,9 @@ Files changed:
   - .pockethands-patches/v0/v60-stage/openhands/server/routes/deploy.py — added `timings: Optional[Dict[str, int]]` to DeployResult + _make_result
   - .pockethands-patches/v0/v60-stage/openhands/server/tests/test_deploy_service.py — added test_result_has_timings_key (5/5 pass)
 Note: accidentally edited wrong deploy.py (v0/openhands/server/routes/deploy.py) — reverted with git checkout before commit.
+
+## iter-075 — 2026-06-12
+
+**Task:** E2 (server+builds): persistent pm cache volume  
+**Result:** ok  
+**Summary:** Added `_build_pm_cache_volumes(user_id)` to `web_deploy.py` — mounts `oh-pm-cache-<uid>` volume at 4 PM cache paths + sets PNPM_HOME. All 3 `TestPmCacheVolumes` pytest tests pass. README already existed at `docs/PM_CACHE_VOLUME.md`. Flutter analyze clean, flutter test 46 passed.
