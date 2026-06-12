@@ -180,3 +180,13 @@
 - Task: T34 · Final commit: bump version in `pubspec.yaml` (patch bump, e.g. 1.0.0 → 1.0.1); tag `git tag local-llm-offline-v1`
 - Result: ok
 - Summary: Bumped version 1.0.0+1 → 1.0.1+2 in pubspec.yaml, committed, tagged local-llm-offline-v1. Lint: warnings only. Test gate: 3/3 pass.
+
+## iter-049 — 2026-06-12
+
+**Task:** Confirm an offline/local new-chat path exists that does NOT hard-require the server `stream-start` sandbox POST in `sandbox_warmup_controller.dart` (PRD §0.6).
+
+**Finding:** Confirmed. `_startSandbox()` checks `lane == ChatLane.local` and returns `null` immediately (line 947). `_warmupSandbox()` does the same (line 968). `_send()` routes `ChatLane.local` to `_sendLocal()` before ever calling `_startSandbox()` (line 1086-1089). `_sendLocal()` calls `localChatRepository.startConversation()` + `localAskAgent.ask()` — no sandbox, no stream-start POST. Offline guard (`connectivity.isOffline → return null`) also present for server lane.
+
+**Test gate:** 43/43 passed. **Lint gate:** No issues.
+
+Result: ok
