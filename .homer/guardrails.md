@@ -229,3 +229,12 @@ When adding new Dart 3.8 syntax (null-aware elements `?expr`) in Homer runs, not
 
 ### [2026-06-12] LESSON (Oracle Prime rescue, iter-063)
 Task "Confirm 'Continue in GoCode' can target a local model and persists the seed (PRD §0.7)" is a VERIFICATION task, not an implementation task. The oracle already answered it in .homer/questions/answered/Q-20260612124100.md: mark complete AS-IS. Both PRD requirements are already met in source — transcript seed is carried via buildIdeSeedMessage (lib/features/ide_chats/continue_in_gocode.dart) and the user can pick a local model via the D2 badge. test/ide_chats_continue_test.dart passes (7/7) and flutter analyze is clean. Do NOT extend PendingIdeSeed with profileId/randomSeed auto-restore — that exceeds PRD scope. The verb is Confirm -> grep source, run scoped test + analyze, check the box. Do NOT re-read prd.md in a loop looking for "§0.7" (it does not exist; the mapping section is D4.2).
+
+### 2026-06-12 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-verify-20260612-144927.md)
+
+_Auto-recorded by Homer from `Q-verify-20260612-144927.md` so the next iter does not re-spiral on this blocker._
+
+1. Do NOT treat this as new feature work; run as the verification reviewer WITH tool access.
+2. For each checklist box, grep/read the named file and confirm the wiring exists and is reachable (not a stub/`false` default); check the box only when verified in code.
+3. Run `flutter analyze` and `flutter test` in `pockethands/` (use `timeout_sec: 900`+).
+4. If every item verifies AND the suite is green → emit `VERDICT: SATISFIED`. If any item is missing/partial → keep `VERDICT: REOPEN` with only the still-unmet boxes and let the loop continue on those.
