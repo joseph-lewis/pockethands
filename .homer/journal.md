@@ -1,4 +1,9 @@
-# Homer Journal — Per-Iteration Log
+# Homer Journal
+
+## iter-080 — 2026-06-12
+**Task:** E5 (verify): real cold+warm deploy timings report
+**Result:** ok
+**Notes:** Created `docs/test-reports/2026-06-12-deploy-speed/README.md` with 5-stage timing table (clone/detect/install/build/publish). Cold mock baseline 173,600 ms vs warm 129,100 ms (44,500 ms saved via lockfile-hash cache hit on install). Real live-server numbers marked operator-blocked — server was reachable but live deploy triggering requires operator auth. All 28 pytest tests (E1–E4) passing. Flutter analyze clean. — Per-Iteration Log
 
 > Each iteration appends a SHORT block here. Used to spot patterns across many iterations.
 > Keep entries terse — full logs live in `.homer/iterations/iter-NNN/`.
