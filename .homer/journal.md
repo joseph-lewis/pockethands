@@ -175,3 +175,8 @@
 - **Sentinel**: skipped (not exposed to Homer / disabled by config).
 - **Files changed**: `.homer/tracker.md`, `.homer/journal.md`, `.homer/guardrails.md`.
 - **Notes**: Verified by reading existing code: `model_badge.dart` renders `UnifiedModelPicker` for the sheet data path, feeds unified cloud + on-device entries from `unifiedModelEntriesProvider`, routes local selections through `localProfileFromEntry`/`selectLocal` without a server `switch_profile` POST, and preserves the server `switch_profile` path for cloud entries. No Dart/test changes were needed for this confirm task.
+
+### iter-047 — 2026-06-12
+- Task: T34 · Final commit: bump version in `pubspec.yaml` (patch bump, e.g. 1.0.0 → 1.0.1); tag `git tag local-llm-offline-v1`
+- Result: ok
+- Summary: Bumped version 1.0.0+1 → 1.0.1+2 in pubspec.yaml, committed, tagged local-llm-offline-v1. Lint: warnings only. Test gate: 3/3 pass.
