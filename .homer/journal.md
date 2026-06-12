@@ -212,3 +212,9 @@ Result: ok
 Task: T57 — Confirm 'Continue in GoCode' targets local model and persists seed
 Result: ok
 Notes: Tests already existed from prior iters (group 'continueInGoCode integration' in test/local_llm_offline_test.dart lines 1023-1085). Both tests pass: (1) continueInGoCode with local profile stages PendingIdeSeed, (2) seed persists until NewChatScreen consumes it (navigation simulation). No code changes needed. Test gate: 0 failures. Lint gate: no issues.
+
+## iter-063 (Oracle Prime rescue) — 2026-06-12
+Task: Confirm "Continue in GoCode" can target a local model and persists the seed (PRD §0.7).
+Diagnosis: cheap worker spiraled 3x re-reading prd.md for a non-existent "§0.7". This is a Confirm/verification task already answered by oracle (Q-20260612124100.md): mark complete as-is.
+Action: verified source (buildIdeSeedMessage + PendingIdeSeed + D2 badge local-model pick in lib/features/ide_chats/continue_in_gocode.dart), ran scoped gate test/ide_chats_continue_test.dart (7/7 pass) and flutter analyze (clean). Checked box. No code change needed. Recorded guardrail lesson.
+Result: ok
