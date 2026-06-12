@@ -54,3 +54,10 @@
 - **Diagnosis:** B2 was already fully implemented (BackgroundJobIndicator @ project_detail_screen.dart:170) with 2 passing widget tests; box was never checked, causing iter-017→019 to re-spiral. Journal's `a4cfe89` commit ref was a hallucination.
 - **Action:** verified test passes + `flutter analyze` clean on the 3 relevant lib files; checked the box; recorded anti-spiral lesson in guardrails.
 - **Files touched:** .homer/tracker.md, .homer/guardrails.md, .homer/journal.md (no lib changes needed).
+
+---
+iter: 022
+task: B4 (dart): _onPush routing for the 4 new kinds -> success/error dialog bound to job_id
+result: ok
+commit: 8aad82b
+summary: Added deployDone/deployFailed/buildDone/buildFailed to PushNotificationKind enum; parseKind cases; jobId+repoFullName on PushNotification; parsePush updated; _showJobResultDialog in PushNotificationListener; 15 tests pass, analyze clean.
