@@ -91,7 +91,7 @@ void main() {
     test('still parses a bare array of strings', () async {
       final adapter = _FakeAdapter((_) async => _json(['main', 'dev']));
       final result = await _service(adapter)
-          .search(baseUrl: _baseUrl, repository: 'a/b', query: '');
+          .search(baseUrl: _baseUrl, repository: 'a/b', provider: 'github', query: '');
       expect((result as GitBranchesOk).branches, <String>['main', 'dev']);
     });
 
@@ -100,14 +100,14 @@ void main() {
             'branches': ['main', {'name': 'release'}],
           }));
       final result = await _service(adapter)
-          .search(baseUrl: _baseUrl, repository: 'a/b', query: '');
+          .search(baseUrl: _baseUrl, repository: 'a/b', provider: 'github', query: '');
       expect((result as GitBranchesOk).branches, <String>['main', 'release']);
     });
 
     test('always sends the (possibly empty) query param', () async {
       final adapter = _FakeAdapter((_) async => _json({'items': []}));
       await _service(adapter)
-          .search(baseUrl: _baseUrl, repository: 'a/b', query: '');
+          .search(baseUrl: _baseUrl, repository: 'a/b', provider: 'github', query: '');
       expect(adapter.lastOptions!.uri.queryParameters['query'], '');
     });
 
@@ -115,7 +115,7 @@ void main() {
       final adapter =
           _FakeAdapter((_) async => _json({'detail': 'no'}, status: 401));
       final result = await _service(adapter)
-          .search(baseUrl: _baseUrl, repository: 'a/b', query: '');
+          .search(baseUrl: _baseUrl, repository: 'a/b', provider: 'github', query: '');
       expect(result, isA<GitBranchesUnauthorized>());
     });
 
@@ -123,7 +123,7 @@ void main() {
       final adapter =
           _FakeAdapter((_) async => _json({'detail': 'bad'}, status: 422));
       final result = await _service(adapter)
-          .search(baseUrl: _baseUrl, repository: 'a/b', query: '');
+          .search(baseUrl: _baseUrl, repository: 'a/b', provider: 'github', query: '');
       expect(result, isA<GitBranchesError>());
     });
   });
