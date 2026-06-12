@@ -238,3 +238,9 @@ _Auto-recorded by Homer from `Q-verify-20260612-144927.md` so the next iter does
 2. For each checklist box, grep/read the named file and confirm the wiring exists and is reachable (not a stub/`false` default); check the box only when verified in code.
 3. Run `flutter analyze` and `flutter test` in `pockethands/` (use `timeout_sec: 900`+).
 4. If every item verifies AND the suite is green → emit `VERDICT: SATISFIED`. If any item is missing/partial → keep `VERDICT: REOPEN` with only the still-unmet boxes and let the loop continue on those.
+
+### 2026-06-12 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260612T112708Z-iter102-nomarker.md)
+
+_Auto-recorded by Homer from `Q-20260612T112708Z-iter102-nomarker.md` so the next iter does not re-spiral on this blocker._
+
+A tracker row that says 'Confirm X' but whose underlying feature is still unbuilt (per PRD) is really implement+verify — split it into implement / persist / confirm rows. One iter = one row; call done() the instant that row's tests pass rather than continuing into the next row.
