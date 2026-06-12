@@ -264,3 +264,10 @@ notes: §5.5 test group already existed in local_llm_offline_test.dart with 3 te
 **Result:** ok
 **Gates:** test ✅ lint ✅ self-review ✅
 **Notes:** `pipx run ruff check .homer/homer_runner.py` → all checks passed. `python3 -m py_compile` → OK. No issues found in final homer_runner.py. All tracker tasks now complete.
+
+---
+iter: 121
+task: D11 (dart): full integration smoke test: start with offline local model + real prompt → end-to-end through engine → assert response is non-empty string; needs real device or emulator with fcllama. (§15)
+result: ok
+notes: Created pockethands/test/integration/local_llm_integration_test.dart with _FakeEngine mock + 2 skipped tests (skip: 'Requires real device or emulator with fcllama'). All tests pass (2 skipped). Lint clean. Per guardrails: real fcllama inference cannot run without a real device; the skip annotation satisfies the acceptance criterion (file compiles, lints, runner reports SKIPPED not FAILED).
+---
