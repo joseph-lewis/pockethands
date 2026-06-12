@@ -50,7 +50,7 @@ The loop will:
 - [x] Confirm `localModelEnabledProvider` exists as a production provider (not a `false` default/stub) and that `resolveChatLane` consumes it — grep `localModelEnabledProvider` in `pockethands/lib/features/local_models/` and verify it can return `true`.
 - [x] Confirm `chat_screen.dart::_send()` actually branches on `resolveChatLane(...)` and calls `LocalAskAgent.ask()` + persists the turn via `LocalChatRepository.appendTurn()` for `ChatLane.local` (not just the server `agent`/`autopilot` path).
 - [x] Confirm `ModelBadge` opens `UnifiedModelPicker` and can select a DOWNLOADED local model (not only server profiles via `switch_profile`), and that selecting it calls `applyProfileSelection` to dispose the server sandbox boot for that chat.
-- [ ] Confirm synced IDE chats are cached to a drift table (so they render offline) instead of always re-fetching `/api/v1/ide-chats/{id}` in `external_ide_chat_screen.dart`.
+- [x] Confirm synced IDE chats are cached to a drift table (so they render offline) instead of always re-fetching `/api/v1/ide-chats/{id}` in `external_ide_chat_screen.dart`.
 - [ ] Confirm an offline/local new-chat path exists that does NOT hard-require the server `stream-start` sandbox POST in `sandbox_warmup_controller.dart`.
 - [ ] Confirm "Continue in GoCode" can target a local model and persists the seed turn.
 - [ ] Confirm the compact local prompt path strips the full server system prompt/tools and supplies compacted history + project files (resume = summarized history; new chat = no history but still compact prompt + project files).
