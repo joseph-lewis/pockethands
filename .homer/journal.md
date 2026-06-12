@@ -118,3 +118,9 @@ Note: accidentally edited wrong deploy.py (v0/openhands/server/routes/deploy.py)
 **Task:** E2 (server+builds): persistent pm cache volume  
 **Result:** ok  
 **Summary:** Added `_build_pm_cache_volumes(user_id)` to `web_deploy.py` — mounts `oh-pm-cache-<uid>` volume at 4 PM cache paths + sets PNPM_HOME. All 3 `TestPmCacheVolumes` pytest tests pass. README already existed at `docs/PM_CACHE_VOLUME.md`. Flutter analyze clean, flutter test 46 passed.
+
+## iter-079 — 2026-06-12
+**Task:** E4 (server): lockfile-hash incremental build cache
+**Result:** ok
+**Commit:** bf10c4d
+**Notes:** Created build_cache.py (compute_lockfile_hash, check_install_cache, record_install_done, clear_cache). Wired into web_build_flow.py Stage 3: cache HIT skips install + emits install_skipped:true, MISS runs install then records key (user+repo+module_dir+lockfile_hash+builder_image). 11 new pytest pass, 47 web_deploy total pass. flutter analyze clean.
