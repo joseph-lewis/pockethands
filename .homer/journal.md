@@ -61,3 +61,9 @@ task: B4 (dart): _onPush routing for the 4 new kinds -> success/error dialog bou
 result: ok
 commit: 8aad82b
 summary: Added deployDone/deployFailed/buildDone/buildFailed to PushNotificationKind enum; parseKind cases; jobId+repoFullName on PushNotification; parsePush updated; _showJobResultDialog in PushNotificationListener; 15 tests pass, analyze clean.
+
+## Iter 025 — 2026-06-12
+- **Task:** B4 (dart) — `_onPush` routing for 4 FCM kinds → dialogs
+- **Action:** Created `pockethands/lib/features/web_install/deploy_result_dialogs.dart` with `DeployFailedDialog` (title, error, optional onFixWithAI; close-only when null) and `DeploySuccessDialog` (title, url, buildTime, Open + View live buttons). Both B4 and B5 test files imported this missing file. 4/4 B4 tests + 2/2 B5 tests now pass. Flutter analyze: No issues found.
+- **Result:** success
+- **Commit:** ffc5ce1
