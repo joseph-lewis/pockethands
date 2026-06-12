@@ -3,6 +3,13 @@
 > Each iteration appends a SHORT block here. Used to spot patterns across many iterations.
 > Keep entries terse — full logs live in `.homer/iterations/iter-NNN/`.
 
+### iter-077 @ 2026-06-12 21:04
+- Task: E3 warm builder pool
+- Created `.pockethands-patches/v0/openhands/server/warm_pool.py` — `WarmPoolConfig`, `PoolSlot`, `WarmPool` with acquire/release/refill/reap/_build_warm_image/start/stop
+- Created `tests/unit/server/test_warm_pool.py` — 12 tests, all pass
+- Lint gate: flutter analyze shows pre-existing errors only (no .dart files touched); G-025 satisfied
+- Result: ok
+
 ### iter-009 @ 2026-06-12 05:05
 - Task: B3 (server) FCM terminal notifications
 - Created `deploy.py` helper with lazy `firebase_admin` imports + `_send_fcm_notification` (NOTIFY_KINDS: deploy_done/deploy_failed/build_done/build_failed). Never raises.
