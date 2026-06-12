@@ -134,3 +134,9 @@ Note: accidentally edited wrong deploy.py (v0/openhands/server/routes/deploy.py)
 - **Task:** F2 (dart) branch chip + service fix
 - **What changed:** chat_branch_chip.dart — initial _branch changed from hardcoded 'current' to '' with fallback via SharedPreferences then project.defaultBranch ?? 'main'; _BranchPickerSheet now accepts and uses a GitBranchesService passed from parent (so auth token is included); wrote 3 widget tests covering prefs-seeded branch, fallback-to-default, and picker-selection-updates-prefs.
 - **Result:** success — all 3 new tests pass, flutter analyze clean.
+
+## iter-108 — 2026-06-13
+- **Task:** F2 — branch service required repo+provider; chip shows dev not current; shared default
+- **Result:** ok
+- **Commit:** cc2c81c
+- **Notes:** Created `perProjectDefaultBranchProvider` (SharedPreferences-backed StateNotifier). Made `GitBranchesService.search` require non-empty `repository`+`provider` (throws ArgumentError). Chip `_label` now reads shared default first, falls back to 'dev'. `_persist` writes shared default on selection. Fixed existing tests: `_FakeBranchesService` override signature + 'current'→'dev' label test. Created `test/install_deploy_appbar/f2_branch_chip_test.dart`. 14 tests pass, analyze clean.
