@@ -42,6 +42,6 @@ The loop will:
 - [x] Confirm the local lane is READ-ONLY (`ReadOnlyToolRegistry`); verify no write/run/fetch tool is reachable from `LocalAskAgent` (PRD §2).
 - [x] Confirm synced IDE chats are cached to a drift table and render offline — `external_ide_chat_screen.dart` must not hard-depend on a fresh `/api/v1/ide-chats/{id}` fetch (PRD §0.5).
 - [x] Confirm an offline/local new-chat path exists that does NOT hard-require the server `stream-start` sandbox POST in `sandbox_warmup_controller.dart` (PRD §0.6).
-- [ ] Confirm "Continue in GoCode" can target a local model and persists the seed (PRD §0.7).
-- [ ] Confirm the misc offline break points are handled: model-badge profile fetch, branch picker, image sends, warm-on-open re-warm (PRD §0.8).
+- [x] Confirm "Continue in GoCode" can target a local model and persists the seed (PRD §0.7).
+- [x] Confirm the misc offline break points are handled: model-badge profile fetch, branch picker, image sends, warm-on-open re-warm (PRD §0.8).
 - [x] Confirm `flutter analyze` is clean and the full test suite passes on the worktree before declaring SATISFIED.

@@ -218,3 +218,8 @@ Task: Confirm "Continue in GoCode" can target a local model and persists the see
 Diagnosis: cheap worker spiraled 3x re-reading prd.md for a non-existent "§0.7". This is a Confirm/verification task already answered by oracle (Q-20260612124100.md): mark complete as-is.
 Action: verified source (buildIdeSeedMessage + PendingIdeSeed + D2 badge local-model pick in lib/features/ide_chats/continue_in_gocode.dart), ran scoped gate test/ide_chats_continue_test.dart (7/7 pass) and flutter analyze (clean). Checked box. No code change needed. Recorded guardrail lesson.
 Result: ok
+
+## iter-064 — 2026-06-12T14:31:24Z
+**Task:** Confirm misc offline break points handled (PRD §0.8) — model-badge fallback, branch picker disable, image guard snackbar, warm-on-open early-return
+**Result:** ok
+**Notes:** All four §0.8 break points verified in existing code: model_badge.dart shows 'Local' chip offline; branch_picker_widget.dart disables switching with tooltip; conversation_screen.dart blocks image sends with snackbar; sandbox_warmup_controller.dart early-returns when offline/local. offline_break_points_test.dart: 4/4 tests pass. flutter analyze: 0 issues.
