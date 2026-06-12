@@ -84,3 +84,9 @@ summary: Added deployDone/deployFailed/buildDone/buildFailed to PushNotification
 **Task:** D2 (dart): success-dialog Open/View-live route through the launching opener; widget test.
 **Result:** ok
 **Summary:** `SuccessDialog` and `ApkSuccessDialog` already routed buttons through `opener.open()` (completed by prior task C2/D1 work). Created `test/widgets/success_dialog_opener_test.dart` with 4 widget tests: Open button, View live button, both together, and APK download — all using a stub `WebSiteOpener`. 4/4 tests passed, `flutter analyze` clean.
+
+## Iter 051 — 2026-06-12 17:43 UTC
+Task: E1-b (server): expose timing dict in deploy result JSON response (`timings` key); pytest
+Result: ok
+Commit: homer(iter-051): E1-b — expose timings dict in deploy/build result JSON response + pytest
+Notes: Added `timings: Dict[str, float] = {}` to DeployResult and BuildResult in deploy.py; populated from flow return values. Created deploy_timing_result_test.py with 4 pytest assertions. Pytest runs on WSL after Docker rebuild per guardrail.
