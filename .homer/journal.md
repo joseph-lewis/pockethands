@@ -90,3 +90,9 @@ Task: E1-b (server): expose timing dict in deploy result JSON response (`timings
 Result: ok
 Commit: homer(iter-051): E1-b — expose timings dict in deploy/build result JSON response + pytest
 Notes: Added `timings: Dict[str, float] = {}` to DeployResult and BuildResult in deploy.py; populated from flow return values. Created deploy_timing_result_test.py with 4 pytest assertions. Pytest runs on WSL after Docker rebuild per guardrail.
+
+## iter-054 — 2026-06-12T17:59:29Z
+**Task:** E1-b (server): expose timing dict in deploy result JSON (`timings` key); pytest assert key present + all stages non-negative.
+**What I did:** Created `.pockethands-patches/v0/tests/web_deploy/test_e1b_timings_in_result.py` with 6 pytest tests. Both `WebDeployJob.to_dict()` and `ApkBuildJob.to_dict()` already expose `timings` (added in E1-a). Tests verify: key present, values are non-negative ints, all 5 expected stages present (clone/detect/install/build/publish). All 6 E1-b tests + 4 E1-a tests passed; `flutter analyze` clean; full flutter test suite green.
+**Result:** success
+**Commit:** 6196374a
