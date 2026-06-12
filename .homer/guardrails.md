@@ -280,3 +280,9 @@ If a task involves both a routing change AND a persistence change, always split 
 _Auto-recorded by Homer from `Q-20260612T143046Z-iter116-nomarker.md` so the next iter does not re-spiral on this blocker._
 
 When a tracker row begins with 'Confirm ...' but the underlying PRD feature is still in the §0 MISSING list, treat it as build+verify and split into build sub-task(s) + a final confirm row BEFORE starting work — do not try to build and confirm a dormant feature in one iter.
+
+### 2026-06-13 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260612T161332Z-iter125-nomarker.md)
+
+_Auto-recorded by Homer from `Q-20260612T161332Z-iter125-nomarker.md` so the next iter does not re-spiral on this blocker._
+
+A tracker row that begins with 'Confirm …' but names behavior the PRD lists as a known gap is an IMPLEMENTATION task, not a check — it must be split into ≤1-iter sub-tasks, and the worker must call done() after each sub-task rather than chaining them.
