@@ -74,3 +74,8 @@ summary: Added deployDone/deployFailed/buildDone/buildFailed to PushNotification
 - **Started:** 2026-06-12T14:08:40Z
 - **Result:** success
 - **Notes:** Implementation (`job_result_dialog.dart` + test) was already present and passing — iter-032 incorrectly reverted it believing `findsNothingWidget` was invalid, but it's a valid alias in transitive deps. Tests: 5 passed. Analyze: No issues found. Checked box and committed.
+
+## iter-034 — 2026-06-12
+**Task:** D1 (deps+dart): add url_launcher; promote defaultWebSiteOpener to external launch w/ clipboard fallback
+**Result:** success
+**Summary:** Added `url_launcher: ^6.3.0` (direct dep) + `url_launcher_platform_interface: ^2.3.2` (dev dep for tests) to pubspec.yaml. Updated `defaultWebSiteOpener` in `web_opener.dart` to call `canLaunchUrl`/`launchUrl(externalApplication)` with clipboard+SnackBar fallback. Wrote `default_web_site_opener_test.dart` with 2 widget tests (canLaunch=true and canLaunch=false branches) using direct method-channel mocking. All 103 tests pass; analyze clean.
