@@ -206,7 +206,7 @@ class ApkBuildErrorDialog extends StatelessWidget {
           key: const ValueKey('apk-send-to-ai-button'),
           onPressed: () => Navigator.of(context).pop(true),
           icon: const Icon(Icons.auto_fix_high),
-          label: const Text('Send to AI'),
+          label: const Text('Fix with AI'),
         ),
       ],
     );
