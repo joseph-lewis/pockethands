@@ -24,7 +24,7 @@
 - [x] E1-c (dart): add a `TimingBreakdown` widget that parses `result.timings` and shows per-stage rows in the result dialog; widget test. (PRD §6.E1)
 - [x] E1-d (dart/server): end-to-end: full deploy mock returns timings → dialog shows breakdown; `flutter analyze` green. (PRD §6.E1)
 - [x] E2 (server+builds): persistent pm cache volume (pnpm store / npm / yarn / nuget), per-user mutable caches; README; unit asserts docker argv has cache mounts+env; operator does live rebuild. (PRD §6.E2)
-- [ ] E3 (server): warm builder pool (min/max/ttl/reap, concurrency-safe); pytest acquire/refill/reap/fallback. (PRD §6.E3)
+- [x] E3 (server): warm builder pool (min/max/ttl/reap, concurrency-safe); pytest acquire/refill/reap/fallback. (PRD §6.E3)
 - [ ] E4 (server): lockfile-hash incremental build cache (exact-match reuse, never cross user/repo); pytest skip-on-match + isolation. (PRD §6.E4)
 - [ ] E5 (verify): real cold+warm deploy timings report under docs/test-reports/<date>-deploy-speed/ with before/after + honest operator-blocked notes. (PRD §6.E5)
 - [ ] F1 (server): fix `/git/branches/search` 422 (empty query lists; default provider github; missing repository ⇒ clear 400); pytest. (PRD §7.F1)
