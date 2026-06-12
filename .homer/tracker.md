@@ -52,6 +52,6 @@ The loop will:
 - [x] Confirm `ModelBadge` opens `UnifiedModelPicker` and can select a DOWNLOADED local model (not only server profiles via `switch_profile`), and that selecting it calls `applyProfileSelection` to dispose the server sandbox boot for that chat.
 - [x] Confirm synced IDE chats are cached to a drift table (so they render offline) instead of always re-fetching `/api/v1/ide-chats/{id}` in `external_ide_chat_screen.dart`.
 - [x] Confirm an offline/local new-chat path exists that does NOT hard-require the server `stream-start` sandbox POST in `sandbox_warmup_controller.dart`.
-- [ ] Confirm "Continue in GoCode" can target a local model and persists the seed turn.
+- [x] Confirm "Continue in GoCode" can target a local model and persists the seed turn.
 - [ ] Confirm the compact local prompt path strips the full server system prompt/tools and supplies compacted history + project files (resume = summarized history; new chat = no history but still compact prompt + project files).
 - [ ] Run the project's analyze + test commands (e.g. `flutter analyze` and `flutter test`) in `pockethands/` and confirm zero new failures introduced by the local-lane wiring.
