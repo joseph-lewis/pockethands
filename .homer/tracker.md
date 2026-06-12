@@ -39,7 +39,7 @@ The loop will:
 - [x] Confirm `applyProfileSelection` disposes/short-circuits the server sandbox boot for a chat switched to local (PRD §3 diagram).
 - [x] Confirm `ModelBadge` offers downloaded local models via `UnifiedModelPicker`, not only server profiles via `switch_profile` (PRD §0.4).
 - [x] Confirm the local lane builds the COMPACT local system prompt + compacted history summary + project-files context, and strips the full server system prompt/tools (PRD §1). Confirm a NEW local chat under a project skips the history summary but still includes the compact prompt + project files.
-- [ ] Confirm the local lane is READ-ONLY (`ReadOnlyToolRegistry`); verify no write/run/fetch tool is reachable from `LocalAskAgent` (PRD §2).
+- [x] Confirm the local lane is READ-ONLY (`ReadOnlyToolRegistry`); verify no write/run/fetch tool is reachable from `LocalAskAgent` (PRD §2).
 - [ ] Confirm synced IDE chats are cached to a drift table and render offline — `external_ide_chat_screen.dart` must not hard-depend on a fresh `/api/v1/ide-chats/{id}` fetch (PRD §0.5).
 - [ ] Confirm an offline/local new-chat path exists that does NOT hard-require the server `stream-start` sandbox POST in `sandbox_warmup_controller.dart` (PRD §0.6).
 - [ ] Confirm "Continue in GoCode" can target a local model and persists the seed (PRD §0.7).

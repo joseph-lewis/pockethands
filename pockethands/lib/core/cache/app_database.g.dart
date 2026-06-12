@@ -5008,6 +5008,24 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       $LocalConversationsTable(this);
   late final $LocalEventsTable localEvents = $LocalEventsTable(this);
   late final $IdeChatCacheTable ideChatCache = $IdeChatCacheTable(this);
+  late final ConversationsDao conversationsDao =
+      ConversationsDao(this as AppDatabase);
+  late final RepositoriesDao repositoriesDao =
+      RepositoriesDao(this as AppDatabase);
+  late final EventsDao eventsDao = EventsDao(this as AppDatabase);
+  late final ProfilesDao profilesDao = ProfilesDao(this as AppDatabase);
+  late final SettingsDao settingsDao = SettingsDao(this as AppDatabase);
+  late final OutboxDao outboxDao = OutboxDao(this as AppDatabase);
+  late final LocalModelsDao localModelsDao =
+      LocalModelsDao(this as AppDatabase);
+  late final OfflineProjectsDao offlineProjectsDao =
+      OfflineProjectsDao(this as AppDatabase);
+  late final OfflineEditReposDao offlineEditReposDao =
+      OfflineEditReposDao(this as AppDatabase);
+  late final LocalConversationsDao localConversationsDao =
+      LocalConversationsDao(this as AppDatabase);
+  late final LocalEventsDao localEventsDao =
+      LocalEventsDao(this as AppDatabase);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
