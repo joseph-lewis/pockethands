@@ -169,3 +169,9 @@ commit: 1abfe93
 - Files changed: pockethands/lib/features/projects/widgets/project_detail_sub_app_bar.dart, pockethands/test/features/projects/widgets/project_detail_sub_app_bar_test.dart, .homer/tracker.md
 - Commit: e9a72911
 - Notes: Files already existed as untracked from prior aborted iter; simply ran tests (all pass), checked box, committed.
+
+## iter-142 — F8b Install/Open buttons in ProjectDetailSubAppBar
+- Task: F8b — Add Install/Open buttons to ProjectDetailSubAppBar wired to apkDetectProvider/webDetectProvider
+- Result: ok
+- Commit: ff727e0b
+- Notes: Updated widget to ConsumerWidget with apkDetectProvider + webDetectProvider wiring. Shows loading indicator (CircularProgressIndicator) while in-flight, Install/Open buttons based on detect state, hidden when neither installable. All 7 widget tests pass. Lint clean on task files. Pre-existing errors in other test files untouched.
