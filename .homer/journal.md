@@ -159,3 +159,13 @@ task: F6 (dart): ModelBadge shows real model name (after last `/`); add search t
 result: ok
 summary: _shortLabel getter was already present (AC-F6.1 done). Added search to _ProfilesSheetState: TextEditingController + _query state + _filtered getter (case-insensitive substring on name+model). Search TextField with key model-sheet-search inserted between title and divider. ListView now uses filtered list. Tests: 5/5 pass (label shortening, no-slash fallback, search field present, filter narrows, clear restores). flutter analyze: No issues found.
 commit: 1abfe93
+
+### iter-141 @ 2026-06-13 21:03
+- Task picked: F8a (dart): ProjectDetailSubAppBar skeleton — slim half-height PreferredSize toolbar, full project name with TextOverflow.ellipsis inside a Flexible; widget test: renders long name without overflow error.
+- Result: success
+- Tests: pass (2/2)
+- Lint: pass (No issues found)
+- Sentinel: skipped
+- Files changed: pockethands/lib/features/projects/widgets/project_detail_sub_app_bar.dart, pockethands/test/features/projects/widgets/project_detail_sub_app_bar_test.dart, .homer/tracker.md
+- Commit: e9a72911
+- Notes: Files already existed as untracked from prior aborted iter; simply ran tests (all pass), checked box, committed.
