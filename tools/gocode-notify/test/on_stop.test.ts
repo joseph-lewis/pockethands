@@ -22,6 +22,7 @@ import {
   autopilotOwnsTurn,
   parseCursorStopStatus,
   cursorStopStatusToKind,
+  shouldSuppressAbortedStop,
   AUTOPILOT_OWNS_TURN_ENV,
   type OnStopOptions,
 } from "../src/on_stop.js";
@@ -596,8 +597,25 @@ test("cursorStopStatusToKind: completed → finished", () => {
   assert.equal(cursorStopStatusToKind("completed"), "finished");
 });
 
-test("cursorStopStatusToKind: aborted → awaiting_input", () => {
-  assert.equal(cursorStopStatusToKind("aborted"), "awaiting_input");
+test("cursorStopStatusToKind: aborted → finished (defensive fallback only — live path suppresses; 2026-06-13)", () => {
+  // The live onStop path SUPPRESSES Cursor aborts before this kind is used
+  // (shouldSuppressAbortedStop). This fallback exists only for a caller that
+  // bypasses the gate — it must still never be a question (was awaiting_input
+  // under the original T-CUR1 stand-in, which fired false question pushes).
+  assert.equal(cursorStopStatusToKind("aborted"), "finished");
+});
+
+test("shouldSuppressAbortedStop: ONLY Cursor + aborted suppresses (manual-stop discriminator; 2026-06-13)", () => {
+  // The one runtime+status combo that reliably means "the user pressed Stop".
+  assert.equal(shouldSuppressAbortedStop("cursor", "aborted"), true);
+  // Cursor non-abort statuses still notify (normal completion / error).
+  assert.equal(shouldSuppressAbortedStop("cursor", "completed"), false);
+  assert.equal(shouldSuppressAbortedStop("cursor", "error"), false);
+  assert.equal(shouldSuppressAbortedStop("cursor", undefined), false);
+  // Other runtimes have no reliable manual-stop signal → never suppressed here.
+  assert.equal(shouldSuppressAbortedStop("claude_code", "aborted"), false);
+  assert.equal(shouldSuppressAbortedStop("opencode", "aborted"), false);
+  assert.equal(shouldSuppressAbortedStop(undefined, "aborted"), false);
 });
 
 test("cursorStopStatusToKind: error → error", () => {
@@ -628,7 +646,7 @@ test("hookStdin completed → onStop sends 'finished' kind", async () => {
   assert.equal(sendCalls[0].kind, "finished");
 });
 
-test("hookStdin aborted → onStop sends 'awaiting_input' kind", async () => {
+test("Cursor aborted → onStop SUPPRESSES the ping entirely (user pressed Stop — no notification; 2026-06-13)", async () => {
   const sendCalls: SendPayload[] = [];
   const res = await onStop({
     source: "cursor",
@@ -641,9 +659,52 @@ test("hookStdin aborted → onStop sends 'awaiting_input' kind", async () => {
       return { ok: true };
     },
   });
+  // A manual interrupt is neither a question nor a turn the user wants pinged.
+  assert.equal(res.mode, "aborted-suppressed");
+  assert.equal(sendCalls.length, 0, "no notification is sent on a manual Cursor stop");
+});
+
+test("Cursor aborted → suppression runs even with auto-push ON (manual stop never pushes/pings; 2026-06-13)", async () => {
+  const pushCalls: import("../src/push.js").PushOnStopOptions[] = [];
+  const sendCalls: SendPayload[] = [];
+  const res = await onStop({
+    source: "cursor",
+    hookStdin: JSON.stringify({ status: "aborted" }),
+    resolveSettings: stubResolve(settings(true)), // auto-push ON
+    deriveRepo: async () => REPO,
+    pushImpl: async (o) => {
+      pushCalls.push(o);
+      return { outcome: "pushed", branch: "feature", sha: "deadbee", notified: true };
+    },
+    sendImpl: async (p: SendPayload): Promise<SendResult> => {
+      sendCalls.push(p);
+      return { ok: true };
+    },
+  });
+  assert.equal(res.mode, "aborted-suppressed", "manual stop suppresses before the auto-push branch");
+  assert.equal(pushCalls.length, 0, "a manual interrupt must not trigger an auto-push");
+  assert.equal(sendCalls.length, 0, "a manual interrupt must not send any notification");
+});
+
+test("non-Cursor aborted is NOT suppressed (Claude/OpenCode lack a reliable manual-stop signal → finished fallback)", async () => {
+  const sendCalls: SendPayload[] = [];
+  // claude_code has no `status` field in its Stop hook, but if a future/unknown
+  // payload carried status:aborted from a non-cursor source, we must NOT suppress
+  // it (we can't distinguish manual-stop there) — it falls back to `finished`.
+  const res = await onStop({
+    source: "claude_code",
+    hookStdin: JSON.stringify({ status: "aborted" }),
+    resolveSettings: stubResolve(settings(false)),
+    deriveRepo: async () => REPO,
+    dedupCheck: async () => "send",
+    sendImpl: async (p: SendPayload): Promise<SendResult> => {
+      sendCalls.push(p);
+      return { ok: true };
+    },
+  });
   assert.equal(res.mode, "send");
   assert.equal(sendCalls.length, 1);
-  assert.equal(sendCalls[0].kind, "awaiting_input");
+  assert.equal(sendCalls[0].kind, "finished", "non-cursor aborted falls back to finished, never a question");
 });
 
 test("hookStdin error → onStop sends 'error' kind", async () => {
@@ -723,7 +784,9 @@ test("hookStdin does NOT affect the auto-push path (push flow determines its own
   const sendCalls: SendPayload[] = [];
   const res = await onStop({
     source: "cursor",
-    hookStdin: JSON.stringify({ status: "aborted" }), // would map to awaiting_input
+    // `completed` (NOT aborted): aborted now suppresses upstream, so use a normal
+    // completion to prove the auto-push branch owns the notification kind.
+    hookStdin: JSON.stringify({ status: "completed" }),
     resolveSettings: stubResolve(settings(true)), // auto-push ON
     deriveRepo: async () => REPO,
     pushImpl: async (o) => {
@@ -742,7 +805,7 @@ test("hookStdin does NOT affect the auto-push path (push flow determines its own
 
 // ── T-CUR1: cmdOnStop hookStdin injection tests ───────────────────────────────
 
-test("cmdOnStop: hookStdin dep bypasses stdin read; aborted → awaiting_input kind emitted", async () => {
+test("cmdOnStop: hookStdin dep bypasses stdin read; aborted status passed through to dispatcher", async () => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "gocode-onstop-cur1-"));
   const code = await cmdOnStop(["--source", "cursor"], {
     home,

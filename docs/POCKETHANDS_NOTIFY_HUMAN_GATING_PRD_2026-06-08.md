@@ -399,12 +399,39 @@ hand-edit a specific machine's hooks.
 
 **Strategy — map Cursor's `stop.status` to the right kind (best available signal):**
 
-- `status === 'completed'` → `finished` (today's behaviour — keep).
-- `status === 'aborted'` → treat as `awaiting_input`-class **"Agent stopped —
-  may need you"**. An aborted turn in Cursor is the closest signal to "the agent
-  yielded back to the human" (it stopped without completing). This is the
-  pragmatic stand-in for Claude's `Notification`.
+- `status === 'completed'` → `finished` (clean turn completion).
+- `status === 'aborted'` → **SUPPRESS (send nothing).** **⚠️ SUPERSEDED
+  2026-06-13 — see the correction note below.** This was originally an
+  `awaiting_input`-class "Agent stopped — may need you" stand-in for Claude's
+  `Notification`, but it fired a FALSE question push every time the user pressed
+  the Stop button.
 - `status === 'error'` → `error` ("Agent hit an error").
+
+> **CORRECTION (2026-06-13) — Cursor `aborted` → SUPPRESS (no notification).**
+> Cursor fires `stop.status: "aborted"` when the **user manually presses the
+> Stop button** to interrupt a turn — a RELIABLE manual-stop signal (distinct
+> from `completed`). The original `aborted → awaiting_input` stand-in sent a
+> false **"Agent needs you"** push on every manual interrupt (the reported bug).
+> Per the user's follow-up, a manual stop must send **NO notification at all**.
+>
+> **The implemented behaviour (`tools/gocode-notify/src/on_stop.ts`):**
+> - **Cursor `aborted`** → `onStop` short-circuits via
+>   `shouldSuppressAbortedStop(source, status)` at "Step 0.5", BEFORE the
+>   auto-push OR plain-send paths, and returns `mode: "aborted-suppressed"` —
+>   no push, no commit, no ping. (Cursor is the only runtime with a reliable
+>   manual-stop discriminator.)
+> - **Claude Code & OpenCode** → their `Stop` / `session.idle` / `session.status`
+>   hooks fire IDENTICALLY for a normal completion and a manual stop (no field
+>   distinguishes them), so suppressing there would eat legitimate completion
+>   pings. They keep the **`finished` fallback** (the user's explicit "if not
+>   possible, just send a DONE notification instead").
+> - `cursorStopStatusToKind('aborted')` still returns `finished` as a *defensive
+>   fallback* for any caller that bypasses the suppression gate — never a question.
+>
+> **Real "agent needs you" pings are unaffected:** Claude Code keeps its
+> dedicated `Notification → awaiting_input` hook (a genuine needs-input signal),
+> and the CORRECT Cursor real-question signal remains the future `AskQuestion`
+> `postToolUse` hook (T-CUR3 below) — never the `aborted` stand-in.
 
 This requires the `on-stop` dispatcher to **read Cursor's stdin JSON** and
 branch on `status`, instead of unconditionally sending `finished`. The Cursor
@@ -420,11 +447,14 @@ tool. Tracked as a follow-up (T-CUR3), not required for the core fix.
 
 - **T-CUR1 — `on-stop` consumes Cursor `stop` status.** In `src/on_stop.ts`,
   parse the stdin hook JSON (when present) and map
-  `completed→finished` / `aborted→awaiting_input` / `error→error`. Keep the
-  existing auto-push branch for `completed`. Fully back-compatible: absent/empty
-  stdin → today's `finished` behaviour. The kind chosen still flows through the
-  SAME server gate (§5/§6) so foreground-suppression + dedup apply. *Tests:*
-  stub stdin with each status → asserts the emitted kind.
+  `completed→finished` / **Cursor `aborted`→SUPPRESS** *(see 2026-06-13
+  correction above; was `aborted→awaiting_input`, briefly `→finished`)* /
+  `error→error`. Keep the existing auto-push branch for `completed`. Fully
+  back-compatible: absent/empty stdin → `finished`. Non-suppressed kinds still
+  flow through the SAME server gate (§5/§6) so foreground-suppression + dedup
+  apply. *Tests:* stub stdin with each status → asserts the emitted kind, plus
+  `shouldSuppressAbortedStop` unit coverage + an `onStop` suppression test
+  (Cursor `aborted` → `mode: "aborted-suppressed"`, zero sends, zero pushes).
 - **T-CUR2 — Cursor `stop` hook passes the event through.** In `src/cursor.ts`,
   ensure `CURSOR_STOP_COMMAND` lets `on-stop` see the hook stdin (it already runs
   `on-stop --source cursor`; confirm stdin is forwarded, add `--from-hook cursor`
