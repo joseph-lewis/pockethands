@@ -152,3 +152,10 @@ iter: 120
 task: F5 (dart): editable web slug field w/ live /web/slug/check + full-URL preview + slugOverride on deploy; widget tests.
 result: ok
 notes: F5 implementation and tests were already committed in a prior iteration. Verified: flutter analyze (No issues), flutter test test/web_slug_check_test.dart (5/5 pass). Checked tracker box.
+
+---
+iter: 122
+task: F6 (dart): ModelBadge shows real model name (after last `/`); add search to switch sheet; keep current-tick + default-star; widget tests.
+result: ok
+summary: _shortLabel getter was already present (AC-F6.1 done). Added search to _ProfilesSheetState: TextEditingController + _query state + _filtered getter (case-insensitive substring on name+model). Search TextField with key model-sheet-search inserted between title and divider. ListView now uses filtered list. Tests: 5/5 pass (label shortening, no-slash fallback, search field present, filter narrows, clear restores). flutter analyze: No issues found.
+commit: 1abfe93

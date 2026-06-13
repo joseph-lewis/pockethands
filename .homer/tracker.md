@@ -32,7 +32,7 @@
 - [x] F3 (dart): simplify `_BranchPickerSheet` (compact auto-push line, keep search/use-current/list+check); widget test. (PRD §7.F3)
 - [x] F4 (dart): install-screen branch dropdown — defaults to project default, threads `gitRef`, writes back shared default, feeds Fix-with-AI handoff branch; widget tests. (PRD §7.F4)
 - [x] F5 (dart): editable web slug field w/ live `/web/slug/check` + full-URL preview + `slugOverride` on deploy; widget tests. (PRD §7.F5)
-- [ ] F6 (dart): ModelBadge shows real model name (after last `/`); add search to switch sheet; keep current-tick + default-star; widget tests. (PRD §7.F6)
+- [x] F6 (dart): ModelBadge shows real model name (after last `/`); add search to switch sheet; keep current-tick + default-star; widget tests. (PRD §7.F6)
 - [ ] F7 (dart): chat-screen slim sub-app-bar (PreferredSize) hosting named branch+model pills; roof banner repositioned BELOW it (position-only); widget/golden tests + keyboard-safety. (PRD §7.F7)
 - [ ] F8 (dart): project-detail slim sub-app-bar hosting named Install/Open + settings + background-job indicator; full project name unclipped; widget tests. (PRD §7.F8)
 - [ ] G1 (dart): Fix-with-AI handoff opens ChatScreen immediately (skip launcher), warm at top, seed preloaded, send held until READY; gate to seeded/handoff case; widget tests + normal-new-chat regression. (PRD §8.G1)
