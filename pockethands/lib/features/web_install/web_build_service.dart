@@ -230,6 +230,26 @@ class WebDeployHandle {
   final String slug;
 }
 
+@immutable
+class WebSlugCheck {
+  const WebSlugCheck({required this.available, this.reason, this.suggestion});
+
+  final bool available;
+  final String? reason;
+  final String? suggestion;
+
+  static WebSlugCheck fromJson(Object? raw) {
+    final map = raw is Map
+        ? raw.map((k, v) => MapEntry(k.toString(), v))
+        : <String, dynamic>{};
+    return WebSlugCheck(
+      available: map['available'] == true,
+      reason: map['reason'] as String?,
+      suggestion: (map['suggestion'] ?? map['suggestedSlug']) as String?,
+    );
+  }
+}
+
 /// The build client. Production wires it with [authenticatedDioProvider]; tests
 /// inject a `Dio` with a scripted adapter.
 class WebBuildService {
