@@ -1176,35 +1176,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             );
           },
         ),
-        // PRD §7.4: app-bar model badge — tap → bottom sheet of
-        // saved profiles → `switch_profile`. Hidden when the
-        // session is unauthorized (no point letting the user try
-        // to swap a model with a dead JWT). The overflow menu
-        // (Pause / Resume sandbox per PRD §4.5 + §7.4) follows
-        // the same rule — no point letting the user fire actions
-        // that will 401 immediately.
+        // Keep the top AppBar title-first. The branch/model selectors live in
+        // the slim sub-app-bar below so long conversation names are no longer
+        // squeezed by three action pills (F7).
+        bottom: s.unauthorized
+            ? null
+            : _ChatSubAppBar(
+                conversationId: conversationId,
+                repoIdentity: repoIdentity,
+              ),
         actions: [
-          // Branch chip (Issue 9 + GOCODE_NOTIFY PRD §5.3 / D3 / T-A7).
-          // Always-visible branch indicator; tapping ALWAYS opens the branch
-          // picker (lists every branch the server can see for this repo and
-          // lets the user switch). The auto-push state is shown as a banner
-          // inside the picker, with a shortcut to the full Notify settings.
-          // Hidden when unauthorized, matching the other app-bar actions.
-          if (!s.unauthorized)
-            ChatBranchChip(
-              conversationId: conversationId,
-              repoKey: repoIdentity?.repoKey,
-              repoLabel: repoIdentity?.repoLabel,
-              repoFullName: repoIdentity?.repoFullName,
-              gitProvider: repoIdentity?.gitProvider,
-            ),
           // PRD §6.1/§6.2 + Phase 5: the manual Agent⇄Autopilot toggle is
           // removed. Routing is now automatic on send (heuristic + classifier)
           // with an always-on manual "Run on Autopilot" override in the
           // composer (see ManualAutopilotAction), so no AppBar mode switch is
           // needed.
-          if (!s.unauthorized)
-            ModelBadge(conversationId: conversationId),
           // UX fix batch 2026-06-04 (#4/#6): a circular Autopilot pill that
           // appears ONLY while a loop is live for this conversation and opens
           // the dashboard as a fullscreen dialog layered over the chat. This
@@ -1341,6 +1327,50 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return _MessageList(
       messages: messages,
       conversationId: widget.conversationId,
+    );
+  }
+}
+
+class _ChatSubAppBar extends StatelessWidget implements PreferredSizeWidget {
+  const _ChatSubAppBar({
+    required this.conversationId,
+    required this.repoIdentity,
+  });
+
+  final String conversationId;
+  final ChatRepoIdentity? repoIdentity;
+
+  @override
+  Size get preferredSize => const Size.fromHeight(44);
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      key: const ValueKey('chat-slim-sub-app-bar'),
+      color: scheme.surface,
+      elevation: 1,
+      child: SafeArea(
+        top: false,
+        bottom: false,
+        child: SizedBox(
+          height: preferredSize.height,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            children: [
+              ChatBranchChip(
+                conversationId: conversationId,
+                repoKey: repoIdentity?.repoKey,
+                repoLabel: repoIdentity?.repoLabel,
+                repoFullName: repoIdentity?.repoFullName,
+                gitProvider: repoIdentity?.gitProvider,
+              ),
+              ModelBadge(conversationId: conversationId),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
