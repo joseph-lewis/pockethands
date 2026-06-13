@@ -20,6 +20,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/cache/cache_scope.dart';
 import '../../core/server/server_config.dart';
+import '../../core/widgets/timing_breakdown.dart';
 import 'background_jobs_provider.dart';
 import 'web_build_service.dart';
 
@@ -153,6 +154,38 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
     _ticker = null;
     _stopwatch.stop();
     _elapsed = _stopwatch.elapsed;
+  }
+
+  void _onSlugChanged() {
+    _slugDebounce?.cancel();
+    final slug = _slugController.text.trim();
+    setState(() {
+      _slugCheck = null;
+      _slugChecking = slug.isNotEmpty;
+    });
+    if (slug.isEmpty) return;
+    _slugDebounce = Timer(const Duration(milliseconds: 300), _checkSlug);
+  }
+
+  Future<void> _checkSlug() async {
+    final slug = _slugController.text.trim();
+    if (slug.isEmpty) return;
+    final buildService = ref.read(webBuildServiceProvider);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    try {
+      final check = await buildService.checkSlug(baseUrl: baseUrl, slug: slug);
+      if (!mounted || _slugController.text.trim() != slug) return;
+      setState(() {
+        _slugCheck = check;
+        _slugChecking = false;
+      });
+    } catch (_) {
+      if (!mounted || _slugController.text.trim() != slug) return;
+      setState(() {
+        _slugCheck = const WebSlugCheck(available: false, reason: 'unreachable');
+        _slugChecking = false;
+      });
+    }
   }
 
   Future<void> _run() async {
