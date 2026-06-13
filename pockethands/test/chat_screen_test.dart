@@ -30,6 +30,7 @@ import 'package:pockethands/core/auth/account.dart';
 import 'package:pockethands/core/auth/account_store.dart';
 import 'package:pockethands/core/auth/github_oauth_service.dart';
 import 'package:pockethands/core/connectivity/connectivity_controller.dart';
+import 'package:pockethands/features/conversations/autopilot_loop_active.dart';
 import 'package:pockethands/features/conversations/chat_screen.dart';
 import 'package:pockethands/features/conversations/event.dart';
 import 'package:pockethands/features/conversations/events_service.dart';
@@ -39,10 +40,7 @@ import 'package:pockethands/features/conversations/repo_identity.dart';
 import 'package:pockethands/features/conversations/status_pill.dart';
 
 class _FakeAdapter implements HttpClientAdapter {
-  _FakeAdapter({
-    this.statusCode = 200,
-    this.body = const <Object>[],
-  });
+  _FakeAdapter({this.statusCode = 200, this.body = const <Object>[]});
 
   int statusCode;
   Object body;
@@ -158,22 +156,25 @@ ProviderScope _harness({
   required _FakeAdapter adapter,
   required String conversationId,
   Duration pollInterval = const Duration(days: 1),
+  bool loopActive = false,
 }) {
   return ProviderScope(
     overrides: [
       accountStoreProvider.overrideWithValue(store),
       apiClientProvider.overrideWithValue(_StubApiClient()),
       authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
-      githubOAuthServiceProvider
-          .overrideWithValue(_StubGitHubOAuthService()),
+      githubOAuthServiceProvider.overrideWithValue(_StubGitHubOAuthService()),
       chatEventsPollIntervalProvider.overrideWithValue(pollInterval),
       // Resolve the AppBar title synchronously to the fallback label so the
       // chat tests don't depend on (and aren't slowed by) the
       // `/app-conversations/search` round-trip the title FutureProvider would
       // otherwise make through the fake adapter.
-      conversationTitleProvider(conversationId).overrideWith(
-        (ref) async => fallbackConversationLabel(conversationId),
-      ),
+      conversationTitleProvider(
+        conversationId,
+      ).overrideWith((ref) async => fallbackConversationLabel(conversationId)),
+      autopilotLoopActiveProvider(
+        conversationId,
+      ).overrideWith((ref) => Stream<bool>.value(loopActive)),
       goRouterProvider.overrideWith((ref) {
         return GoRouter(
           initialLocation: '/conversations/$conversationId',
@@ -280,24 +281,23 @@ void main() {
   });
 
   group('EventsService.fetch', () {
-    test('hits /api/v1/conversation/<id>/events/search with sort_order',
-        () async {
-      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
-      final service = EventsService(dio: _fakeDio(adapter));
-      await service.fetch(
-        baseUrl: 'https://example.com',
-        conversationId: 'conv-xyz',
-      );
-      final req = adapter.requests.single;
-      expect(req.uri.path, '/api/v1/conversation/conv-xyz/events/search');
-      expect(req.uri.queryParameters['sort_order'], 'TIMESTAMP');
-      expect(req.uri.queryParameters['limit'], '100');
-      // First poll has no cursor.
-      expect(
-        req.uri.queryParameters.containsKey('timestamp__gte'),
-        isFalse,
-      );
-    });
+    test(
+      'hits /api/v1/conversation/<id>/events/search with sort_order',
+      () async {
+        final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+        final service = EventsService(dio: _fakeDio(adapter));
+        await service.fetch(
+          baseUrl: 'https://example.com',
+          conversationId: 'conv-xyz',
+        );
+        final req = adapter.requests.single;
+        expect(req.uri.path, '/api/v1/conversation/conv-xyz/events/search');
+        expect(req.uri.queryParameters['sort_order'], 'TIMESTAMP');
+        expect(req.uri.queryParameters['limit'], '100');
+        // First poll has no cursor.
+        expect(req.uri.queryParameters.containsKey('timestamp__gte'), isFalse);
+      },
+    );
 
     test('sends timestamp__gte when a cursor is supplied', () async {
       final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
@@ -390,11 +390,9 @@ void main() {
           },
         ],
       );
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-      ));
+      await tester.pumpWidget(
+        _harness(store: store, adapter: adapter, conversationId: 'conv-1'),
+      );
       await tester.pumpAndSettle();
 
       expect(find.text('Hello agent'), findsOneWidget);
@@ -409,57 +407,76 @@ void main() {
           .where((r) => r.uri.path.contains('/events/search'))
           .toList();
       expect(eventReqs, isNotEmpty);
-      expect(eventReqs.first.uri.path,
-          '/api/v1/conversation/conv-1/events/search');
+      expect(
+        eventReqs.first.uri.path,
+        '/api/v1/conversation/conv-1/events/search',
+      );
     });
 
-    testWidgets('F7 renders chat sub-app-bar pills without clipping title',
-        (tester) async {
+    testWidgets('F7 renders chat sub-app-bar pills without clipping title', (
+      tester,
+    ) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: _FakeAdapter(),
-        conversationId: 'conv-1',
-      ));
+      await tester.pumpWidget(
+        _harness(
+          store: store,
+          adapter: _FakeAdapter(),
+          conversationId: 'conv-1',
+        ),
+      );
       await tester.pumpAndSettle();
 
       expect(find.byKey(const ValueKey('chat-subappbar')), findsOneWidget);
       expect(find.byKey(const ValueKey('chat-branch-chip')), findsOneWidget);
       expect(find.byKey(const ValueKey('chat-model-badge')), findsOneWidget);
       expect(find.text('Conversation conv-'), findsOneWidget);
-      expect(tester.getRect(find.text('Conversation conv-')).width, greaterThan(40));
+      expect(
+        tester.getRect(find.text('Conversation conv-')).width,
+        greaterThan(40),
+      );
     });
 
-    testWidgets('F7 keeps active roof banner below chat sub-app-bar',
-        (tester) async {
+    testWidgets('F7 keeps active roof banner below chat sub-app-bar', (
+      tester,
+    ) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: _FakeAdapter(),
-        conversationId: 'conv-1',
-      ));
+      await tester.pumpWidget(
+        _harness(
+          store: store,
+          adapter: _FakeAdapter(),
+          conversationId: 'conv-1',
+          loopActive: true,
+        ),
+      );
       await tester.pumpAndSettle();
-      await tester.pump(const Duration(milliseconds: 100));
 
       final subbar = find.byKey(const ValueKey('chat-subappbar'));
-      final roof = find.byKey(const ValueKey('autopilot-roof-banner-collapsed'));
+      final roof = find.byKey(
+        const ValueKey('autopilot-roof-banner-collapsed'),
+      );
       expect(subbar, findsOneWidget);
       expect(roof, findsOneWidget);
-      expect(tester.getBottomLeft(subbar).dy,
-          lessThanOrEqualTo(tester.getTopLeft(roof).dy));
+      expect(
+        tester.getBottomLeft(subbar).dy,
+        lessThanOrEqualTo(tester.getTopLeft(roof).dy),
+      );
     });
 
-    testWidgets('F7 keyboard inset does not dislodge slim sub-app-bar order',
-        (tester) async {
+    testWidgets('F7 keyboard inset does not dislodge slim sub-app-bar order', (
+      tester,
+    ) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: _FakeAdapter(),
-        conversationId: 'conv-1',
-      ));
+      await tester.pumpWidget(
+        _harness(
+          store: store,
+          adapter: _FakeAdapter(),
+          conversationId: 'conv-1',
+          loopActive: true,
+        ),
+      );
       await tester.pumpAndSettle();
 
       tester.view.viewInsets = const FakeViewPadding(bottom: 320);
@@ -467,103 +484,110 @@ void main() {
       await tester.pumpAndSettle();
 
       final subbar = find.byKey(const ValueKey('chat-subappbar'));
-      final roof = find.byKey(const ValueKey('autopilot-roof-banner-collapsed'));
+      final roof = find.byKey(
+        const ValueKey('autopilot-roof-banner-collapsed'),
+      );
       expect(subbar, findsOneWidget);
       expect(roof, findsOneWidget);
-      expect(tester.getBottomLeft(subbar).dy,
-          lessThanOrEqualTo(tester.getTopLeft(roof).dy));
+      expect(
+        tester.getBottomLeft(subbar).dy,
+        lessThanOrEqualTo(tester.getTopLeft(roof).dy),
+      );
     });
 
     testWidgets(
-        'opens an existing chat scrolled to the NEWEST message at the bottom '
-        '(PRD §2.1 deliverable 1)', (tester) async {
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
-      // Seed enough messages to overflow the test viewport so "top" vs
-      // "bottom" is observable: ListView builds lazily, so the OLDEST rows are
-      // not in the tree when we open at the bottom, and the NEWEST are.
-      final backlog = <Map<String, Object?>>[
-        for (var i = 0; i < 40; i++)
-          {
-            'id': 'evt-$i',
-            'kind': 'message',
-            'role': i.isEven ? 'user' : 'assistant',
-            'content': 'scroll line $i',
-            'timestamp':
-                '2024-01-02T03:04:${(5 + i).toString().padLeft(2, '0')}Z',
-          },
-      ];
-      final adapter = _FakeAdapter(statusCode: 200, body: backlog);
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-      ));
-      await tester.pumpAndSettle();
+      'opens an existing chat scrolled to the NEWEST message at the bottom '
+      '(PRD §2.1 deliverable 1)',
+      (tester) async {
+        final store = InMemoryAccountStore();
+        await _seedActiveAccount(store);
+        // Seed enough messages to overflow the test viewport so "top" vs
+        // "bottom" is observable: ListView builds lazily, so the OLDEST rows are
+        // not in the tree when we open at the bottom, and the NEWEST are.
+        final backlog = <Map<String, Object?>>[
+          for (var i = 0; i < 40; i++)
+            {
+              'id': 'evt-$i',
+              'kind': 'message',
+              'role': i.isEven ? 'user' : 'assistant',
+              'content': 'scroll line $i',
+              'timestamp':
+                  '2024-01-02T03:04:${(5 + i).toString().padLeft(2, '0')}Z',
+            },
+        ];
+        final adapter = _FakeAdapter(statusCode: 200, body: backlog);
+        await tester.pumpWidget(
+          _harness(store: store, adapter: adapter, conversationId: 'conv-1'),
+        );
+        await tester.pumpAndSettle();
 
-      // Newest message is visible at the bottom; oldest is scrolled off-screen
-      // above (and thus not built by the lazy ListView). Opening at the TOP
-      // would invert both expectations.
-      expect(find.text('scroll line 39'), findsOneWidget);
-      expect(find.text('scroll line 0'), findsNothing);
-    });
-
-    testWidgets(
-        'resuming an old chat whose history streams in AFTER the first frame '
-        'still opens at the bottom (PRD §2.1 deliverable 1 — resume timing)',
-        (tester) async {
-      // PRD §1.1: an existing (synced OR resumed) chat is `newChatHandoff ==
-      // null` and renders the same `_MessageList`, so the bottom-anchor fix is
-      // shared. This test isolates the RESUME race the synchronous-backlog
-      // test above does not: the screen mounts with an EMPTY list (the server
-      // is still assembling the old transcript), then the multi-screen history
-      // arrives on a later poll. The one-shot jump must fire via
-      // `didUpdateWidget` when the backlog first fills, landing on the newest
-      // message — not leaving the view stuck at the top.
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
-      final backlog = <Map<String, Object?>>[
-        for (var i = 0; i < 40; i++)
-          {
-            'id': 'evt-$i',
-            'kind': 'message',
-            'role': i.isEven ? 'user' : 'assistant',
-            'content': 'resume line $i',
-            'timestamp':
-                '2024-01-02T03:04:${(5 + i).toString().padLeft(2, '0')}Z',
-          },
-      ];
-      final adapter = _FakeAdapter();
-      // First poll: empty (transcript not ready yet). Second poll: full
-      // backlog — exercises the empty→filled `didUpdateWidget` re-jump.
-      adapter.script([const <Object>[], backlog]);
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-        pollInterval: const Duration(milliseconds: 50),
-      ));
-      // A periodic poll timer stays pending, so `pumpAndSettle` would never
-      // settle — pump bounded frames instead (drain first empty poll, let the
-      // 50ms timer fire the backlog poll, then run the post-frame jump + its
-      // resulting layout pass).
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 10));
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.pump(const Duration(milliseconds: 10));
-      await tester.pump();
-
-      // Anchored to the newest message at the bottom even though the history
-      // arrived asynchronously after the first frame; oldest is scrolled off
-      // the top (and thus not built by the lazy ListView).
-      expect(find.text('resume line 39'), findsOneWidget);
-      expect(find.text('resume line 0'), findsNothing);
-    });
+        // Newest message is visible at the bottom; oldest is scrolled off-screen
+        // above (and thus not built by the lazy ListView). Opening at the TOP
+        // would invert both expectations.
+        expect(find.text('scroll line 39'), findsOneWidget);
+        expect(find.text('scroll line 0'), findsNothing);
+      },
+    );
 
     testWidgets(
-        'scrolling up to read history is NOT undone when a new message '
-        'arrives on a poll (PRD §2.1 deliverable 1 — respect manual scroll)',
-        (tester) async {
+      'resuming an old chat whose history streams in AFTER the first frame '
+      'still opens at the bottom (PRD §2.1 deliverable 1 — resume timing)',
+      (tester) async {
+        // PRD §1.1: an existing (synced OR resumed) chat is `newChatHandoff ==
+        // null` and renders the same `_MessageList`, so the bottom-anchor fix is
+        // shared. This test isolates the RESUME race the synchronous-backlog
+        // test above does not: the screen mounts with an EMPTY list (the server
+        // is still assembling the old transcript), then the multi-screen history
+        // arrives on a later poll. The one-shot jump must fire via
+        // `didUpdateWidget` when the backlog first fills, landing on the newest
+        // message — not leaving the view stuck at the top.
+        final store = InMemoryAccountStore();
+        await _seedActiveAccount(store);
+        final backlog = <Map<String, Object?>>[
+          for (var i = 0; i < 40; i++)
+            {
+              'id': 'evt-$i',
+              'kind': 'message',
+              'role': i.isEven ? 'user' : 'assistant',
+              'content': 'resume line $i',
+              'timestamp':
+                  '2024-01-02T03:04:${(5 + i).toString().padLeft(2, '0')}Z',
+            },
+        ];
+        final adapter = _FakeAdapter();
+        // First poll: empty (transcript not ready yet). Second poll: full
+        // backlog — exercises the empty→filled `didUpdateWidget` re-jump.
+        adapter.script([const <Object>[], backlog]);
+        await tester.pumpWidget(
+          _harness(
+            store: store,
+            adapter: adapter,
+            conversationId: 'conv-1',
+            pollInterval: const Duration(milliseconds: 50),
+          ),
+        );
+        // A periodic poll timer stays pending, so `pumpAndSettle` would never
+        // settle — pump bounded frames instead (drain first empty poll, let the
+        // 50ms timer fire the backlog poll, then run the post-frame jump + its
+        // resulting layout pass).
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 10));
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 10));
+        await tester.pump();
+
+        // Anchored to the newest message at the bottom even though the history
+        // arrived asynchronously after the first frame; oldest is scrolled off
+        // the top (and thus not built by the lazy ListView).
+        expect(find.text('resume line 39'), findsOneWidget);
+        expect(find.text('resume line 0'), findsNothing);
+      },
+    );
+
+    testWidgets('scrolling up to read history is NOT undone when a new message '
+        'arrives on a poll (PRD §2.1 deliverable 1 — respect manual scroll)', (
+      tester,
+    ) async {
       // PRD §2.1: after the one-shot open-at-bottom anchor, a user who has
       // scrolled UP to read history must NOT be force-scrolled back to the
       // bottom when a new message lands on a poll. The `_didInitialJump`
@@ -598,12 +622,14 @@ void main() {
           },
         ],
       ]);
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-        pollInterval: const Duration(milliseconds: 50),
-      ));
+      await tester.pumpWidget(
+        _harness(
+          store: store,
+          adapter: adapter,
+          conversationId: 'conv-1',
+          pollInterval: const Duration(milliseconds: 50),
+        ),
+      );
       // Drain the first poll + run the one-shot bottom jump.
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 10));
@@ -612,9 +638,8 @@ void main() {
       // The message list's scroll position. The ListView's own Scrollable is
       // the first in the tree (bubbles may nest their own horizontal code
       // scrollables further down, so we cannot match by descendant alone).
-      ScrollPosition listPosition() => tester
-          .state<ScrollableState>(find.byType(Scrollable).first)
-          .position;
+      ScrollPosition listPosition() =>
+          tester.state<ScrollableState>(find.byType(Scrollable).first).position;
 
       // Anchored at the bottom: newest visible, oldest off the top.
       expect(find.text('history line 39'), findsOneWidget);
@@ -642,154 +667,160 @@ void main() {
     });
 
     testWidgets(
-        'a user parked at the bottom is auto-stuck to the newest message '
-        'when a new one arrives on a poll (PRD §2.1 — auto-stick to bottom)',
-        (tester) async {
-      // PRD §2.1: the converse of the manual-scroll guard above. When the
-      // user has NOT scrolled away (they are sitting at the bottom on the
-      // newest message), a fresh arrival on a poll should keep them pinned
-      // to the bottom so the new message is visible without manual scrolling.
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
-      final backlog = <Map<String, Object?>>[
-        for (var i = 0; i < 40; i++)
-          {
-            'id': 'evt-$i',
-            'kind': 'message',
-            'role': i.isEven ? 'user' : 'assistant',
-            'content': 'history line $i',
-            'timestamp':
-                '2024-01-02T03:04:${(5 + i).toString().padLeft(2, '0')}Z',
-          },
-      ];
-      final adapter = _FakeAdapter();
-      adapter.script([
-        backlog,
-        <Map<String, Object?>>[
-          {
-            'id': 'evt-new',
-            'kind': 'message',
-            'role': 'assistant',
-            'content': 'brand new arrival',
-            'timestamp': '2024-01-02T03:05:00Z',
-          },
-        ],
-      ]);
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-        pollInterval: const Duration(milliseconds: 50),
-      ));
-      // Drain the first poll + run the one-shot bottom jump.
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 10));
-      await tester.pump();
+      'a user parked at the bottom is auto-stuck to the newest message '
+      'when a new one arrives on a poll (PRD §2.1 — auto-stick to bottom)',
+      (tester) async {
+        // PRD §2.1: the converse of the manual-scroll guard above. When the
+        // user has NOT scrolled away (they are sitting at the bottom on the
+        // newest message), a fresh arrival on a poll should keep them pinned
+        // to the bottom so the new message is visible without manual scrolling.
+        final store = InMemoryAccountStore();
+        await _seedActiveAccount(store);
+        final backlog = <Map<String, Object?>>[
+          for (var i = 0; i < 40; i++)
+            {
+              'id': 'evt-$i',
+              'kind': 'message',
+              'role': i.isEven ? 'user' : 'assistant',
+              'content': 'history line $i',
+              'timestamp':
+                  '2024-01-02T03:04:${(5 + i).toString().padLeft(2, '0')}Z',
+            },
+        ];
+        final adapter = _FakeAdapter();
+        adapter.script([
+          backlog,
+          <Map<String, Object?>>[
+            {
+              'id': 'evt-new',
+              'kind': 'message',
+              'role': 'assistant',
+              'content': 'brand new arrival',
+              'timestamp': '2024-01-02T03:05:00Z',
+            },
+          ],
+        ]);
+        await tester.pumpWidget(
+          _harness(
+            store: store,
+            adapter: adapter,
+            conversationId: 'conv-1',
+            pollInterval: const Duration(milliseconds: 50),
+          ),
+        );
+        // Drain the first poll + run the one-shot bottom jump.
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 10));
+        await tester.pump();
 
-      ScrollPosition listPosition() => tester
-          .state<ScrollableState>(find.byType(Scrollable).first)
-          .position;
+        ScrollPosition listPosition() => tester
+            .state<ScrollableState>(find.byType(Scrollable).first)
+            .position;
 
-      // Anchored at the bottom by the one-shot open jump — and we DON'T
-      // scroll away. Newest visible, oldest off the top.
-      expect(find.text('history line 39'), findsOneWidget);
-      expect(find.text('history line 0'), findsNothing);
-      expect(
-        listPosition().pixels,
-        greaterThanOrEqualTo(listPosition().maxScrollExtent - 1),
-      );
+        // Anchored at the bottom by the one-shot open jump — and we DON'T
+        // scroll away. Newest visible, oldest off the top.
+        expect(find.text('history line 39'), findsOneWidget);
+        expect(find.text('history line 0'), findsNothing);
+        expect(
+          listPosition().pixels,
+          greaterThanOrEqualTo(listPosition().maxScrollExtent - 1),
+        );
 
-      // A new agent message lands on the next poll.
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.pump(const Duration(milliseconds: 10));
-      await tester.pump();
+        // A new agent message lands on the next poll.
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 10));
+        await tester.pump();
 
-      // The transcript grew AND the user got stuck to the new bottom: the
-      // brand-new arrival is on screen and we are still pinned to (within the
-      // auto-stick threshold of) the very bottom of the now-taller content.
-      expect(find.text('brand new arrival'), findsOneWidget);
-      expect(
-        listPosition().pixels,
-        greaterThanOrEqualTo(listPosition().maxScrollExtent - 1),
-      );
-    });
+        // The transcript grew AND the user got stuck to the new bottom: the
+        // brand-new arrival is on screen and we are still pinned to (within the
+        // auto-stick threshold of) the very bottom of the now-taller content.
+        expect(find.text('brand new arrival'), findsOneWidget);
+        expect(
+          listPosition().pixels,
+          greaterThanOrEqualTo(listPosition().maxScrollExtent - 1),
+        );
+      },
+    );
 
-    testWidgets('shows the empty state when the backlog is empty',
-        (tester) async {
+    testWidgets('shows the empty state when the backlog is empty', (
+      tester,
+    ) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
       final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-      ));
+      await tester.pumpWidget(
+        _harness(store: store, adapter: adapter, conversationId: 'conv-1'),
+      );
       await tester.pumpAndSettle();
       expect(find.text('No messages yet'), findsOneWidget);
     });
 
     testWidgets(
-        'a brand-new empty chat opens normally — no errors, no scroll jump '
-        '(PRD §2.1 deliverable 1)', (tester) async {
-      // PRD §2.1 acceptance: "A brand-new empty chat opens normally (no
-      // errors, no jump)." With zero messages, `_ChatScreenState._body`
-      // renders `_ChatEmpty` instead of `_MessageList`, so the bottom-anchor
-      // ScrollController/post-frame `jumpTo` logic never mounts — there is
-      // nothing to anchor and nothing to jump. This regression test pins that
-      // behaviour so a future scroll tweak can't introduce an exception or a
-      // spurious jump on the empty-chat path.
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
-      // First poll: empty (brand-new chat). Second poll: the very first
-      // message arrives — the empty→single-message transition mounts
-      // `_MessageList`, whose one-shot `jumpTo(maxScrollExtent == 0)` must be a
-      // harmless no-op (one short message can't overflow the viewport).
-      final adapter = _FakeAdapter();
-      adapter.script([
-        const <Object>[],
-        <Map<String, Object?>>[
-          {
-            'id': 'evt-first',
-            'kind': 'message',
-            'role': 'user',
-            'content': 'first message ever',
-            'timestamp': '2024-01-02T03:04:05Z',
-          },
-        ],
-      ]);
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-        pollInterval: const Duration(milliseconds: 50),
-      ));
-      // Drain the first (empty) poll and the post-frame callback window.
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 10));
-      await tester.pump();
+      'a brand-new empty chat opens normally — no errors, no scroll jump '
+      '(PRD §2.1 deliverable 1)',
+      (tester) async {
+        // PRD §2.1 acceptance: "A brand-new empty chat opens normally (no
+        // errors, no jump)." With zero messages, `_ChatScreenState._body`
+        // renders `_ChatEmpty` instead of `_MessageList`, so the bottom-anchor
+        // ScrollController/post-frame `jumpTo` logic never mounts — there is
+        // nothing to anchor and nothing to jump. This regression test pins that
+        // behaviour so a future scroll tweak can't introduce an exception or a
+        // spurious jump on the empty-chat path.
+        final store = InMemoryAccountStore();
+        await _seedActiveAccount(store);
+        // First poll: empty (brand-new chat). Second poll: the very first
+        // message arrives — the empty→single-message transition mounts
+        // `_MessageList`, whose one-shot `jumpTo(maxScrollExtent == 0)` must be a
+        // harmless no-op (one short message can't overflow the viewport).
+        final adapter = _FakeAdapter();
+        adapter.script([
+          const <Object>[],
+          <Map<String, Object?>>[
+            {
+              'id': 'evt-first',
+              'kind': 'message',
+              'role': 'user',
+              'content': 'first message ever',
+              'timestamp': '2024-01-02T03:04:05Z',
+            },
+          ],
+        ]);
+        await tester.pumpWidget(
+          _harness(
+            store: store,
+            adapter: adapter,
+            conversationId: 'conv-1',
+            pollInterval: const Duration(milliseconds: 50),
+          ),
+        );
+        // Drain the first (empty) poll and the post-frame callback window.
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 10));
+        await tester.pump();
 
-      // Empty chat: the placeholder shows, NO message bubbles are mounted
-      // (so the bottom-anchor `_MessageList` never built), and the
-      // scroll-anchor logic stayed inert (nothing thrown).
-      expect(find.text('No messages yet'), findsOneWidget);
-      expect(find.byType(MessageBubble), findsNothing);
-      expect(tester.takeException(), isNull);
+        // Empty chat: the placeholder shows, NO message bubbles are mounted
+        // (so the bottom-anchor `_MessageList` never built), and the
+        // scroll-anchor logic stayed inert (nothing thrown).
+        expect(find.text('No messages yet'), findsOneWidget);
+        expect(find.byType(MessageBubble), findsNothing);
+        expect(tester.takeException(), isNull);
 
-      // The first message lands on the next poll: the list mounts and the
-      // empty→single one-shot jump runs against a zero-extent viewport without
-      // error or a visible jump.
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.pump(const Duration(milliseconds: 10));
-      await tester.pump();
+        // The first message lands on the next poll: the list mounts and the
+        // empty→single one-shot jump runs against a zero-extent viewport without
+        // error or a visible jump.
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 10));
+        await tester.pump();
 
-      expect(find.text('first message ever'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
+        expect(find.text('first message ever'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
-    testWidgets(
-        'the bottom-anchor scroll refactor does NOT regress the inline '
-        'question card, the pending bar, or the composer (PRD §2.1 acceptance)',
-        (tester) async {
+    testWidgets('the bottom-anchor scroll refactor does NOT regress the inline '
+        'question card, the pending bar, or the composer (PRD §2.1 acceptance)', (
+      tester,
+    ) async {
       // PRD §2.1 acceptance: "No regression to the question card, pending bar,
       // or composer." Deliverable 1 converted `_MessageList` into a stateful
       // ScrollController widget with a one-shot bottom anchor + auto-stick.
@@ -846,11 +877,9 @@ void main() {
           },
         ],
       );
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-      ));
+      await tester.pumpWidget(
+        _harness(store: store, adapter: adapter, conversationId: 'conv-1'),
+      );
       await tester.pumpAndSettle();
 
       // Question card still renders inline within the refactored _MessageList,
@@ -884,269 +913,266 @@ void main() {
     });
 
     testWidgets(
-        'an UNANSWERED question above later messages wins the open scroll '
-        'target — it is brought into view instead of the bottom (PRD §2.2)',
-        (tester) async {
-      // PRD §2.2 acceptance: "An unanswered question card is scrolled into view
-      // when the chat opens … the pending question wins the scroll target if
-      // one is unanswered." The agent asked a question, then kept streaming
-      // assistant messages BELOW it without the user answering. A plain
-      // bottom-anchor (§2.1) would scroll the question off the top of the
-      // viewport and hide it. The pending-question ensureVisible must override
-      // that and land the unanswered card on screen.
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
-      final body = <Map<String, Object?>>[
-        {
-          'id': 'evt-q',
-          'kind': 'message',
-          'timestamp': '2024-01-02T03:04:00Z',
-          'schema': 'pockethands.question.v1',
-          'round_id': 'qr_pending',
-          'origin': 'agent_clarify',
-          'conversation_id': 'conv-1',
-          'questions': <Map<String, Object?>>[
-            {
-              'id': 'q1',
-              'header': 'Pick',
-              'prompt': 'Which unanswered path?',
-              'multiSelect': false,
-              'options': <Map<String, Object?>>[
-                {'id': 'a', 'label': 'Option A'},
-                {'id': 'b', 'label': 'Option B'},
-              ],
-            },
-          ],
-        },
-        // A wall of assistant chatter AFTER the question — none of it is a user
-        // answer, so the round stays pending. Enough rows to overflow the test
-        // viewport so a bottom-anchor would cull the question off the top.
-        for (var i = 0; i < 40; i++)
+      'an UNANSWERED question above later messages wins the open scroll '
+      'target — it is brought into view instead of the bottom (PRD §2.2)',
+      (tester) async {
+        // PRD §2.2 acceptance: "An unanswered question card is scrolled into view
+        // when the chat opens … the pending question wins the scroll target if
+        // one is unanswered." The agent asked a question, then kept streaming
+        // assistant messages BELOW it without the user answering. A plain
+        // bottom-anchor (§2.1) would scroll the question off the top of the
+        // viewport and hide it. The pending-question ensureVisible must override
+        // that and land the unanswered card on screen.
+        final store = InMemoryAccountStore();
+        await _seedActiveAccount(store);
+        final body = <Map<String, Object?>>[
           {
-            'id': 'evt-$i',
+            'id': 'evt-q',
+            'kind': 'message',
+            'timestamp': '2024-01-02T03:04:00Z',
+            'schema': 'pockethands.question.v1',
+            'round_id': 'qr_pending',
+            'origin': 'agent_clarify',
+            'conversation_id': 'conv-1',
+            'questions': <Map<String, Object?>>[
+              {
+                'id': 'q1',
+                'header': 'Pick',
+                'prompt': 'Which unanswered path?',
+                'multiSelect': false,
+                'options': <Map<String, Object?>>[
+                  {'id': 'a', 'label': 'Option A'},
+                  {'id': 'b', 'label': 'Option B'},
+                ],
+              },
+            ],
+          },
+          // A wall of assistant chatter AFTER the question — none of it is a user
+          // answer, so the round stays pending. Enough rows to overflow the test
+          // viewport so a bottom-anchor would cull the question off the top.
+          for (var i = 0; i < 40; i++)
+            {
+              'id': 'evt-$i',
+              'kind': 'message',
+              'role': 'assistant',
+              'content': 'assistant follow-up $i',
+              'timestamp':
+                  '2024-01-02T03:05:${(5 + i).toString().padLeft(2, '0')}Z',
+            },
+        ];
+        final adapter = _FakeAdapter(statusCode: 200, body: body);
+        await tester.pumpWidget(
+          _harness(store: store, adapter: adapter, conversationId: 'conv-1'),
+        );
+        await tester.pumpAndSettle();
+
+        // The unanswered question is on screen (ensureVisible built + scrolled it
+        // into view) even though 40 later messages sit below it.
+        expect(find.byType(QuestionCard), findsOneWidget);
+        expect(find.text('Which unanswered path?'), findsOneWidget);
+        // It won over the bottom-anchor: the NEWEST assistant message is pushed
+        // off-screen below (the lazy ListView has not built it).
+        expect(find.text('assistant follow-up 39'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'an ANSWERED question does NOT win the scroll target — the chat still '
+      'opens at the bottom (PRD §2.2 / §2.1)',
+      (tester) async {
+        // PRD §2.2: only an UNANSWERED round wins the scroll target. A question
+        // the user already answered (a user bubble follows it — the echoed answer
+        // summary) must not hijack the open; the chat anchors on the newest
+        // message as usual (§2.1).
+        final store = InMemoryAccountStore();
+        await _seedActiveAccount(store);
+        final body = <Map<String, Object?>>[
+          {
+            'id': 'evt-q',
+            'kind': 'message',
+            'timestamp': '2024-01-02T03:04:00Z',
+            'schema': 'pockethands.question.v1',
+            'round_id': 'qr_answered',
+            'origin': 'agent_clarify',
+            'conversation_id': 'conv-1',
+            'questions': <Map<String, Object?>>[
+              {
+                'id': 'q1',
+                'header': 'Pick',
+                'prompt': 'Which answered path?',
+                'multiSelect': false,
+                'options': <Map<String, Object?>>[
+                  {'id': 'a', 'label': 'Option A'},
+                  {'id': 'b', 'label': 'Option B'},
+                ],
+              },
+            ],
+          },
+          // The user's answer echo immediately after the round marks it answered.
+          {
+            'id': 'evt-answer',
+            'kind': 'message',
+            'role': 'user',
+            'content': 'I chose Option A',
+            'timestamp': '2024-01-02T03:04:30Z',
+          },
+          for (var i = 0; i < 40; i++)
+            {
+              'id': 'evt-$i',
+              'kind': 'message',
+              'role': 'assistant',
+              'content': 'post-answer line $i',
+              'timestamp':
+                  '2024-01-02T03:05:${(5 + i).toString().padLeft(2, '0')}Z',
+            },
+        ];
+        final adapter = _FakeAdapter(statusCode: 200, body: body);
+        await tester.pumpWidget(
+          _harness(store: store, adapter: adapter, conversationId: 'conv-1'),
+        );
+        await tester.pumpAndSettle();
+
+        // Bottom-anchored on the newest message; the answered question is culled
+        // off the top by the lazy ListView (it did NOT win the scroll target).
+        expect(find.text('post-answer line 39'), findsOneWidget);
+        expect(find.byType(QuestionCard), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'a "pending question" indicator appears while a round is unanswered '
+      '(PRD §2.2 deliverable 2)',
+      (tester) async {
+        // PRD §2.2 acceptance: "A pending question indicator appears while a round
+        // is unanswered and clears once answered." Here the agent asked a
+        // question and only assistant chatter follows — the round stays pending,
+        // so the indicator strip is mounted under the status pill.
+        final store = InMemoryAccountStore();
+        await _seedActiveAccount(store);
+        final body = <Map<String, Object?>>[
+          {
+            'id': 'evt-q',
+            'kind': 'message',
+            'timestamp': '2024-01-02T03:04:00Z',
+            'schema': 'pockethands.question.v1',
+            'round_id': 'qr_pending',
+            'origin': 'agent_clarify',
+            'conversation_id': 'conv-1',
+            'questions': <Map<String, Object?>>[
+              {
+                'id': 'q1',
+                'header': 'Pick',
+                'prompt': 'Which unanswered path?',
+                'multiSelect': false,
+                'options': <Map<String, Object?>>[
+                  {'id': 'a', 'label': 'Option A'},
+                  {'id': 'b', 'label': 'Option B'},
+                ],
+              },
+            ],
+          },
+          {
+            'id': 'evt-chatter',
             'kind': 'message',
             'role': 'assistant',
-            'content': 'assistant follow-up $i',
-            'timestamp':
-                '2024-01-02T03:05:${(5 + i).toString().padLeft(2, '0')}Z',
+            'content': 'still thinking it over',
+            'timestamp': '2024-01-02T03:05:00Z',
           },
-      ];
-      final adapter = _FakeAdapter(statusCode: 200, body: body);
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-      ));
-      await tester.pumpAndSettle();
+        ];
+        final adapter = _FakeAdapter(statusCode: 200, body: body);
+        await tester.pumpWidget(
+          _harness(store: store, adapter: adapter, conversationId: 'conv-1'),
+        );
+        await tester.pumpAndSettle();
 
-      // The unanswered question is on screen (ensureVisible built + scrolled it
-      // into view) even though 40 later messages sit below it.
-      expect(find.byType(QuestionCard), findsOneWidget);
-      expect(find.text('Which unanswered path?'), findsOneWidget);
-      // It won over the bottom-anchor: the NEWEST assistant message is pushed
-      // off-screen below (the lazy ListView has not built it).
-      expect(find.text('assistant follow-up 39'), findsNothing);
-    });
+        expect(
+          find.byKey(const ValueKey('chat-pending-question-indicator')),
+          findsOneWidget,
+        );
+        expect(find.text('Question awaiting your answer'), findsOneWidget);
+      },
+    );
 
     testWidgets(
-        'an ANSWERED question does NOT win the scroll target — the chat still '
-        'opens at the bottom (PRD §2.2 / §2.1)', (tester) async {
-      // PRD §2.2: only an UNANSWERED round wins the scroll target. A question
-      // the user already answered (a user bubble follows it — the echoed answer
-      // summary) must not hijack the open; the chat anchors on the newest
-      // message as usual (§2.1).
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
-      final body = <Map<String, Object?>>[
-        {
-          'id': 'evt-q',
-          'kind': 'message',
-          'timestamp': '2024-01-02T03:04:00Z',
-          'schema': 'pockethands.question.v1',
-          'round_id': 'qr_answered',
-          'origin': 'agent_clarify',
-          'conversation_id': 'conv-1',
-          'questions': <Map<String, Object?>>[
-            {
-              'id': 'q1',
-              'header': 'Pick',
-              'prompt': 'Which answered path?',
-              'multiSelect': false,
-              'options': <Map<String, Object?>>[
-                {'id': 'a', 'label': 'Option A'},
-                {'id': 'b', 'label': 'Option B'},
-              ],
-            },
-          ],
-        },
-        // The user's answer echo immediately after the round marks it answered.
-        {
-          'id': 'evt-answer',
-          'kind': 'message',
-          'role': 'user',
-          'content': 'I chose Option A',
-          'timestamp': '2024-01-02T03:04:30Z',
-        },
-        for (var i = 0; i < 40; i++)
+      'the "pending question" indicator clears once the round is answered '
+      '(PRD §2.2 deliverable 2)',
+      (tester) async {
+        // PRD §2.2: the indicator must clear once answered. A user bubble follows
+        // the round (the echoed answer summary), so the round is no longer
+        // pending and the indicator is NOT mounted.
+        final store = InMemoryAccountStore();
+        await _seedActiveAccount(store);
+        final body = <Map<String, Object?>>[
           {
-            'id': 'evt-$i',
+            'id': 'evt-q',
             'kind': 'message',
-            'role': 'assistant',
-            'content': 'post-answer line $i',
-            'timestamp':
-                '2024-01-02T03:05:${(5 + i).toString().padLeft(2, '0')}Z',
+            'timestamp': '2024-01-02T03:04:00Z',
+            'schema': 'pockethands.question.v1',
+            'round_id': 'qr_answered',
+            'origin': 'agent_clarify',
+            'conversation_id': 'conv-1',
+            'questions': <Map<String, Object?>>[
+              {
+                'id': 'q1',
+                'header': 'Pick',
+                'prompt': 'Which answered path?',
+                'multiSelect': false,
+                'options': <Map<String, Object?>>[
+                  {'id': 'a', 'label': 'Option A'},
+                  {'id': 'b', 'label': 'Option B'},
+                ],
+              },
+            ],
           },
-      ];
-      final adapter = _FakeAdapter(statusCode: 200, body: body);
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-      ));
-      await tester.pumpAndSettle();
+          {
+            'id': 'evt-answer',
+            'kind': 'message',
+            'role': 'user',
+            'content': 'I chose Option A',
+            'timestamp': '2024-01-02T03:04:30Z',
+          },
+        ];
+        final adapter = _FakeAdapter(statusCode: 200, body: body);
+        await tester.pumpWidget(
+          _harness(store: store, adapter: adapter, conversationId: 'conv-1'),
+        );
+        await tester.pumpAndSettle();
 
-      // Bottom-anchored on the newest message; the answered question is culled
-      // off the top by the lazy ListView (it did NOT win the scroll target).
-      expect(find.text('post-answer line 39'), findsOneWidget);
-      expect(find.byType(QuestionCard), findsNothing);
-    });
-
-    testWidgets(
-        'a "pending question" indicator appears while a round is unanswered '
-        '(PRD §2.2 deliverable 2)', (tester) async {
-      // PRD §2.2 acceptance: "A pending question indicator appears while a round
-      // is unanswered and clears once answered." Here the agent asked a
-      // question and only assistant chatter follows — the round stays pending,
-      // so the indicator strip is mounted under the status pill.
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
-      final body = <Map<String, Object?>>[
-        {
-          'id': 'evt-q',
-          'kind': 'message',
-          'timestamp': '2024-01-02T03:04:00Z',
-          'schema': 'pockethands.question.v1',
-          'round_id': 'qr_pending',
-          'origin': 'agent_clarify',
-          'conversation_id': 'conv-1',
-          'questions': <Map<String, Object?>>[
-            {
-              'id': 'q1',
-              'header': 'Pick',
-              'prompt': 'Which unanswered path?',
-              'multiSelect': false,
-              'options': <Map<String, Object?>>[
-                {'id': 'a', 'label': 'Option A'},
-                {'id': 'b', 'label': 'Option B'},
-              ],
-            },
-          ],
-        },
-        {
-          'id': 'evt-chatter',
-          'kind': 'message',
-          'role': 'assistant',
-          'content': 'still thinking it over',
-          'timestamp': '2024-01-02T03:05:00Z',
-        },
-      ];
-      final adapter = _FakeAdapter(statusCode: 200, body: body);
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-      ));
-      await tester.pumpAndSettle();
-
-      expect(
-        find.byKey(const ValueKey('chat-pending-question-indicator')),
-        findsOneWidget,
-      );
-      expect(find.text('Question awaiting your answer'), findsOneWidget);
-    });
-
-    testWidgets(
-        'the "pending question" indicator clears once the round is answered '
-        '(PRD §2.2 deliverable 2)', (tester) async {
-      // PRD §2.2: the indicator must clear once answered. A user bubble follows
-      // the round (the echoed answer summary), so the round is no longer
-      // pending and the indicator is NOT mounted.
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
-      final body = <Map<String, Object?>>[
-        {
-          'id': 'evt-q',
-          'kind': 'message',
-          'timestamp': '2024-01-02T03:04:00Z',
-          'schema': 'pockethands.question.v1',
-          'round_id': 'qr_answered',
-          'origin': 'agent_clarify',
-          'conversation_id': 'conv-1',
-          'questions': <Map<String, Object?>>[
-            {
-              'id': 'q1',
-              'header': 'Pick',
-              'prompt': 'Which answered path?',
-              'multiSelect': false,
-              'options': <Map<String, Object?>>[
-                {'id': 'a', 'label': 'Option A'},
-                {'id': 'b', 'label': 'Option B'},
-              ],
-            },
-          ],
-        },
-        {
-          'id': 'evt-answer',
-          'kind': 'message',
-          'role': 'user',
-          'content': 'I chose Option A',
-          'timestamp': '2024-01-02T03:04:30Z',
-        },
-      ];
-      final adapter = _FakeAdapter(statusCode: 200, body: body);
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-      ));
-      await tester.pumpAndSettle();
-
-      expect(
-        find.byKey(const ValueKey('chat-pending-question-indicator')),
-        findsNothing,
-      );
-      expect(find.text('Question awaiting your answer'), findsNothing);
-    });
+        expect(
+          find.byKey(const ValueKey('chat-pending-question-indicator')),
+          findsNothing,
+        );
+        expect(find.text('Question awaiting your answer'), findsNothing);
+      },
+    );
 
     testWidgets('shows the unauthorized state on a 401', (tester) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
       final adapter = _FakeAdapter(statusCode: 401, body: const {});
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-      ));
+      await tester.pumpWidget(
+        _harness(store: store, adapter: adapter, conversationId: 'conv-1'),
+      );
       await tester.pumpAndSettle();
       expect(find.text('Sign-in required'), findsOneWidget);
     });
 
-    testWidgets('shows the error state when the very first poll fails',
-        (tester) async {
+    testWidgets('shows the error state when the very first poll fails', (
+      tester,
+    ) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
       final adapter = _FakeAdapter(statusCode: 500, body: const {});
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-      ));
+      await tester.pumpWidget(
+        _harness(store: store, adapter: adapter, conversationId: 'conv-1'),
+      );
       await tester.pumpAndSettle();
       expect(find.text("Couldn't load messages"), findsOneWidget);
     });
 
-    testWidgets('polls every interval and advances the timestamp cursor',
-        (tester) async {
+    testWidgets('polls every interval and advances the timestamp cursor', (
+      tester,
+    ) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
       final adapter = _FakeAdapter();
@@ -1172,13 +1198,15 @@ void main() {
           },
         ],
       ]);
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-        // Use a very short interval and pump past it.
-        pollInterval: const Duration(milliseconds: 50),
-      ));
+      await tester.pumpWidget(
+        _harness(
+          store: store,
+          adapter: adapter,
+          conversationId: 'conv-1',
+          // Use a very short interval and pump past it.
+          pollInterval: const Duration(milliseconds: 50),
+        ),
+      );
       // NOTE: a periodic poll timer is always pending here, so `pumpAndSettle`
       // would never settle. Pump bounded frames instead (enough to drain the
       // first poll's async + paint).
@@ -1209,8 +1237,9 @@ void main() {
       );
     });
 
-    testWidgets('de-duplicates events that come back on two polls',
-        (tester) async {
+    testWidgets('de-duplicates events that come back on two polls', (
+      tester,
+    ) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
       final adapter = _FakeAdapter();
@@ -1226,12 +1255,14 @@ void main() {
         },
       ];
       adapter.script([dupedRow, dupedRow]);
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-        pollInterval: const Duration(milliseconds: 50),
-      ));
+      await tester.pumpWidget(
+        _harness(
+          store: store,
+          adapter: adapter,
+          conversationId: 'conv-1',
+          pollInterval: const Duration(milliseconds: 50),
+        ),
+      );
       // Periodic poll timer stays pending → use bounded pumps, not
       // pumpAndSettle (which would hang forever).
       await tester.pump();
@@ -1246,12 +1277,14 @@ void main() {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
       final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-        pollInterval: const Duration(milliseconds: 30),
-      ));
+      await tester.pumpWidget(
+        _harness(
+          store: store,
+          adapter: adapter,
+          conversationId: 'conv-1',
+          pollInterval: const Duration(milliseconds: 30),
+        ),
+      );
       // Periodic poll timer stays pending → bounded pumps, not pumpAndSettle.
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
@@ -1276,10 +1309,14 @@ void main() {
       expect(agentStatusFromRaw('running'), AgentStatus.running);
       expect(agentStatusFromRaw('RUNNING'), AgentStatus.running);
       expect(agentStatusFromRaw('loop_running'), AgentStatus.running);
-      expect(agentStatusFromRaw('awaiting_user_input'),
-          AgentStatus.awaitingInput);
-      expect(agentStatusFromRaw('awaitingUserInput'),
-          AgentStatus.awaitingInput);
+      expect(
+        agentStatusFromRaw('awaiting_user_input'),
+        AgentStatus.awaitingInput,
+      );
+      expect(
+        agentStatusFromRaw('awaitingUserInput'),
+        AgentStatus.awaitingInput,
+      );
       expect(agentStatusFromRaw('error'), AgentStatus.error);
       expect(agentStatusFromRaw('failed'), AgentStatus.error);
       expect(agentStatusFromRaw('paused'), AgentStatus.paused);
@@ -1290,8 +1327,10 @@ void main() {
     test('routes unknown / null values to idle (defensive default)', () {
       expect(agentStatusFromRaw(null), AgentStatus.idle);
       expect(agentStatusFromRaw(''), AgentStatus.idle);
-      expect(agentStatusFromRaw('brand-new-state-we-dont-know-yet'),
-          AgentStatus.idle);
+      expect(
+        agentStatusFromRaw('brand-new-state-we-dont-know-yet'),
+        AgentStatus.idle,
+      );
     });
   });
 
@@ -1336,112 +1375,110 @@ void main() {
       return MaterialApp(home: Scaffold(body: child));
     }
 
-    testWidgets('renders nothing when idle and showWhenIdle is false',
-        (tester) async {
-      await tester.pumpWidget(wrap(
-        const StatusPill(status: AgentStatus.idle),
-      ));
+    testWidgets('renders nothing when idle and showWhenIdle is false', (
+      tester,
+    ) async {
+      await tester.pumpWidget(wrap(const StatusPill(status: AgentStatus.idle)));
       expect(find.text('Idle'), findsNothing);
       expect(find.text('Running'), findsNothing);
     });
 
-    testWidgets('renders the running label when status is running',
-        (tester) async {
-      await tester.pumpWidget(wrap(
-        const StatusPill(status: AgentStatus.running),
-      ));
+    testWidgets('renders the running label when status is running', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        wrap(const StatusPill(status: AgentStatus.running)),
+      );
       expect(find.text('Running'), findsOneWidget);
     });
 
     testWidgets('renders the awaiting input label', (tester) async {
-      await tester.pumpWidget(wrap(
-        const StatusPill(status: AgentStatus.awaitingInput),
-      ));
+      await tester.pumpWidget(
+        wrap(const StatusPill(status: AgentStatus.awaitingInput)),
+      );
       expect(find.text('Awaiting input'), findsOneWidget);
     });
 
     testWidgets('renders the error label', (tester) async {
-      await tester.pumpWidget(wrap(
-        const StatusPill(status: AgentStatus.error),
-      ));
+      await tester.pumpWidget(
+        wrap(const StatusPill(status: AgentStatus.error)),
+      );
       expect(find.text('Error'), findsOneWidget);
     });
 
     testWidgets('renders the paused label', (tester) async {
-      await tester.pumpWidget(wrap(
-        const StatusPill(status: AgentStatus.paused),
-      ));
+      await tester.pumpWidget(
+        wrap(const StatusPill(status: AgentStatus.paused)),
+      );
       expect(find.text('Paused'), findsOneWidget);
     });
   });
 
   group('ChatScreen status pill integration', () {
     testWidgets(
-        'pill stays hidden when the backlog has no agent_state_change events',
-        (tester) async {
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
-      final adapter = _FakeAdapter(
-        statusCode: 200,
-        body: <Map<String, Object?>>[
-          {
-            'id': 'evt-1',
-            'kind': 'message',
-            'role': 'user',
-            'content': 'Hello',
-            'timestamp': '2024-01-02T03:04:05Z',
-          },
-        ],
-      );
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-      ));
-      await tester.pumpAndSettle();
-      expect(find.text('Hello'), findsOneWidget);
-      // No agent_state_change in the backlog → no pill visible.
-      expect(find.text('Running'), findsNothing);
-      expect(find.text('Awaiting input'), findsNothing);
-      expect(find.text('Error'), findsNothing);
-      expect(find.text('Paused'), findsNothing);
-    });
+      'pill stays hidden when the backlog has no agent_state_change events',
+      (tester) async {
+        final store = InMemoryAccountStore();
+        await _seedActiveAccount(store);
+        final adapter = _FakeAdapter(
+          statusCode: 200,
+          body: <Map<String, Object?>>[
+            {
+              'id': 'evt-1',
+              'kind': 'message',
+              'role': 'user',
+              'content': 'Hello',
+              'timestamp': '2024-01-02T03:04:05Z',
+            },
+          ],
+        );
+        await tester.pumpWidget(
+          _harness(store: store, adapter: adapter, conversationId: 'conv-1'),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Hello'), findsOneWidget);
+        // No agent_state_change in the backlog → no pill visible.
+        expect(find.text('Running'), findsNothing);
+        expect(find.text('Awaiting input'), findsNothing);
+        expect(find.text('Error'), findsNothing);
+        expect(find.text('Paused'), findsNothing);
+      },
+    );
 
     testWidgets(
-        'shows the running pill when the backlog ends with running state',
-        (tester) async {
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
-      final adapter = _FakeAdapter(
-        statusCode: 200,
-        body: <Map<String, Object?>>[
-          {
-            'id': 'evt-1',
-            'kind': 'message',
-            'role': 'user',
-            'content': 'Do a thing',
-            'timestamp': '2024-01-02T03:04:05Z',
-          },
-          {
-            'id': 'evt-2',
-            'kind': 'agent_state_change',
-            'agent_state': 'running',
-            'timestamp': '2024-01-02T03:04:06Z',
-          },
-        ],
-      );
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-      ));
-      await tester.pumpAndSettle();
-      expect(find.text('Running'), findsOneWidget);
-    });
+      'shows the running pill when the backlog ends with running state',
+      (tester) async {
+        final store = InMemoryAccountStore();
+        await _seedActiveAccount(store);
+        final adapter = _FakeAdapter(
+          statusCode: 200,
+          body: <Map<String, Object?>>[
+            {
+              'id': 'evt-1',
+              'kind': 'message',
+              'role': 'user',
+              'content': 'Do a thing',
+              'timestamp': '2024-01-02T03:04:05Z',
+            },
+            {
+              'id': 'evt-2',
+              'kind': 'agent_state_change',
+              'agent_state': 'running',
+              'timestamp': '2024-01-02T03:04:06Z',
+            },
+          ],
+        );
+        await tester.pumpWidget(
+          _harness(store: store, adapter: adapter, conversationId: 'conv-1'),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Running'), findsOneWidget);
+      },
+    );
 
-    testWidgets(
-        'pill transitions running → awaiting input across two polls',
-        (tester) async {
+    testWidgets('pill transitions running → awaiting input across two polls', (
+      tester,
+    ) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
       final adapter = _FakeAdapter();
@@ -1468,12 +1505,14 @@ void main() {
       // Use a long interval so the first pumpAndSettle only fires
       // the initial poll. Pumping past the interval below triggers
       // the second poll explicitly.
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-        pollInterval: const Duration(seconds: 5),
-      ));
+      await tester.pumpWidget(
+        _harness(
+          store: store,
+          adapter: adapter,
+          conversationId: 'conv-1',
+          pollInterval: const Duration(seconds: 5),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.text('Running'), findsOneWidget);
       expect(find.text('Awaiting input'), findsNothing);
@@ -1487,79 +1526,91 @@ void main() {
     });
 
     testWidgets(
-        'a poll with no agent_state_change events preserves the prior status',
-        (tester) async {
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
-      final adapter = _FakeAdapter();
-      adapter.script([
-        // First poll: agent starts running.
-        <Map<String, Object?>>[
-          {
-            'id': 'evt-1',
-            'kind': 'agent_state_change',
-            'agent_state': 'running',
-            'timestamp': '2024-01-02T03:04:05Z',
-          },
-        ],
-        // Second poll: only a message — no state change.
-        <Map<String, Object?>>[
-          {
-            'id': 'evt-2',
-            'kind': 'message',
-            'role': 'assistant',
-            'content': 'mid-stream chatter',
-            'timestamp': '2024-01-02T03:04:10Z',
-          },
-        ],
-      ]);
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-        pollInterval: const Duration(seconds: 5),
-      ));
-      await tester.pumpAndSettle();
-      expect(find.text('Running'), findsOneWidget);
+      'a poll with no agent_state_change events preserves the prior status',
+      (tester) async {
+        final store = InMemoryAccountStore();
+        await _seedActiveAccount(store);
+        final adapter = _FakeAdapter();
+        adapter.script([
+          // First poll: agent starts running.
+          <Map<String, Object?>>[
+            {
+              'id': 'evt-1',
+              'kind': 'agent_state_change',
+              'agent_state': 'running',
+              'timestamp': '2024-01-02T03:04:05Z',
+            },
+          ],
+          // Second poll: only a message — no state change.
+          <Map<String, Object?>>[
+            {
+              'id': 'evt-2',
+              'kind': 'message',
+              'role': 'assistant',
+              'content': 'mid-stream chatter',
+              'timestamp': '2024-01-02T03:04:10Z',
+            },
+          ],
+        ]);
+        await tester.pumpWidget(
+          _harness(
+            store: store,
+            adapter: adapter,
+            conversationId: 'conv-1',
+            pollInterval: const Duration(seconds: 5),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Running'), findsOneWidget);
 
-      await tester.pump(const Duration(seconds: 6));
-      await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pumpAndSettle();
 
-      // Pill must STILL say Running — the second poll didn't carry a
-      // state transition, so the prior status is preserved.
-      expect(find.text('Running'), findsOneWidget);
-      expect(find.text('mid-stream chatter'), findsOneWidget);
-    });
+        // Pill must STILL say Running — the second poll didn't carry a
+        // state transition, so the prior status is preserved.
+        expect(find.text('Running'), findsOneWidget);
+        expect(find.text('mid-stream chatter'), findsOneWidget);
+      },
+    );
   });
 
   group('ChatEventsController', () {
-    test('refresh fires an immediate poll regardless of the schedule',
-        () async {
-      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
-      final container = ProviderContainer(overrides: [
-        authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
-        chatEventsPollIntervalProvider
-            .overrideWithValue(const Duration(days: 1)),
-      ]);
-      addTearDown(container.dispose);
-      // Hold a live subscription so AutoDispose doesn't immediately
-      // tear the controller down after `read`.
-      final sub = container.listen(
-        chatEventsControllerProvider('conv-1'),
-        (_, _) {},
-      );
-      addTearDown(sub.close);
-      // Touching the provider boots the controller and fires poll #1.
-      final notifier = container
-          .read(chatEventsControllerProvider('conv-1').notifier);
-      // Wait for the initial poll to complete.
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      final before = adapter.requests.length;
-      expect(before, greaterThanOrEqualTo(1),
-          reason: 'initial poll should have fired');
-      await notifier.refresh();
-      expect(adapter.requests.length, greaterThan(before));
-    });
+    test(
+      'refresh fires an immediate poll regardless of the schedule',
+      () async {
+        final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+        final container = ProviderContainer(
+          overrides: [
+            authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+            chatEventsPollIntervalProvider.overrideWithValue(
+              const Duration(days: 1),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        // Hold a live subscription so AutoDispose doesn't immediately
+        // tear the controller down after `read`.
+        final sub = container.listen(
+          chatEventsControllerProvider('conv-1'),
+          (_, _) {},
+        );
+        addTearDown(sub.close);
+        // Touching the provider boots the controller and fires poll #1.
+        final notifier = container.read(
+          chatEventsControllerProvider('conv-1').notifier,
+        );
+        // Wait for the initial poll to complete.
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        final before = adapter.requests.length;
+        expect(
+          before,
+          greaterThanOrEqualTo(1),
+          reason: 'initial poll should have fired',
+        );
+        await notifier.refresh();
+        expect(adapter.requests.length, greaterThan(before));
+      },
+    );
 
     // ---- T-C8 FOLLOW-UP: gate the 2s poll on the connectivity signal ----
 
@@ -1570,18 +1621,23 @@ void main() {
     test('CONFIRMED offline skips the network poll entirely', () async {
       final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
       final source = _FakeConnectivitySource(const [ConnectivityResult.none]);
-      final container = ProviderContainer(overrides: [
-        authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
-        chatEventsPollIntervalProvider
-            .overrideWithValue(const Duration(days: 1)),
-        connectivitySourceProvider.overrideWithValue(source),
-      ]);
+      final container = ProviderContainer(
+        overrides: [
+          authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+          chatEventsPollIntervalProvider.overrideWithValue(
+            const Duration(days: 1),
+          ),
+          connectivitySourceProvider.overrideWithValue(source),
+        ],
+      );
       addTearDown(container.dispose);
       // Let the connectivity controller's async probe settle to offline BEFORE
       // the chat controller boots — otherwise its first poll reads the
       // pre-probe `unknown` (which counts as online) and would fetch.
-      final connSub =
-          container.listen(connectivityControllerProvider, (_, _) {});
+      final connSub = container.listen(
+        connectivityControllerProvider,
+        (_, _) {},
+      );
       addTearDown(connSub.close);
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(container.read(connectivityControllerProvider).isOffline, isTrue);
@@ -1593,22 +1649,30 @@ void main() {
       addTearDown(sub.close);
       container.read(chatEventsControllerProvider('conv-offline').notifier);
       await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(eventPolls(adapter), 0,
-          reason: 'no /events/search fetch should fire while offline');
+      expect(
+        eventPolls(adapter),
+        0,
+        reason: 'no /events/search fetch should fire while offline',
+      );
     });
 
     test('offline→online transition resumes the poll', () async {
       final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
       final source = _FakeConnectivitySource(const [ConnectivityResult.none]);
-      final container = ProviderContainer(overrides: [
-        authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
-        chatEventsPollIntervalProvider
-            .overrideWithValue(const Duration(days: 1)),
-        connectivitySourceProvider.overrideWithValue(source),
-      ]);
+      final container = ProviderContainer(
+        overrides: [
+          authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+          chatEventsPollIntervalProvider.overrideWithValue(
+            const Duration(days: 1),
+          ),
+          connectivitySourceProvider.overrideWithValue(source),
+        ],
+      );
       addTearDown(container.dispose);
-      final connSub =
-          container.listen(connectivityControllerProvider, (_, _) {});
+      final connSub = container.listen(
+        connectivityControllerProvider,
+        (_, _) {},
+      );
       addTearDown(connSub.close);
       await Future<void>.delayed(const Duration(milliseconds: 20));
 
@@ -1624,18 +1688,24 @@ void main() {
       // Regained link → the controller's connectivity listener kicks a poll.
       source.emit(const [ConnectivityResult.wifi]);
       await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(eventPolls(adapter), greaterThanOrEqualTo(1),
-          reason: 'reconnect should resume the poll');
+      expect(
+        eventPolls(adapter),
+        greaterThanOrEqualTo(1),
+        reason: 'reconnect should resume the poll',
+      );
     });
 
     // ---- T13b: client send-timeout → Failed/Retry ----
 
     ProviderContainer t13bContainer(_FakeAdapter adapter) {
-      final container = ProviderContainer(overrides: [
-        authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
-        chatEventsPollIntervalProvider
-            .overrideWithValue(const Duration(days: 1)),
-      ]);
+      final container = ProviderContainer(
+        overrides: [
+          authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+          chatEventsPollIntervalProvider.overrideWithValue(
+            const Duration(days: 1),
+          ),
+        ],
+      );
       addTearDown(container.dispose);
       return container;
     }
@@ -1644,10 +1714,7 @@ void main() {
       ProviderContainer container,
       String id,
     ) {
-      final sub = container.listen(
-        chatEventsControllerProvider(id),
-        (_, _) {},
-      );
+      final sub = container.listen(chatEventsControllerProvider(id), (_, _) {});
       addTearDown(sub.close);
       return container.read(chatEventsControllerProvider(id).notifier);
     }
@@ -1657,34 +1724,37 @@ void main() {
         .length;
 
     Map<String, Object?> userEcho(String text) => <String, Object?>{
-          'id': 'srv-$text',
-          'kind': 'message',
-          'role': 'user',
-          'timestamp': '2024-01-02T03:04:05Z',
-          'content': [
-            {'type': 'text', 'text': text},
-          ],
-        };
+      'id': 'srv-$text',
+      'kind': 'message',
+      'role': 'user',
+      'timestamp': '2024-01-02T03:04:05Z',
+      'content': [
+        {'type': 'text', 'text': text},
+      ],
+    };
 
-    test('armOptimisticTimeout flips the optimistic row to sendFailed', () async {
-      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
-      final container = t13bContainer(adapter);
-      final notifier = bootController(container, 'conv-t13b-1');
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+    test(
+      'armOptimisticTimeout flips the optimistic row to sendFailed',
+      () async {
+        final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+        final container = t13bContainer(adapter);
+        final notifier = bootController(container, 'conv-t13b-1');
+        await Future<void>.delayed(const Duration(milliseconds: 30));
 
-      final id = notifier.addOptimisticUserMessage('stuck message');
-      notifier.armOptimisticTimeout(
-        id,
-        timeout: const Duration(milliseconds: 40),
-      );
-      // Before the timeout: in-flight, not failed.
-      expect(notifier.state.optimistic.single.sendFailed, isFalse);
+        final id = notifier.addOptimisticUserMessage('stuck message');
+        notifier.armOptimisticTimeout(
+          id,
+          timeout: const Duration(milliseconds: 40),
+        );
+        // Before the timeout: in-flight, not failed.
+        expect(notifier.state.optimistic.single.sendFailed, isFalse);
 
-      await Future<void>.delayed(const Duration(milliseconds: 80));
-      // After the timeout with no server echo: flipped to Failed.
-      expect(notifier.state.optimistic, hasLength(1));
-      expect(notifier.state.optimistic.single.sendFailed, isTrue);
-    });
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        // After the timeout with no server echo: flipped to Failed.
+        expect(notifier.state.optimistic, hasLength(1));
+        expect(notifier.state.optimistic.single.sendFailed, isTrue);
+      },
+    );
 
     test('reconciliation cancels the timeout (no false failure)', () async {
       final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
@@ -1708,31 +1778,33 @@ void main() {
       expect(notifier.state.optimistic, isEmpty);
     });
 
-    test('retryOptimistic re-sends exactly once and clears the failed flag',
-        () async {
-      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
-      final container = t13bContainer(adapter);
-      final notifier = bootController(container, 'conv-t13b-3');
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+    test(
+      'retryOptimistic re-sends exactly once and clears the failed flag',
+      () async {
+        final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+        final container = t13bContainer(adapter);
+        final notifier = bootController(container, 'conv-t13b-3');
+        await Future<void>.delayed(const Duration(milliseconds: 30));
 
-      final id = notifier.addOptimisticUserMessage('retry me');
-      notifier.armOptimisticTimeout(
-        id,
-        timeout: const Duration(milliseconds: 20),
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(notifier.state.optimistic.single.sendFailed, isTrue);
-      expect(sendCount(adapter), 0, reason: 'arming alone never sends');
+        final id = notifier.addOptimisticUserMessage('retry me');
+        notifier.armOptimisticTimeout(
+          id,
+          timeout: const Duration(milliseconds: 20),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(notifier.state.optimistic.single.sendFailed, isTrue);
+        expect(sendCount(adapter), 0, reason: 'arming alone never sends');
 
-      // Double-tap Retry before the first re-POST resolves → exactly one send.
-      final f1 = notifier.retryOptimistic(id);
-      final f2 = notifier.retryOptimistic(id);
-      await Future.wait(<Future<void>>[f1, f2]);
+        // Double-tap Retry before the first re-POST resolves → exactly one send.
+        final f1 = notifier.retryOptimistic(id);
+        final f2 = notifier.retryOptimistic(id);
+        await Future.wait(<Future<void>>[f1, f2]);
 
-      expect(sendCount(adapter), 1, reason: 'Retry re-enqueues exactly once');
-      // A 200 send clears the Failed flag — the bubble is in-flight again.
-      expect(notifier.state.optimistic.single.sendFailed, isFalse);
-    });
+        expect(sendCount(adapter), 1, reason: 'Retry re-enqueues exactly once');
+        // A 200 send clears the Failed flag — the bubble is in-flight again.
+        expect(notifier.state.optimistic.single.sendFailed, isFalse);
+      },
+    );
 
     test('discardOptimistic removes a Failed bubble', () async {
       final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
@@ -1754,7 +1826,9 @@ void main() {
   });
 
   group('MessageBubble — T13b Failed send', () {
-    testWidgets('a Failed optimistic row shows Retry + Discard', (tester) async {
+    testWidgets('a Failed optimistic row shows Retry + Discard', (
+      tester,
+    ) async {
       var retried = 0;
       var discarded = 0;
       final event = ConversationEvent.optimisticUserMessage(
@@ -1762,15 +1836,17 @@ void main() {
         text: 'did this send?',
       ).copyWith(sendFailed: true);
 
-      await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-          body: MessageBubble(
-            event: event,
-            onRetry: () => retried++,
-            onDiscard: () => discarded++,
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MessageBubble(
+              event: event,
+              onRetry: () => retried++,
+              onDiscard: () => discarded++,
+            ),
           ),
         ),
-      ));
+      );
 
       expect(find.text('Failed to send'), findsOneWidget);
       expect(find.byKey(const ValueKey('optimistic-retry')), findsOneWidget);
@@ -1782,15 +1858,18 @@ void main() {
       expect(discarded, 1);
     });
 
-    testWidgets('an in-flight optimistic row shows no Failed affordance',
-        (tester) async {
+    testWidgets('an in-flight optimistic row shows no Failed affordance', (
+      tester,
+    ) async {
       final event = ConversationEvent.optimisticUserMessage(
         id: 'optimistic-y',
         text: 'still sending',
       );
-      await tester.pumpWidget(MaterialApp(
-        home: Scaffold(body: MessageBubble(event: event)),
-      ));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: MessageBubble(event: event)),
+        ),
+      );
       expect(find.text('Failed to send'), findsNothing);
       expect(find.byKey(const ValueKey('optimistic-retry')), findsNothing);
     });

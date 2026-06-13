@@ -124,20 +124,19 @@ const Duration kOptimisticSendTimeout = Duration(seconds: 45);
 /// Family-keyed controller. The key is the conversation id; one
 /// controller per open chat. `autoDispose` is what stops the poll
 /// when the user navigates away from this screen.
-final chatEventsControllerProvider = AutoDisposeStateNotifierProvider.family<
-    ChatEventsController, ChatEventsState, String>((ref, conversationId) {
-  return ChatEventsController(
-    ref: ref,
-    conversationId: conversationId,
-  );
-});
+final chatEventsControllerProvider =
+    AutoDisposeStateNotifierProvider.family<
+      ChatEventsController,
+      ChatEventsState,
+      String
+    >((ref, conversationId) {
+      return ChatEventsController(ref: ref, conversationId: conversationId);
+    });
 
 class ChatEventsController extends StateNotifier<ChatEventsState> {
-  ChatEventsController({
-    required Ref ref,
-    required this.conversationId,
-  })  : _ref = ref,
-        super(const ChatEventsState(events: <ConversationEvent>[])) {
+  ChatEventsController({required Ref ref, required this.conversationId})
+    : _ref = ref,
+      super(const ChatEventsState(events: <ConversationEvent>[])) {
     // T-L6b2: a `local:`-prefixed conversation lives ONLY in the on-device
     // local-chat store — it has no server-side transcript, so polling the
     // events endpoint would just 404 every 2s. Hydrate its transcript from
@@ -588,10 +587,9 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
   /// backlog again.
   Future<void> _hydrateFromCache() async {
     final scope = _ref.read(cacheScopeProvider);
-    final cached = await _ref.read(eventsRepositoryProvider).cached(
-          scope: scope,
-          conversationId: conversationId,
-        );
+    final cached = await _ref
+        .read(eventsRepositoryProvider)
+        .cached(scope: scope, conversationId: conversationId);
     if (_disposed || cached.isEmpty) return;
     // The poll already returned a batch → it owns the (fresher) transcript.
     if (state.events.isNotEmpty) return;
@@ -670,11 +668,9 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
   /// unawaited by the caller — a cache write never blocks the live chat.
   Future<void> _persistTranscript(List<ConversationEvent> events) async {
     final scope = _ref.read(cacheScopeProvider);
-    await _ref.read(eventsRepositoryProvider).persist(
-          scope: scope,
-          conversationId: conversationId,
-          events: events,
-        );
+    await _ref
+        .read(eventsRepositoryProvider)
+        .persist(scope: scope, conversationId: conversationId, events: events);
   }
 
   Future<void> _pollOnce() async {
@@ -758,8 +754,10 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
         // arrive, so we drain the bag in a single pass to avoid
         // double-clearing.
         final bag = _userMessageBag(merged);
-        final reconciledOptimistic =
-            _reconcileAgainstBag(state.optimistic, bag);
+        final reconciledOptimistic = _reconcileAgainstBag(
+          state.optimistic,
+          bag,
+        );
         final reconciledPending = _reconcileAgainstBag(state.pending, bag);
         // T13b: a reconciled-away optimistic row means the server finally
         // echoed it — cancel its armed send-timeout (and clear any Retry
@@ -904,9 +902,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // after the screen is visible. See [PushNotificationListener].
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      ref
-          .read(foregroundedConversationIdProvider.notifier)
-          .state = widget.conversationId;
+      ref.read(foregroundedConversationIdProvider.notifier).state =
+          widget.conversationId;
       // Instant local title (AI-free): when this chat was opened straight from
       // the picker with a first message, show a <=5-word interim title in the
       // app bar / list NOW — before the hidden server-side AI title callback
@@ -966,23 +963,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (!mounted) return;
     final ChatRepoIdentity? identity;
     try {
-      identity = await ref
-          .read(conversationRepoIdentityProvider(widget.conversationId).future);
+      identity = await ref.read(
+        conversationRepoIdentityProvider(widget.conversationId).future,
+      );
     } catch (e) {
       // Swallow but breadcrumb: a regression resolving the repo would otherwise
       // look like normal UI until the first send hits a cold sandbox.
-      debugPrint('[ChatScreen] warm-on-open: repo lookup failed for '
-          '${widget.conversationId}: $e — skipping warmup');
+      debugPrint(
+        '[ChatScreen] warm-on-open: repo lookup failed for '
+        '${widget.conversationId}: $e — skipping warmup',
+      );
       return; // recovery-on-send still works
     }
     if (!mounted) return;
     if (identity == null || identity.repoFullName.trim().isEmpty) {
-      debugPrint('[ChatScreen] warm-on-open: no repo for '
-          '${widget.conversationId} — skipping warmup');
+      debugPrint(
+        '[ChatScreen] warm-on-open: no repo for '
+        '${widget.conversationId} — skipping warmup',
+      );
       return;
     }
-    debugPrint('[ChatScreen] warm-on-open: warming ${widget.conversationId} '
-        '(${identity.repoFullName})');
+    debugPrint(
+      '[ChatScreen] warm-on-open: warming ${widget.conversationId} '
+      '(${identity.repoFullName})',
+    );
     // `warmUp` is guarded internally (`_started`) so calling it for a chat whose
     // sandbox is already live just no-ops after the first invocation per id.
     ref
@@ -1048,9 +1052,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
     if (!mounted) return;
     if (result is SendMessageOk) {
-      ref
-          .read(chatEventsControllerProvider(conversationId).notifier)
-          .refresh();
+      ref.read(chatEventsControllerProvider(conversationId).notifier).refresh();
     } else if (result is! SendMessageUnauthorized) {
       // Leave the typed message in the composer is not possible here (it was on
       // the launcher), so surface a gentle retry hint.
@@ -1078,14 +1080,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       final result = await ref
           .read(gitOpsApiProvider)
           .localInit(baseUrl: baseUrl, conversationId: conversationId);
-      debugPrint('[ChatScreen] local-init for $conversationId: '
-          'initialized=${result.initialized} branch=${result.branch}');
+      debugPrint(
+        '[ChatScreen] local-init for $conversationId: '
+        'initialized=${result.initialized} branch=${result.branch}',
+      );
     } on GitOpException catch (e) {
       // Endpoint not live yet (operator rebuild pending) or a transient error —
       // the chat still works; the user just won't have a git repo until the
       // overlay ships. Breadcrumb only.
-      debugPrint('[ChatScreen] local-init skipped for $conversationId: '
-          '${e.message}');
+      debugPrint(
+        '[ChatScreen] local-init skipped for $conversationId: '
+        '${e.message}',
+      );
     } catch (e) {
       debugPrint('[ChatScreen] local-init error for $conversationId: $e');
     }
@@ -1101,33 +1107,32 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // background warmup reaches READY. Once-only (guarded by [_handoffFlushed]).
     final handoff = widget.newChatHandoff;
     if (handoff != null && !_handoffFlushed) {
-      ref.listen<SandboxWarmupState>(
-        sandboxWarmupControllerProvider(conversationId),
-        (prev, next) {
-          if (!_handoffFlushed && next.isReady) {
-            _handoffFlushed = true;
-            // Local-first new project (PRD §2.6): the sandbox booted with NO
-            // repo, so `git init` a real local repo in it now that it's READY,
-            // before any first message runs — the agent then creates files in
-            // a true git work tree. Fire-and-forget + swallow (best-effort, like
-            // warm-on-open): until the server overlay is rebuilt the endpoint
-            // 404s, which must not break the chat.
-            if (handoff.isLocalFirst) {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (!mounted) return;
-                unawaited(_localInitForHandoff(conversationId));
-              });
-            }
-            final msg = handoff.initialMessage?.trim();
-            if (msg != null && msg.isNotEmpty) {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (!mounted) return;
-                unawaited(_flushHandoffMessage(conversationId, msg));
-              });
-            }
+      ref.listen<
+        SandboxWarmupState
+      >(sandboxWarmupControllerProvider(conversationId), (prev, next) {
+        if (!_handoffFlushed && next.isReady) {
+          _handoffFlushed = true;
+          // Local-first new project (PRD §2.6): the sandbox booted with NO
+          // repo, so `git init` a real local repo in it now that it's READY,
+          // before any first message runs — the agent then creates files in
+          // a true git work tree. Fire-and-forget + swallow (best-effort, like
+          // warm-on-open): until the server overlay is rebuilt the endpoint
+          // 404s, which must not break the chat.
+          if (handoff.isLocalFirst) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted) return;
+              unawaited(_localInitForHandoff(conversationId));
+            });
           }
-        },
-      );
+          final msg = handoff.initialMessage?.trim();
+          if (msg != null && msg.isNotEmpty) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted) return;
+              unawaited(_flushHandoffMessage(conversationId, msg));
+            });
+          }
+        }
+      });
     }
     // PRD §6.4: re-theme the whole chat page to Autopilot's orange brand while a
     // loop is LIVE for this conversation. The Agent⇄Autopilot toggle is gone
@@ -1140,13 +1145,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // accent text) without per-widget edits.
     final loopActive =
         ref.watch(autopilotLoopActiveProvider(conversationId)).valueOrNull ??
-            false;
+        false;
     // Conversation → stable repo identity for the auto-push branch chip
     // (GOCODE_NOTIFY PRD §2.5 / §5.3 / T-A7 follow-up). Resolves asynchronously
     // (one `/app-conversations/search` match-by-id); null while loading or when
     // the conversation has no repo → the chip falls back to GLOBAL settings.
-    final repoIdentity =
-        ref.watch(conversationRepoIdentityProvider(conversationId)).valueOrNull;
+    final repoIdentity = ref
+        .watch(conversationRepoIdentityProvider(conversationId))
+        .valueOrNull;
     final scaffold = Scaffold(
       appBar: AppBar(
         // Real conversation title (e.g. "Count Top-Level Headings in
@@ -1160,7 +1166,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         titleSpacing: 0,
         title: Builder(
           builder: (context) {
-            final title = ref
+            final title =
+                ref
                     .watch(conversationTitleProvider(conversationId))
                     .valueOrNull ??
                 fallbackConversationLabel(conversationId);
@@ -1170,9 +1177,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               overflow: TextOverflow.ellipsis,
               softWrap: true,
               style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    height: 1.1,
-                  ),
+                fontWeight: FontWeight.w600,
+                height: 1.1,
+              ),
             );
           },
         ),
@@ -1230,69 +1237,72 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     key: const ValueKey('chat-status-pill'),
                     status: s.agentStatus,
                   ),
-            // PRD §2.2 (deliverable 2 polish): a "pending question" indicator
-            // that appears while a question round is unanswered and clears once
-            // the user answers (the optimistic answer bubble flips
-            // `conversationHasPendingQuestion` to false, so this stops
-            // mounting). Sits under the status pill, above the transcript.
-            if (!s.unauthorized && conversationHasPendingQuestion(s))
-              const _PendingQuestionIndicator(
-                key: ValueKey('chat-pending-question-indicator'),
-              ),
-            // Optimistic-warmup pill (Issues 7+8): only when this chat was
-            // opened straight from the new-chat launcher for a still-booting
-            // sandbox. Shows "Warming up…"/"Sandbox ready" without blocking the
-            // composer. Self-removes once warmup is READY (and after the
-            // hand-off message has flushed). Tapping retry re-fires warmup.
-            if (widget.newChatHandoff != null)
-              _WarmupPill(
-                conversationId: conversationId,
-                handoff: widget.newChatHandoff!,
-              ),
-            Expanded(
-              child: RefreshIndicator(
-                onRefresh: () => ref
-                    .read(chatEventsControllerProvider(conversationId).notifier)
-                    .refresh(),
-                child: _body(context, s, loopActive),
+                  // PRD §2.2 (deliverable 2 polish): a "pending question" indicator
+                  // that appears while a question round is unanswered and clears once
+                  // the user answers (the optimistic answer bubble flips
+                  // `conversationHasPendingQuestion` to false, so this stops
+                  // mounting). Sits under the status pill, above the transcript.
+                  if (!s.unauthorized && conversationHasPendingQuestion(s))
+                    const _PendingQuestionIndicator(
+                      key: ValueKey('chat-pending-question-indicator'),
+                    ),
+                  // Optimistic-warmup pill (Issues 7+8): only when this chat was
+                  // opened straight from the new-chat launcher for a still-booting
+                  // sandbox. Shows "Warming up…"/"Sandbox ready" without blocking the
+                  // composer. Self-removes once warmup is READY (and after the
+                  // hand-off message has flushed). Tapping retry re-fires warmup.
+                  if (widget.newChatHandoff != null)
+                    _WarmupPill(
+                      conversationId: conversationId,
+                      handoff: widget.newChatHandoff!,
+                    ),
+                  Expanded(
+                    child: RefreshIndicator(
+                      onRefresh: () => ref
+                          .read(
+                            chatEventsControllerProvider(
+                              conversationId,
+                            ).notifier,
+                          )
+                          .refresh(),
+                      child: _body(context, s, loopActive),
+                    ),
+                  ),
+                  // Pending-messages bar (PRD §4.4 + §7.4 — tracker line
+                  // "Pending-messages queue UI"). Renders the queued ghost
+                  // bubbles + "N queued — agent is busy" header directly
+                  // above the composer. Hidden when the queue is empty so
+                  // the composer sits flush against the message list.
+                  if (!s.unauthorized && s.pending.isNotEmpty)
+                    PendingMessagesBar(
+                      key: const ValueKey('chat-pending-bar'),
+                      conversationId: conversationId,
+                    ),
+                  // Pull-before-push conflict banner (PRD §6): when the auto-push
+                  // flow aborted on a real conflict it persisted a record and
+                  // deep-linked here. Mounts above the git bar with Acknowledge /
+                  // AI-Solve when an open/resolving conflict exists; self-clears
+                  // (renders nothing) when there is none.
+                  if (!s.unauthorized)
+                    GitConflictBannerHost(conversationId: conversationId),
+                  // PRD §11.1/§11.6 — the collapsible git bar sits below the message
+                  // list and above the composer: Pull/Push always (when a repo is
+                  // attached), Review & Merge once an Autopilot loop has finished. It
+                  // also wires auto-publish-on-finish (§11.6). Collapses while the
+                  // user types (driven by [composerActiveProvider]).
+                  if (!s.unauthorized)
+                    GitBarHost(
+                      conversationId: conversationId,
+                      // PRD §2.6 — telling the AI to push: when the agent emits a
+                      // push-request signal, route it through the same `_push()` flow
+                      // the Push button uses (name → provider → create-remote → push).
+                      pushRequestId: conversationPendingPushRequest(s),
+                    ),
+                  if (!s.unauthorized) Composer(conversationId: conversationId),
+                ],
               ),
             ),
-            // Pending-messages bar (PRD §4.4 + §7.4 — tracker line
-            // "Pending-messages queue UI"). Renders the queued ghost
-            // bubbles + "N queued — agent is busy" header directly
-            // above the composer. Hidden when the queue is empty so
-            // the composer sits flush against the message list.
-            if (!s.unauthorized && s.pending.isNotEmpty)
-              PendingMessagesBar(
-                key: const ValueKey('chat-pending-bar'),
-                conversationId: conversationId,
-              ),
-            // Pull-before-push conflict banner (PRD §6): when the auto-push
-            // flow aborted on a real conflict it persisted a record and
-            // deep-linked here. Mounts above the git bar with Acknowledge /
-            // AI-Solve when an open/resolving conflict exists; self-clears
-            // (renders nothing) when there is none.
-            if (!s.unauthorized)
-              GitConflictBannerHost(conversationId: conversationId),
-            // PRD §11.1/§11.6 — the collapsible git bar sits below the message
-            // list and above the composer: Pull/Push always (when a repo is
-            // attached), Review & Merge once an Autopilot loop has finished. It
-            // also wires auto-publish-on-finish (§11.6). Collapses while the
-            // user types (driven by [composerActiveProvider]).
-            if (!s.unauthorized)
-              GitBarHost(
-                conversationId: conversationId,
-                // PRD §2.6 — telling the AI to push: when the agent emits a
-                // push-request signal, route it through the same `_push()` flow
-                // the Push button uses (name → provider → create-remote → push).
-                pushRequestId: conversationPendingPushRequest(s),
-              ),
-            if (!s.unauthorized)
-              Composer(conversationId: conversationId),
-                  ],
-                ),
-              ),
-            ),
+          ),
         ],
       ),
     );
@@ -1479,17 +1489,19 @@ const String kReapedSandboxMessage =
 /// share state (currently we only ever show one at a time, but the
 /// family keeps `autoDispose` semantics consistent with the events
 /// controller).
-final composerControllerProvider = AutoDisposeStateNotifierProvider.family<
-    ComposerController, ComposerState, String>((ref, conversationId) {
-  return ComposerController(ref: ref, conversationId: conversationId);
-});
+final composerControllerProvider =
+    AutoDisposeStateNotifierProvider.family<
+      ComposerController,
+      ComposerState,
+      String
+    >((ref, conversationId) {
+      return ComposerController(ref: ref, conversationId: conversationId);
+    });
 
 class ComposerController extends StateNotifier<ComposerState> {
-  ComposerController({
-    required Ref ref,
-    required this.conversationId,
-  })  : _ref = ref,
-        super(const ComposerState());
+  ComposerController({required Ref ref, required this.conversationId})
+    : _ref = ref,
+      super(const ComposerState());
 
   final Ref _ref;
   final String conversationId;
@@ -1529,12 +1541,17 @@ class ComposerController extends StateNotifier<ComposerState> {
     final hasCursor = selection.isValid && selection.start >= 0;
     final fragment = transcribed.trim();
     if (fragment.isEmpty) {
-      final caret =
-          hasCursor ? selection.baseOffset.clamp(0, existing.length) : existing.length;
+      final caret = hasCursor
+          ? selection.baseOffset.clamp(0, existing.length)
+          : existing.length;
       return (text: existing, caret: caret);
     }
-    final start = hasCursor ? selection.start.clamp(0, existing.length) : existing.length;
-    final end = hasCursor ? selection.end.clamp(0, existing.length) : existing.length;
+    final start = hasCursor
+        ? selection.start.clamp(0, existing.length)
+        : existing.length;
+    final end = hasCursor
+        ? selection.end.clamp(0, existing.length)
+        : existing.length;
     final before = existing.substring(0, start);
     final after = existing.substring(end);
     final needLeading = before.isNotEmpty && !before.endsWith(' ');
@@ -1707,10 +1724,10 @@ class ComposerController extends StateNotifier<ComposerState> {
     // was typed, the file-chip lines stand alone.
     final outgoingText = composeOutgoingTextWithFiles(trimmed, files);
 
-    final chatNotifier =
-        _ref.read(chatEventsControllerProvider(conversationId).notifier);
-    final chatState =
-        _ref.read(chatEventsControllerProvider(conversationId));
+    final chatNotifier = _ref.read(
+      chatEventsControllerProvider(conversationId).notifier,
+    );
+    final chatState = _ref.read(chatEventsControllerProvider(conversationId));
 
     // Route decision: agent busy → queue via pending-messages. Any
     // other state (idle / awaiting input / paused / error / unknown)
@@ -1771,9 +1788,7 @@ class ComposerController extends StateNotifier<ComposerState> {
     // immediately.
     final optimisticId = chatNotifier.addOptimisticUserMessage(
       trimmed,
-      imageUrls: <String>[
-        for (final a in attachments) a.toDataUrl(),
-      ],
+      imageUrls: <String>[for (final a in attachments) a.toDataUrl()],
     );
 
     final service = _ref.read(sendMessageServiceProvider);
@@ -1844,7 +1859,8 @@ class ComposerController extends StateNotifier<ComposerState> {
     if (queued >= kPendingMessagesLimit) {
       state = state.copyWith(
         isSending: false,
-        lastError: 'Queued offline limit reached ($kPendingMessagesLimit). '
+        lastError:
+            'Queued offline limit reached ($kPendingMessagesLimit). '
             'Reconnect to send.',
       );
       return const SendOutcome.queueFull();
@@ -1948,8 +1964,10 @@ class ComposerController extends StateNotifier<ComposerState> {
         .catchError((Object _) => null);
     if (_disposed) return;
     if (identity == null || identity.repoFullName.trim().isEmpty) {
-      debugPrint('[ChatScreen] restartAndContinue: no repo for '
-          '$conversationId — cannot restart');
+      debugPrint(
+        '[ChatScreen] restartAndContinue: no repo for '
+        '$conversationId — cannot restart',
+      );
       state = state.copyWith(
         lastError:
             'Could not find this chat\u2019s repository to restart it. '
@@ -1959,8 +1977,10 @@ class ComposerController extends StateNotifier<ComposerState> {
       return;
     }
 
-    debugPrint('[ChatScreen] restartAndContinue: re-warming $conversationId '
-        '(${identity.repoFullName})');
+    debugPrint(
+      '[ChatScreen] restartAndContinue: re-warming $conversationId '
+      '(${identity.repoFullName})',
+    );
     // Surface a "warming" hint in the composer while the new sandbox boots.
     state = state.copyWith(
       isSending: true,
@@ -1968,8 +1988,9 @@ class ComposerController extends StateNotifier<ComposerState> {
       clearReaped: true,
     );
 
-    final warmup =
-        _ref.read(sandboxWarmupControllerProvider(conversationId).notifier);
+    final warmup = _ref.read(
+      sandboxWarmupControllerProvider(conversationId).notifier,
+    );
     // `warmUp` is idempotent per id; `retry` resets + re-fires so a second
     // "Restart & continue" after a transient failure works. `retry` is
     // synchronous (it sets state + fires an internal `unawaited(_attempt())`),
@@ -1990,11 +2011,14 @@ class ComposerController extends StateNotifier<ComposerState> {
       final w = _ref.read(sandboxWarmupControllerProvider(conversationId));
       if (w.isReady) break;
       if (w.isFailed) {
-        debugPrint('[ChatScreen] restartAndContinue: warmup FAILED for '
-            '$conversationId: ${w.errorMessage}');
+        debugPrint(
+          '[ChatScreen] restartAndContinue: warmup FAILED for '
+          '$conversationId: ${w.errorMessage}',
+        );
         state = state.copyWith(
           isSending: false,
-          lastError: w.errorMessage ??
+          lastError:
+              w.errorMessage ??
               'Could not restart this chat. Please try again.',
           isReaped: true, // let the user tap "Restart & continue" again
         );
@@ -2006,8 +2030,10 @@ class ComposerController extends StateNotifier<ComposerState> {
 
     final warm = _ref.read(sandboxWarmupControllerProvider(conversationId));
     if (!warm.isReady) {
-      debugPrint('[ChatScreen] restartAndContinue: warmup TIMEOUT (${maxWaits}s) '
-          'for $conversationId');
+      debugPrint(
+        '[ChatScreen] restartAndContinue: warmup TIMEOUT (${maxWaits}s) '
+        'for $conversationId',
+      );
       state = state.copyWith(
         isSending: false,
         lastError: 'Restarting is taking longer than expected. Try again.',
@@ -2015,13 +2041,19 @@ class ComposerController extends StateNotifier<ComposerState> {
       );
       return;
     }
-    debugPrint('[ChatScreen] restartAndContinue: sandbox READY for '
-        '$conversationId — re-sending held message');
+    debugPrint(
+      '[ChatScreen] restartAndContinue: sandbox READY for '
+      '$conversationId — re-sending held message',
+    );
 
     // Sandbox is live again — clear the sending flag and re-send the held text
     // (send() reads state.text, which we deliberately never cleared on the
     // reaped error).
-    state = state.copyWith(isSending: false, clearError: true, clearReaped: true);
+    state = state.copyWith(
+      isSending: false,
+      clearError: true,
+      clearReaped: true,
+    );
     await send();
   }
 
@@ -2101,7 +2133,11 @@ class ComposerController extends StateNotifier<ComposerState> {
   /// the SnackBar without re-shaping the state on the next keystroke.
   void clearError() {
     if (state.lastError == null && !state.isPaused && !state.isReaped) return;
-    state = state.copyWith(clearError: true, clearPaused: true, clearReaped: true);
+    state = state.copyWith(
+      clearError: true,
+      clearPaused: true,
+      clearReaped: true,
+    );
   }
 
   @override
@@ -2154,10 +2190,7 @@ class UploadedFile {
 ///
 /// Pulled out as a top-level pure function so unit tests can pin
 /// the formatting without spinning up a full Riverpod controller.
-String composeOutgoingTextWithFiles(
-  String typed,
-  List<UploadedFile> files,
-) {
+String composeOutgoingTextWithFiles(String typed, List<UploadedFile> files) {
   if (files.isEmpty) return typed;
   final buf = StringBuffer();
   for (var i = 0; i < files.length; i++) {
@@ -2289,10 +2322,7 @@ SnackBar buildAutopilotUndoSnackBar({required VoidCallback onUndo}) {
   return SnackBar(
     content: const Text(kAutopilotUndoMessage),
     duration: kAutopilotUndoDuration,
-    action: SnackBarAction(
-      label: kAutopilotUndoActionLabel,
-      onPressed: onUndo,
-    ),
+    action: SnackBarAction(label: kAutopilotUndoActionLabel, onPressed: onUndo),
   );
 }
 
@@ -2347,8 +2377,9 @@ class _RalphDraftingBubble extends StatelessWidget {
 /// app launch starts unbiased. Keyed by `conversationId` so one chat's choice
 /// never leaks into another. (§6.2 explicitly allows an in-memory soft bias and
 /// forbids resurrecting the removed Agent/Ralph toggle for this.)
-final autopilotSuggestSoftBiasProvider =
-    StateProvider.family<bool, String>((ref, conversationId) => false);
+final autopilotSuggestSoftBiasProvider = StateProvider.family<bool, String>(
+  (ref, conversationId) => false,
+);
 
 /// Sticky composer at the bottom of the chat. Multi-line text field
 /// + send button. See file-header comment for scope.
@@ -2373,7 +2404,9 @@ class _ComposerState extends ConsumerState<Composer> {
   void _syncComposerActive() {
     if (!mounted) return;
     final active = _focusNode.hasFocus || _textController.text.isNotEmpty;
-    final ctrl = ref.read(composerActiveProvider(widget.conversationId).notifier);
+    final ctrl = ref.read(
+      composerActiveProvider(widget.conversationId).notifier,
+    );
     if (ctrl.state != active) ctrl.state = active;
   }
 
@@ -2419,8 +2452,9 @@ class _ComposerState extends ConsumerState<Composer> {
       final store = ref.read(composerDraftStoreProvider);
       final draft = await store.load(_draftKey);
       if (!mounted || draft == null || draft.isEmpty) return;
-      final current =
-          ref.read(composerControllerProvider(widget.conversationId)).text;
+      final current = ref
+          .read(composerControllerProvider(widget.conversationId))
+          .text;
       if (current.isNotEmpty) return; // user already typed something fresh
       _textController.text = draft;
       ref
@@ -2440,8 +2474,9 @@ class _ComposerState extends ConsumerState<Composer> {
       if (!mounted) return;
       final pending = ref.read(pendingShareImagesProvider);
       if (pending.isEmpty) return;
-      final notifier = ref
-          .read(composerControllerProvider(widget.conversationId).notifier);
+      final notifier = ref.read(
+        composerControllerProvider(widget.conversationId).notifier,
+      );
       for (final att in pending) {
         notifier.addAttachment(att);
       }
@@ -2459,15 +2494,17 @@ class _ComposerState extends ConsumerState<Composer> {
   }
 
   Future<void> _send() async {
-    final notifier =
-        ref.read(composerControllerProvider(widget.conversationId).notifier);
+    final notifier = ref.read(
+      composerControllerProvider(widget.conversationId).notifier,
+    );
 
     // Slash-command interception (PRD §6.2 "Option A", §3.1): `/ralph*` (and,
     // once Phase 6 lands, `/autopilot*` / `/auto*`) commands bypass the
     // auto-router and route straight to the Autopilot REST API. Non-command
     // text falls through to the hybrid auto-router below.
-    final composerText =
-        ref.read(composerControllerProvider(widget.conversationId)).text;
+    final composerText = ref
+        .read(composerControllerProvider(widget.conversationId))
+        .text;
     final slash = SlashCommandParser.parse(composerText);
     if (slash != null) {
       await _handleSlashCommand(slash);
@@ -2492,8 +2529,9 @@ class _ComposerState extends ConsumerState<Composer> {
     //   - `agent`           → today's normal turn-by-turn send.
     //   - `autopilotAuto`   → auto-fire the loop + an Undo snackbar (§3.3).
     //   - `autopilotSuggest`→ hold the send and surface the §3.4 chip.
-    final (AutopilotRoute route, String reason) =
-        await _resolveAutopilotRoute(composerText);
+    final (AutopilotRoute route, String reason) = await _resolveAutopilotRoute(
+      composerText,
+    );
     if (!mounted) return;
 
     switch (route) {
@@ -2518,7 +2556,8 @@ class _ComposerState extends ConsumerState<Composer> {
   /// throws, degrading to a fail-safe `agent` verdict on any error (PRD §3.1 /
   /// A9) — and fold the two via [resolveRoute] using the §3.2 thresholds.
   Future<(AutopilotRoute, String)> _resolveAutopilotRoute(
-      String message) async {
+    String message,
+  ) async {
     final heuristic = classifyHeuristically(message);
     if (heuristic.skipLlm) {
       return (heuristic.provisionalRoute, heuristic.reason);
@@ -2611,17 +2650,20 @@ class _ComposerState extends ConsumerState<Composer> {
       // on an empty composer.)
       ScaffoldMessenger.maybeOf(context)
         ?..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(
-          content: Text(
-            'Type your request first, then tap Run on Autopilot — it turns '
-            'your message into a plan and runs it autonomously.',
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Type your request first, then tap Run on Autopilot — it turns '
+              'your message into a plan and runs it autonomously.',
+            ),
           ),
-        ));
+        );
       return false;
     }
 
-    final chatNotifier =
-        ref.read(chatEventsControllerProvider(widget.conversationId).notifier);
+    final chatNotifier = ref.read(
+      chatEventsControllerProvider(widget.conversationId).notifier,
+    );
     final api = ref.read(ralphApiProvider);
     final baseUrl = ref.read(serverConfigProvider).baseUrl;
 
@@ -2657,9 +2699,13 @@ class _ComposerState extends ConsumerState<Composer> {
       if (result.askedQuestions) {
         // The synthesis turn needs input first — the question round renders
         // inline via the event poll (Phase 2 widget). Nothing to reveal yet.
-        messenger?.showSnackBar(const SnackBar(
-          content: Text('A couple of quick questions before I build the plan.'),
-        ));
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text(
+              'A couple of quick questions before I build the plan.',
+            ),
+          ),
+        );
         // The loop has NOT started — it's waiting on answers — so the auto-fire
         // caller must not offer a §3.3 Undo for a loop that isn't running.
         return false;
@@ -2671,20 +2717,24 @@ class _ComposerState extends ConsumerState<Composer> {
       // Autopilot — Undo" snackbar is the sole receipt; the chip/manual
       // paths keep the "View PRD" affordance.
       if (showReadySnackbar) {
-        messenger?.showSnackBar(SnackBar(
-          content: const Text('Plan ready — building it autonomously now.'),
-          action: SnackBarAction(
-            label: 'View PRD',
-            onPressed: () => unawaited(showRalphPrdSheet(
-              context,
-              projectId: result.ralphProjectId.isNotEmpty
-                  ? result.ralphProjectId
-                  : widget.conversationId,
-              initialMarkdown: result.prdMarkdown,
-              initialTitle: result.prdTitle,
-            )),
+        messenger?.showSnackBar(
+          SnackBar(
+            content: const Text('Plan ready — building it autonomously now.'),
+            action: SnackBarAction(
+              label: 'View PRD',
+              onPressed: () => unawaited(
+                showRalphPrdSheet(
+                  context,
+                  projectId: result.ralphProjectId.isNotEmpty
+                      ? result.ralphProjectId
+                      : widget.conversationId,
+                  initialMarkdown: result.prdMarkdown,
+                  initialTitle: result.prdTitle,
+                ),
+              ),
+            ),
           ),
-        ));
+        );
       }
       return true;
     } on RalphApiException catch (e) {
@@ -2862,8 +2912,7 @@ class _ComposerState extends ConsumerState<Composer> {
                   key: const ValueKey('composer-attach-camera'),
                   leading: Icon(Icons.photo_camera, color: scheme.primary),
                   title: const Text('Photo from camera'),
-                  onTap: () =>
-                      Navigator.of(sheetCtx).pop(_AttachSource.camera),
+                  onTap: () => Navigator.of(sheetCtx).pop(_AttachSource.camera),
                 ),
                 ListTile(
                   key: const ValueKey('composer-attach-gallery'),
@@ -2908,9 +2957,13 @@ class _ComposerState extends ConsumerState<Composer> {
                 // of going stale (Sentinel ufsktce0).
                 Consumer(
                   builder: (context, sheetRef, _) {
-                    final loopActive = sheetRef
-                            .watch(autopilotLoopActiveProvider(
-                                widget.conversationId))
+                    final loopActive =
+                        sheetRef
+                            .watch(
+                              autopilotLoopActiveProvider(
+                                widget.conversationId,
+                              ),
+                            )
                             .valueOrNull ??
                         false;
                     return AutopilotOverflowMenuItem(
@@ -2963,9 +3016,12 @@ class _ComposerState extends ConsumerState<Composer> {
   /// the agent then invokes the `run_workflow` MCP tool (T-DW1). Nothing is sent
   /// if the task is empty or the user cancels.
   Future<void> _runAsDynamicWorkflow({String? taskOverride}) async {
-    final task = (taskOverride ??
-            ref.read(composerControllerProvider(widget.conversationId)).text)
-        .trim();
+    final task =
+        (taskOverride ??
+                ref
+                    .read(composerControllerProvider(widget.conversationId))
+                    .text)
+            .trim();
     if (task.isEmpty) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         const SnackBar(
@@ -2989,8 +3045,9 @@ class _ComposerState extends ConsumerState<Composer> {
     if (!mounted || maxAgents == null) return; // cancelled / dismissed.
 
     final framed = buildRunWorkflowMessage(task, maxAgents: maxAgents);
-    final notifier =
-        ref.read(composerControllerProvider(widget.conversationId).notifier);
+    final notifier = ref.read(
+      composerControllerProvider(widget.conversationId).notifier,
+    );
     _textController.text = framed;
     notifier.updateText(framed);
     await _sendAgentTurn(notifier);
@@ -3052,9 +3109,11 @@ class _ComposerState extends ConsumerState<Composer> {
     if (picked == null) {
       ScaffoldMessenger.maybeOf(context)
         ?..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(
-          content: Text('Clipboard is empty — copy an image first.'),
-        ));
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Clipboard is empty — copy an image first.'),
+          ),
+        );
       return;
     }
     ref
@@ -3069,8 +3128,9 @@ class _ComposerState extends ConsumerState<Composer> {
   /// upload completes. This widget-side method exists only so the
   /// "+ → File from device" tap has a clean call-site.
   Future<void> _pickAndUploadFile() async {
-    final notifier =
-        ref.read(composerControllerProvider(widget.conversationId).notifier);
+    final notifier = ref.read(
+      composerControllerProvider(widget.conversationId).notifier,
+    );
     await notifier.pickAndUploadFile();
   }
 
@@ -3086,33 +3146,36 @@ class _ComposerState extends ConsumerState<Composer> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         final messenger = ScaffoldMessenger.maybeOf(context);
-        final notifier = ref
-            .read(composerControllerProvider(widget.conversationId).notifier);
+        final notifier = ref.read(
+          composerControllerProvider(widget.conversationId).notifier,
+        );
         messenger?.hideCurrentSnackBar();
-        messenger?.showSnackBar(SnackBar(
-          key: reaped
-              ? const Key('composer-reaped-snackbar')
-              : (paused ? const Key('composer-paused-snackbar') : null),
-          content: Text(err),
-          // Paused- and reaped-sandbox sends get an actionable button and a
-          // longer dwell so the user has time to tap. Paused → "Resume" (un-
-          // pause the existing sandbox); reaped → "Restart & continue" (re-warm
-          // a fresh sandbox + re-send). Mutually exclusive.
-          duration: (paused || reaped)
-              ? const Duration(seconds: 8)
-              : const Duration(seconds: 4),
-          action: reaped
-              ? SnackBarAction(
-                  label: 'Restart & continue',
-                  onPressed: notifier.restartAndContinue,
-                )
-              : paused
-                  ? SnackBarAction(
-                      label: 'Resume',
-                      onPressed: notifier.resumeSandbox,
-                    )
-                  : null,
-        ));
+        messenger?.showSnackBar(
+          SnackBar(
+            key: reaped
+                ? const Key('composer-reaped-snackbar')
+                : (paused ? const Key('composer-paused-snackbar') : null),
+            content: Text(err),
+            // Paused- and reaped-sandbox sends get an actionable button and a
+            // longer dwell so the user has time to tap. Paused → "Resume" (un-
+            // pause the existing sandbox); reaped → "Restart & continue" (re-warm
+            // a fresh sandbox + re-send). Mutually exclusive.
+            duration: (paused || reaped)
+                ? const Duration(seconds: 8)
+                : const Duration(seconds: 4),
+            action: reaped
+                ? SnackBarAction(
+                    label: 'Restart & continue',
+                    onPressed: notifier.restartAndContinue,
+                  )
+                : paused
+                ? SnackBarAction(
+                    label: 'Resume',
+                    onPressed: notifier.resumeSandbox,
+                  )
+                : null,
+          ),
+        );
         // Clear the transient error text but PRESERVE the reaped/paused flags
         // are already consumed (we read them above); clearError nulls lastError
         // so the SnackBar doesn't re-trigger on the next keystroke.
@@ -3152,15 +3215,18 @@ class _ComposerState extends ConsumerState<Composer> {
                 },
                 onJustChat: () {
                   final notifier = ref.read(
-                      composerControllerProvider(widget.conversationId)
-                          .notifier);
+                    composerControllerProvider(widget.conversationId).notifier,
+                  );
                   // §3.4 — remember the "Just chat" choice for the rest of the
                   // session so the chip stops nagging for this conversation.
                   ref
-                      .read(autopilotSuggestSoftBiasProvider(
-                              widget.conversationId)
-                          .notifier)
-                      .state = true;
+                          .read(
+                            autopilotSuggestSoftBiasProvider(
+                              widget.conversationId,
+                            ).notifier,
+                          )
+                          .state =
+                      true;
                   setState(() => _pendingSuggestionReason = null);
                   unawaited(_sendAgentTurn(notifier));
                 },
@@ -3184,10 +3250,12 @@ class _ComposerState extends ConsumerState<Composer> {
                 onRemove: state.isSending
                     ? null
                     : (f) => ref
-                        .read(composerControllerProvider(
-                                widget.conversationId)
-                            .notifier)
-                        .removeUploadedFile(f),
+                          .read(
+                            composerControllerProvider(
+                              widget.conversationId,
+                            ).notifier,
+                          )
+                          .removeUploadedFile(f),
               ),
             if (state.files.isNotEmpty) const SizedBox(height: 6),
             if (state.attachments.isNotEmpty)
@@ -3197,10 +3265,12 @@ class _ComposerState extends ConsumerState<Composer> {
                 onRemove: state.isSending
                     ? null
                     : (a) => ref
-                        .read(composerControllerProvider(
-                                widget.conversationId)
-                            .notifier)
-                        .removeAttachment(a),
+                          .read(
+                            composerControllerProvider(
+                              widget.conversationId,
+                            ).notifier,
+                          )
+                          .removeAttachment(a),
               ),
             if (state.attachments.isNotEmpty) const SizedBox(height: 6),
             // PRD §7.8 "@ autocomplete" overlay. Renders directly
@@ -3212,8 +3282,9 @@ class _ComposerState extends ConsumerState<Composer> {
               conversationId: widget.conversationId,
               onFilePicked: (entry) {
                 final controller = ref.read(
-                  atAutocompleteControllerProvider(widget.conversationId)
-                      .notifier,
+                  atAutocompleteControllerProvider(
+                    widget.conversationId,
+                  ).notifier,
                 );
                 final replacement = controller.select(
                   entry: entry,
@@ -3227,9 +3298,11 @@ class _ComposerState extends ConsumerState<Composer> {
                   ),
                 );
                 ref
-                    .read(composerControllerProvider(
-                            widget.conversationId)
-                        .notifier)
+                    .read(
+                      composerControllerProvider(
+                        widget.conversationId,
+                      ).notifier,
+                    )
                     .updateText(replacement.text);
               },
             ),
@@ -3243,8 +3316,9 @@ class _ComposerState extends ConsumerState<Composer> {
             // against the message list in the resting case.
             _MicRecordingOverlay(
               conversationId: widget.conversationId,
-              composerNotifier: ref.read(composerControllerProvider(
-                  widget.conversationId).notifier),
+              composerNotifier: ref.read(
+                composerControllerProvider(widget.conversationId).notifier,
+              ),
               textController: _textController,
             ),
             Row(
@@ -3264,8 +3338,7 @@ class _ComposerState extends ConsumerState<Composer> {
                             key: ValueKey('composer-attach-uploading'),
                             width: 20,
                             height: 20,
-                            child:
-                                CircularProgressIndicator(strokeWidth: 2),
+                            child: CircularProgressIndicator(strokeWidth: 2),
                           ),
                         )
                       : IconButton(
@@ -3291,13 +3364,17 @@ class _ComposerState extends ConsumerState<Composer> {
                       border: OutlineInputBorder(),
                       isDense: true,
                       contentPadding: EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 10),
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
                     ),
                     onChanged: (v) {
                       ref
-                          .read(composerControllerProvider(
-                                  widget.conversationId)
-                              .notifier)
+                          .read(
+                            composerControllerProvider(
+                              widget.conversationId,
+                            ).notifier,
+                          )
                           .updateText(v);
                       // Issue 4 — persist the unsent draft locally so it
                       // survives chat-switching / app-close. The store
@@ -3315,13 +3392,12 @@ class _ComposerState extends ConsumerState<Composer> {
                       // fetch the current directory on first open.
                       final cursor = _textController.selection.baseOffset;
                       ref
-                          .read(atAutocompleteControllerProvider(
-                                  widget.conversationId)
-                              .notifier)
-                          .onTextChanged(
-                            v,
-                            cursor < 0 ? v.length : cursor,
-                          );
+                          .read(
+                            atAutocompleteControllerProvider(
+                              widget.conversationId,
+                            ).notifier,
+                          )
+                          .onTextChanged(v, cursor < 0 ? v.length : cursor);
                     },
                   ),
                 ),
@@ -3339,8 +3415,9 @@ class _ComposerState extends ConsumerState<Composer> {
                 // race with `/send-message`.
                 _ComposerMicButton(
                   conversationId: widget.conversationId,
-                  composerNotifier: ref.read(composerControllerProvider(
-                      widget.conversationId).notifier),
+                  composerNotifier: ref.read(
+                    composerControllerProvider(widget.conversationId).notifier,
+                  ),
                   textController: _textController,
                   enabled: !state.isSending,
                 ),
@@ -3364,8 +3441,7 @@ class _ComposerState extends ConsumerState<Composer> {
                           child: SizedBox(
                             width: 20,
                             height: 20,
-                            child:
-                                CircularProgressIndicator(strokeWidth: 2),
+                            child: CircularProgressIndicator(strokeWidth: 2),
                           ),
                         )
                       : SendButtonAutopilotLongPress(
@@ -3514,10 +3590,7 @@ class _FilePreviewRow extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    '📎',
-                    style: textTheme.bodyMedium,
-                  ),
+                  Text('📎', style: textTheme.bodyMedium),
                   const SizedBox(width: 6),
                   Flexible(
                     child: Column(
@@ -3548,8 +3621,10 @@ class _FilePreviewRow extends StatelessWidget {
                     tooltip: 'Remove file',
                     icon: const Icon(Icons.close, size: 16),
                     padding: EdgeInsets.zero,
-                    constraints:
-                        const BoxConstraints(minWidth: 32, minHeight: 32),
+                    constraints: const BoxConstraints(
+                      minWidth: 32,
+                      minHeight: 32,
+                    ),
                     onPressed: onRemove == null ? null : () => onRemove!(f),
                   ),
                 ],
@@ -3610,8 +3685,7 @@ class PendingMessagesBar extends ConsumerStatefulWidget {
   final String conversationId;
 
   @override
-  ConsumerState<PendingMessagesBar> createState() =>
-      _PendingMessagesBarState();
+  ConsumerState<PendingMessagesBar> createState() => _PendingMessagesBarState();
 }
 
 class _PendingMessagesBarState extends ConsumerState<PendingMessagesBar> {
@@ -3632,19 +3706,20 @@ class _PendingMessagesBarState extends ConsumerState<PendingMessagesBar> {
     if (pending.isEmpty) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final notifier = ref
-        .read(chatEventsControllerProvider(widget.conversationId).notifier);
+    final notifier = ref.read(
+      chatEventsControllerProvider(widget.conversationId).notifier,
+    );
 
     // When any row was buffered to the offline outbox (PRD §4.6) the queue is
     // waiting on reconnect, not on a busy agent — say so in the header.
     final anyOffline = pending.any((e) => e.isOffline);
     final headerLabel = anyOffline
         ? (pending.length == 1
-            ? '1 queued offline — will send on reconnect'
-            : '${pending.length} queued offline — will send on reconnect')
+              ? '1 queued offline — will send on reconnect'
+              : '${pending.length} queued offline — will send on reconnect')
         : (pending.length == 1
-            ? '1 queued — agent is busy'
-            : '${pending.length} queued — agent is busy');
+              ? '1 queued — agent is busy'
+              : '${pending.length} queued — agent is busy');
 
     return Material(
       color: scheme.surfaceContainerHighest,
@@ -3692,8 +3767,7 @@ class _PendingMessagesBarState extends ConsumerState<PendingMessagesBar> {
                         'drag to reorder · tap to edit',
                         key: const ValueKey('chat-pending-hint'),
                         style: textTheme.labelSmall?.copyWith(
-                          color:
-                              scheme.onSurfaceVariant.withValues(alpha: 0.7),
+                          color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
                         ),
                       ),
                   ],
@@ -3896,8 +3970,9 @@ class _EditPendingDialog extends StatefulWidget {
 }
 
 class _EditPendingDialogState extends State<_EditPendingDialog> {
-  late final TextEditingController _controller =
-      TextEditingController(text: widget.initialText);
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialText,
+  );
 
   @override
   void dispose() {
@@ -4015,9 +4090,9 @@ class _PendingQuestionIndicator extends StatelessWidget {
               child: Text(
                 'Question awaiting your answer',
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      color: scheme.onSecondaryContainer,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  color: scheme.onSecondaryContainer,
+                  fontWeight: FontWeight.w600,
+                ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -4158,7 +4233,10 @@ class _MessageListState extends ConsumerState<_MessageList> {
       // Layout grew below us → re-anchor to the new bottom.
       _scrollController.jumpTo(extent);
       _settleToBottom(
-          attemptsLeft: attemptsLeft - 1, lastExtent: extent, anchoredAt: extent);
+        attemptsLeft: attemptsLeft - 1,
+        lastExtent: extent,
+        anchoredAt: extent,
+      );
     });
   }
 
@@ -4219,8 +4297,7 @@ class _MessageListState extends ConsumerState<_MessageList> {
           final card = QuestionCard(
             key: ValueKey('question-card-${round.roundId}'),
             round: round,
-            onSubmit: (answer, summary) =>
-                _submitAnswerRound(answer, summary),
+            onSubmit: (answer, summary) => _submitAnswerRound(answer, summary),
           );
           // The unanswered question that wins the open scroll target is wrapped
           // in a keyed subtree so `_scheduleInitialJump` can ensureVisible it.
@@ -4238,13 +4315,13 @@ class _MessageListState extends ConsumerState<_MessageList> {
           event: event,
           onRetry: isFailedOptimistic
               ? () => ref
-                  .read(chatEventsControllerProvider(conversationId).notifier)
-                  .retryOptimistic(event.id)
+                    .read(chatEventsControllerProvider(conversationId).notifier)
+                    .retryOptimistic(event.id)
               : null,
           onDiscard: isFailedOptimistic
               ? () => ref
-                  .read(chatEventsControllerProvider(conversationId).notifier)
-                  .discardOptimistic(event.id)
+                    .read(chatEventsControllerProvider(conversationId).notifier)
+                    .discardOptimistic(event.id)
               : null,
         );
       },
@@ -4257,15 +4334,13 @@ class _MessageListState extends ConsumerState<_MessageList> {
   /// chosen answers into the chat as an ordinary user bubble (reusing
   /// the optimistic-message mechanism). Returns true on success so the
   /// card can lock itself.
-  Future<bool> _submitAnswerRound(
-    AnswerRound answer,
-    String summary,
-  ) async {
+  Future<bool> _submitAnswerRound(AnswerRound answer, String summary) async {
     final conversationId = widget.conversationId;
     final baseUrl = ref.read(serverConfigProvider).baseUrl;
     final service = ref.read(answerRoundServiceProvider);
-    final notifier =
-        ref.read(chatEventsControllerProvider(conversationId).notifier);
+    final notifier = ref.read(
+      chatEventsControllerProvider(conversationId).notifier,
+    );
     final result = await service.submit(
       baseUrl: baseUrl,
       conversationId: conversationId,
@@ -4382,7 +4457,7 @@ class _ChatEmpty extends StatelessWidget {
     final title = isRalph ? 'Autopilot mode' : 'No messages yet';
     final body = isRalph
         ? 'Describe a goal and Autopilot will plan it into a PRD and build it '
-            "autonomously. Your prompts and Autopilot's progress will appear here."
+              "autonomously. Your prompts and Autopilot's progress will appear here."
         : 'Waiting for the agent. New events will appear here automatically.';
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
@@ -4415,8 +4490,11 @@ class _ChatUnauthorized extends StatelessWidget {
       physics: const AlwaysScrollableScrollPhysics(),
       children: [
         const SizedBox(height: 96),
-        Icon(Icons.lock_person_outlined,
-            size: 64, color: scheme.onSurfaceVariant),
+        Icon(
+          Icons.lock_person_outlined,
+          size: 64,
+          color: scheme.onSurfaceVariant,
+        ),
         const SizedBox(height: 12),
         Center(child: Text('Sign-in required', style: text.titleMedium)),
         const SizedBox(height: 4),
@@ -4469,11 +4547,14 @@ class _ChatUnauthorized extends StatelessWidget {
 //   - The two actions can't overlap with each other or themselves
 //     — a per-menu lock disables both items while one is in flight.
 
-final chatOverflowControllerProvider = AutoDisposeStateNotifierProvider
-    .family<ChatOverflowController, ChatOverflowState, String>(
-        (ref, conversationId) {
-  return ChatOverflowController(ref: ref, conversationId: conversationId);
-});
+final chatOverflowControllerProvider =
+    AutoDisposeStateNotifierProvider.family<
+      ChatOverflowController,
+      ChatOverflowState,
+      String
+    >((ref, conversationId) {
+      return ChatOverflowController(ref: ref, conversationId: conversationId);
+    });
 
 /// Coarse action the controller is currently performing — null when
 /// idle. Surfaced to the widget so it can disable both menu items
@@ -4514,10 +4595,7 @@ class ChatOverflowState {
 /// result types.
 @immutable
 class ChatOverflowOutcome {
-  const ChatOverflowOutcome({
-    required this.success,
-    required this.message,
-  });
+  const ChatOverflowOutcome({required this.success, required this.message});
 
   /// True when the requested action succeeded end-to-end (lookup +
   /// pause/resume both 2xx).
@@ -4528,11 +4606,9 @@ class ChatOverflowOutcome {
 }
 
 class ChatOverflowController extends StateNotifier<ChatOverflowState> {
-  ChatOverflowController({
-    required Ref ref,
-    required this.conversationId,
-  })  : _ref = ref,
-        super(const ChatOverflowState());
+  ChatOverflowController({required Ref ref, required this.conversationId})
+    : _ref = ref,
+      super(const ChatOverflowState());
 
   final Ref _ref;
   final String conversationId;
@@ -4849,24 +4925,26 @@ class _AtAutocompleteOverlayState
     final pos = _scroll.position;
     if (pos.pixels >= pos.maxScrollExtent - 48) {
       ref
-          .read(atAutocompleteControllerProvider(widget.conversationId)
-              .notifier)
+          .read(
+            atAutocompleteControllerProvider(widget.conversationId).notifier,
+          )
           .loadMore();
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final state =
-        ref.watch(atAutocompleteControllerProvider(widget.conversationId));
+    final state = ref.watch(
+      atAutocompleteControllerProvider(widget.conversationId),
+    );
     if (!state.visible) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     final notifier = ref.read(
       atAutocompleteControllerProvider(widget.conversationId).notifier,
     );
     final filtered = state.filteredEntries;
-    final atRoot = state.currentDirectory.isEmpty ||
-        state.currentDirectory == '/';
+    final atRoot =
+        state.currentDirectory.isEmpty || state.currentDirectory == '/';
     return Container(
       key: const ValueKey('composer-at-overlay'),
       margin: const EdgeInsets.only(bottom: 6),
@@ -4881,8 +4959,7 @@ class _AtAutocompleteOverlayState
         children: [
           // Header — current directory + up button + close.
           Padding(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             child: Row(
               children: [
                 IconButton(
@@ -4897,9 +4974,9 @@ class _AtAutocompleteOverlayState
                     state.currentDirectory,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                          fontFamily: 'monospace',
-                        ),
+                      color: scheme.onSurfaceVariant,
+                      fontFamily: 'monospace',
+                    ),
                   ),
                 ),
                 IconButton(
@@ -4913,9 +4990,7 @@ class _AtAutocompleteOverlayState
             ),
           ),
           const Divider(height: 1),
-          Flexible(
-            child: _buildBody(state, filtered, notifier, scheme),
-          ),
+          Flexible(child: _buildBody(state, filtered, notifier, scheme)),
         ],
       ),
     );
@@ -4973,9 +5048,9 @@ class _AtAutocompleteOverlayState
           state.query.isEmpty
               ? 'Folder is empty.'
               : 'No matches for "${state.query}".',
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
+          style: Theme.of(
+            context,
+          ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
         ),
       );
     }
@@ -5099,9 +5174,7 @@ class _ComposerMicButtonState extends ConsumerState<_ComposerMicButton> {
         messenger
           ?..hideCurrentSnackBar()
           ..showSnackBar(
-            const SnackBar(
-              content: Text("Couldn't catch that — try again."),
-            ),
+            const SnackBar(content: Text("Couldn't catch that — try again.")),
           );
       case MicEffectPermissionDenied():
         final messenger = ScaffoldMessenger.maybeOf(context);
@@ -5132,8 +5205,7 @@ class _ComposerMicButtonState extends ConsumerState<_ComposerMicButton> {
     final notifier = ref.read(
       micButtonControllerProvider(widget.conversationId).notifier,
     );
-    final state =
-        ref.watch(micButtonControllerProvider(widget.conversationId));
+    final state = ref.watch(micButtonControllerProvider(widget.conversationId));
     final isActive = state.isActive;
     return SizedBox(
       width: 40,
@@ -5164,8 +5236,8 @@ class _ComposerMicButtonState extends ConsumerState<_ComposerMicButton> {
             isActive ? Icons.mic : Icons.mic_none,
             color: widget.enabled
                 ? (isActive
-                    ? Theme.of(context).colorScheme.error
-                    : Theme.of(context).colorScheme.primary)
+                      ? Theme.of(context).colorScheme.error
+                      : Theme.of(context).colorScheme.primary)
                 : Theme.of(context).disabledColor,
           ),
         ),
@@ -5189,15 +5261,14 @@ class _MicRecordingOverlay extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(micButtonControllerProvider(conversationId));
     if (!state.isActive) {
-      return const SizedBox.shrink(
-        key: ValueKey('mic-overlay-hidden'),
-      );
+      return const SizedBox.shrink(key: ValueKey('mic-overlay-hidden'));
     }
     final scheme = Theme.of(context).colorScheme;
     final elapsed = _formatElapsed(state.elapsedMs);
     if (state.phase == MicState.lockedHandsFree) {
-      final notifier =
-          ref.read(micButtonControllerProvider(conversationId).notifier);
+      final notifier = ref.read(
+        micButtonControllerProvider(conversationId).notifier,
+      );
       return Container(
         key: const ValueKey('mic-overlay-locked'),
         margin: const EdgeInsets.only(bottom: 6),
@@ -5300,21 +5371,26 @@ class _WarmupPill extends ConsumerWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Row(
             children: [
-              Icon(Icons.error_outline,
-                  size: 18, color: scheme.onErrorContainer),
+              Icon(
+                Icons.error_outline,
+                size: 18,
+                color: scheme.onErrorContainer,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   warm.errorMessage ?? 'Sandbox warmup failed.',
-                  style: text.bodySmall
-                      ?.copyWith(color: scheme.onErrorContainer),
+                  style: text.bodySmall?.copyWith(
+                    color: scheme.onErrorContainer,
+                  ),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
               TextButton(
                 onPressed: () => ref
-                    .read(sandboxWarmupControllerProvider(conversationId)
-                        .notifier)
+                    .read(
+                      sandboxWarmupControllerProvider(conversationId).notifier,
+                    )
                     .retry(
                       conversationId: conversationId,
                       selectedRepository: handoff.repository,
@@ -5346,8 +5422,9 @@ class _WarmupPill extends ConsumerWidget {
             Expanded(
               child: Text(
                 warm.latestMessage ?? 'Warming up your sandbox…',
-                style: text.bodySmall
-                    ?.copyWith(color: scheme.onSecondaryContainer),
+                style: text.bodySmall?.copyWith(
+                  color: scheme.onSecondaryContainer,
+                ),
                 overflow: TextOverflow.ellipsis,
               ),
             ),
