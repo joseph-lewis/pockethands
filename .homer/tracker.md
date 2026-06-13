@@ -30,7 +30,7 @@
 - [x] F1 (server): fix `/git/branches/search` 422 (empty query lists; default provider github; missing repository ⇒ clear 400); pytest. (PRD §7.F1)
 - [x] F2 (dart): branch service always sends repository+provider; chip shows REAL branch not "current"; selecting writes shared default; widget tests (no 422, shows `dev`). (PRD §7.F0/F2)
 - [x] F3 (dart): simplify `_BranchPickerSheet` (compact auto-push line, keep search/use-current/list+check); widget test. (PRD §7.F3)
-- [ ] F4 (dart): install-screen branch dropdown — defaults to project default, threads `gitRef`, writes back shared default, feeds Fix-with-AI handoff branch; widget tests. (PRD §7.F4)
+- [x] F4 (dart): install-screen branch dropdown — defaults to project default, threads `gitRef`, writes back shared default, feeds Fix-with-AI handoff branch; widget tests. (PRD §7.F4)
 - [ ] F5 (dart): editable web slug field w/ live `/web/slug/check` + full-URL preview + `slugOverride` on deploy; widget tests. (PRD §7.F5)
 - [ ] F6 (dart): ModelBadge shows real model name (after last `/`); add search to switch sheet; keep current-tick + default-star; widget tests. (PRD §7.F6)
 - [ ] F7 (dart): chat-screen slim sub-app-bar (PreferredSize) hosting named branch+model pills; roof banner repositioned BELOW it (position-only); widget/golden tests + keyboard-safety. (PRD §7.F7)

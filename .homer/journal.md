@@ -140,3 +140,9 @@ Note: accidentally edited wrong deploy.py (v0/openhands/server/routes/deploy.py)
 - **Result:** ok
 - **Commit:** cc2c81c
 - **Notes:** Created `perProjectDefaultBranchProvider` (SharedPreferences-backed StateNotifier). Made `GitBranchesService.search` require non-empty `repository`+`provider` (throws ArgumentError). Chip `_label` now reads shared default first, falls back to 'dev'. `_persist` writes shared default on selection. Fixed existing tests: `_FakeBranchesService` override signature + 'current'→'dev' label test. Created `test/install_deploy_appbar/f2_branch_chip_test.dart`. 14 tests pass, analyze clean.
+
+## Iter 115 — 2026-06-13 10:16:19 UTC
+Task: F4 (dart): install-screen branch dropdown — defaults to project default, threads `gitRef`, writes back shared default, feeds Fix-with-AI handoff branch; widget tests.
+Files: .homer/tracker.md (checkbox only)
+Result: ok
+Notes: F4 implementation was already committed in iter-114 alongside F3 (as noted in iter-114 journal). Tests (4/4 pass) and analyze (No issues found!) verified clean. Checked the F4 box.
