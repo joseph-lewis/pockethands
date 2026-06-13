@@ -175,3 +175,8 @@ commit: 1abfe93
 - Result: ok
 - Commit: ff727e0b
 - Notes: Updated widget to ConsumerWidget with apkDetectProvider + webDetectProvider wiring. Shows loading indicator (CircularProgressIndicator) while in-flight, Install/Open buttons based on detect state, hidden when neither installable. All 7 widget tests pass. Lint clean on task files. Pre-existing errors in other test files untouched.
+
+## iter-143 — 2026-06-13
+- **Task:** F8c (dart): Add settings `IconButton` + background-job `CircularProgressIndicator` to `ProjectDetailSubAppBar`
+- **Result:** ok
+- **Summary:** Added `activeAccountIdProvider` + `runningBackgroundJobsForRepoProvider` watch to derive `hasRunningJob` bool. Renders `CircularProgressIndicator` (key `sub-appbar-job-indicator`) when jobs exist, and always shows `IconButton(Icons.settings_outlined)` (key `sub-appbar-settings`). Used `pump()` instead of `pumpAndSettle()` in job-running test to avoid infinite animation timeout. All 10 widget tests pass; no new lint errors.
