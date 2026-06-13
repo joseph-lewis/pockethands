@@ -292,3 +292,9 @@ Notes: flutter analyze: no issues. flutter test test/: 60 tests passed (cascade_
 Task: T43 — Unit-test compactLocalSystemPrompt(): add compact_local_system_prompt_test.dart
 Result: ok
 Notes: Created test/features/local_models/compact_local_system_prompt_test.dart with 7 tests covering all 3 ModelToolSupport variants (full/basic/weak), length constraints (full/basic <= 300 chars, weak <= 150 chars), tool listing presence/absence, full==basic same-case-branch assertion, and projectName in output. 8/8 tests pass. Tracker T43 checked.
+
+---
+iter: 157
+task: Confirm the compact local prompt path strips the full server system prompt/tools and supplies compacted history + project files (resume = summarized history; new chat = no history but still compact prompt + project files).
+result: done
+summary: Verified via greps: compactLocalSystemPrompt used in _sendLocalTurn (chat_screen.dart:2457), server prompt/tools explicitly stripped. buildResumeCompaction called for non-empty history (resume); new chats skip history summary (contextMessages=null). ReadOnlyToolRegistry provides project files. flutter analyze: No issues found.
