@@ -78,7 +78,14 @@ class _FakeAdapter implements HttpClientAdapter {
     // `/notify/settings` load) fall through to the default `body` and never
     // shift the scripted poll order.
     final isEventPoll = options.uri.path.contains('/events/search');
-    if (isEventPoll && scriptedBodies.isNotEmpty) {
+    if (options.uri.path == '/api/v1/ralph/status') {
+      responseBody = <String, Object?>{
+        'status': 'running',
+        'iter': 7,
+        'tracker_done': 2,
+        'tracker_total': 4,
+      };
+    } else if (isEventPoll && scriptedBodies.isNotEmpty) {
       final next = scriptedBodies.removeAt(0);
       if (next != null) responseBody = next;
     }
@@ -404,6 +411,43 @@ void main() {
       expect(eventReqs, isNotEmpty);
       expect(eventReqs.first.uri.path,
           '/api/v1/conversation/conv-1/events/search');
+    });
+
+    testWidgets('F7 renders chat sub-app-bar pills without clipping title',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: _FakeAdapter(),
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('chat-subappbar')), findsOneWidget);
+      expect(find.byKey(const ValueKey('chat-branch-chip')), findsOneWidget);
+      expect(find.byKey(const ValueKey('chat-model-badge')), findsOneWidget);
+      expect(find.text('Conversation conv-'), findsOneWidget);
+      expect(tester.getRect(find.text('Conversation conv-')).width, greaterThan(40));
+    });
+
+    testWidgets('F7 keeps active roof banner below chat sub-app-bar',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: _FakeAdapter(),
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final subbar = find.byKey(const ValueKey('chat-subappbar'));
+      final roof = find.byKey(const ValueKey('autopilot-roof-banner-collapsed'));
+      expect(subbar, findsOneWidget);
+      expect(roof, findsOneWidget);
+      expect(tester.getBottomLeft(subbar).dy, lessThanOrEqualTo(tester.getTopLeft(roof).dy));
     });
 
     testWidgets(

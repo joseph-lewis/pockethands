@@ -1347,7 +1347,7 @@ class _ChatSubAppBar extends StatelessWidget implements PreferredSizeWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Material(
-      key: const ValueKey('chat-slim-sub-app-bar'),
+      key: const ValueKey('chat-subappbar'),
       color: scheme.surface,
       elevation: 1,
       child: SafeArea(
