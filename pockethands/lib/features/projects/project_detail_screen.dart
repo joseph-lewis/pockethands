@@ -44,6 +44,7 @@ import '../web_install/background_jobs_provider.dart';
 import '../web_install/web_build_sheet.dart';
 import 'app_conversation.dart';
 import 'app_conversations_service.dart';
+import 'widgets/project_detail_sub_app_bar.dart';
 
 /// Source of "now" used to render relative timestamps. Provider-scoped
 /// so widget tests can pin it to a fixed value rather than wall-clock.

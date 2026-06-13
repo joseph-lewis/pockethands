@@ -180,3 +180,9 @@ commit: 1abfe93
 - **Task:** F8c (dart): Add settings `IconButton` + background-job `CircularProgressIndicator` to `ProjectDetailSubAppBar`
 - **Result:** ok
 - **Summary:** Added `activeAccountIdProvider` + `runningBackgroundJobsForRepoProvider` watch to derive `hasRunningJob` bool. Renders `CircularProgressIndicator` (key `sub-appbar-job-indicator`) when jobs exist, and always shows `IconButton(Icons.settings_outlined)` (key `sub-appbar-settings`). Used `pump()` instead of `pumpAndSettle()` in job-running test to avoid infinite animation timeout. All 10 widget tests pass; no new lint errors.
+
+---
+iter: 149
+task: F8d (dart): Mount ProjectDetailSubAppBar in project_detail_screen.dart as bottom: slot
+result: ok
+summary: Added import for ProjectDetailSubAppBar and wired it as the `bottom:` slot of the existing AppBar in project_detail_screen.dart. Both project_detail_screen_test.dart (3 tests) and project_detail_sub_app_bar_test.dart (8 tests) pass. flutter analyze clean (1 pre-existing info only).
