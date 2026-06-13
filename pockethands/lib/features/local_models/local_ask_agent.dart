@@ -19,7 +19,36 @@
 import 'dart:convert';
 
 import 'local_inference_engine.dart';
+import 'model_catalog.dart';
 import 'read_only_tools.dart';
+
+/// D1.3 (Local-LLM Chat Wiring PRD §4): compact local system prompt builder.
+/// Produces a SHORT read-only assistant prompt scaled for weak/tiny models.
+///
+/// - Full/basic models get the standard 4-tool listing (read_file, grep,
+///   list_dir, glob).
+/// - Weak models (e.g. 270M) get an even simpler variant with no tool details,
+///   just the read-only constraint.
+///
+/// Max length ~300 chars for full, ~150 for weak (fits small context windows).
+String compactLocalSystemPrompt({
+  required String projectName,
+  required ModelToolSupport modelToolSupport,
+}) {
+  switch (modelToolSupport) {
+    case ModelToolSupport.full:
+    case ModelToolSupport.basic:
+      return 'You are a read-only assistant for "$projectName". '
+          'Use read_file, grep, list_dir, glob to inspect project files. '
+          'You cannot modify, create, delete, run, or fetch anything. '
+          "Answer using only what you read.";
+
+    case ModelToolSupport.weak:
+      return 'You assist with "$projectName". '
+          'You can only read files, not change them. '
+          "Answer the user's question.";
+  }
+}
 
 /// Why the agent loop stopped.
 enum AskStopReason {
@@ -106,6 +135,7 @@ class LocalAskAgent {
   /// The read-only system prompt for [projectName] (PRD §4.5 wording:
   /// "read-only assistant … you may grep/read/list … you cannot modify
   /// anything").
+  @Deprecated('Use compactLocalSystemPrompt instead (D1.3)')
   String systemPrompt(String projectName) =>
       'You are a read-only assistant for the project "$projectName". '
       'You may inspect the project with the read-only tools '
@@ -119,9 +149,16 @@ class LocalAskAgent {
       .toList(growable: false);
 
   /// Run the bounded ASK loop for [question] over project [projectName].
-  Future<AskResult> ask(String projectName, String question) async {
+  Future<AskResult> ask(
+    String projectName,
+    String question, {
+    List<AskMessage> history = const [],
+  }) async {
     final messages = <AskMessage>[
-      AskMessage.system(systemPrompt(projectName)),
+      AskMessage.system(compactLocalSystemPrompt(
+          projectName: projectName,
+          modelToolSupport: engine.modelToolSupport)),
+      ...history,
       AskMessage.user(question),
     ];
     final trace = <ExecutedTool>[];

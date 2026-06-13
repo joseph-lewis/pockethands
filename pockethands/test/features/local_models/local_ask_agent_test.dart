@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:pockethands/features/local_models/local_ask_agent.dart';
 import 'package:pockethands/features/local_models/local_inference_engine.dart';
+import 'package:pockethands/features/local_models/model_catalog.dart';
 import 'package:pockethands/features/local_models/read_only_tools.dart';
 
 /// A scripted [LocalInferenceEngine] for tests. Pops a queued [EngineReply]
@@ -37,6 +38,9 @@ class _ScriptedEngine implements LocalInferenceEngine {
 
   @override
   Future<String> loadAndSampleOne(String modelPath) async => 'x';
+
+  @override
+  ModelToolSupport get modelToolSupport => ModelToolSupport.weak;
 
   @override
   Future<EngineReply> generateReply(
@@ -215,5 +219,77 @@ void main() {
     for (final t in ['read_file', 'grep', 'list_dir', 'glob']) {
       expect(prompt, contains(t));
     }
+  });
+
+  group('compactLocalSystemPrompt (D1.3)', () {
+    test('full/basic models get standard tool listing and read-only constraint',
+        () {
+      final promptFull = compactLocalSystemPrompt(
+        projectName: 'MyProject',
+        modelToolSupport: ModelToolSupport.full,
+      );
+      final promptBasic = compactLocalSystemPrompt(
+        projectName: 'MyProject',
+        modelToolSupport: ModelToolSupport.basic,
+      );
+
+      // Both full and basic use the same standard prompt.
+      expect(promptFull, equals(promptBasic));
+
+      // Must include project name.
+      expect(promptFull, contains('MyProject'));
+
+      // Must state read-only constraint.
+      expect(promptFull, contains('read-only'));
+      expect(promptFull, contains('cannot'));
+
+      // Must name the 4 read tools.
+      for (final tool in ['read_file', 'grep', 'list_dir', 'glob']) {
+        expect(promptFull, contains(tool));
+      }
+
+      // Must be SHORT (< 300 chars for weak models).
+      expect(promptFull.length, lessThan(300));
+    });
+
+    test('weak models get an even simpler variant with no tool details', () {
+      final promptWeak = compactLocalSystemPrompt(
+        projectName: 'TestProj',
+        modelToolSupport: ModelToolSupport.weak,
+      );
+
+      // Must include project name.
+      expect(promptWeak, contains('TestProj'));
+
+      // Must state read-only constraint (simplified).
+      expect(promptWeak, contains('read'));
+      expect(promptWeak, contains('not change'));
+
+      // Does NOT list individual tool names (too verbose for tiny models).
+      expect(promptWeak, isNot(contains('read_file')));
+      expect(promptWeak, isNot(contains('grep')));
+      expect(promptWeak, isNot(contains('list_dir')));
+      expect(promptWeak, isNot(contains('glob')));
+
+      // Must be VERY short (< 150 chars for 270M models).
+      expect(promptWeak.length, lessThan(150));
+    });
+
+    test('prompts are different for full vs weak', () {
+      final promptFull = compactLocalSystemPrompt(
+        projectName: 'Proj',
+        modelToolSupport: ModelToolSupport.full,
+      );
+      final promptWeak = compactLocalSystemPrompt(
+        projectName: 'Proj',
+        modelToolSupport: ModelToolSupport.weak,
+      );
+
+      // They must differ (weak is simpler).
+      expect(promptFull, isNot(equals(promptWeak)));
+
+      // Full is longer than weak.
+      expect(promptFull.length, greaterThan(promptWeak.length));
+    });
   });
 }

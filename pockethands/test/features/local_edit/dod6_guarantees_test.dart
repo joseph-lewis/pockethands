@@ -33,6 +33,8 @@ import 'package:pockethands/features/local_edit/edit_tools.dart';
 import 'package:pockethands/features/local_models/chat_routing.dart';
 import 'package:pockethands/features/local_models/local_ask_agent.dart';
 import 'package:pockethands/features/local_models/local_inference_engine.dart';
+import 'package:pockethands/features/local_models/model_catalog.dart'
+    show ModelToolSupport;
 import 'package:pockethands/features/local_models/offline_files_policy.dart';
 import 'package:pockethands/features/local_models/read_only_tools.dart';
 
@@ -50,6 +52,9 @@ class _ScriptedEngine implements LocalInferenceEngine {
 
   @override
   Future<String> loadAndSampleOne(String modelPath) async => 'x';
+
+  @override
+  ModelToolSupport get modelToolSupport => ModelToolSupport.weak;
 
   @override
   Future<EngineReply> generateReply(

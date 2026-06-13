@@ -19,9 +19,8 @@ void main() {
     await db.close();
   });
 
-  test('schema is at version 6 (Hybrid Local-EDIT T-H1 added '
-      'offline_edit_repos)', () {
-    expect(db.schemaVersion, 6);
+  test('schema is at version 7 (D4.1 added ide_chat_cache)', () {
+    expect(db.schemaVersion, 7);
   });
 
   test('v6 offline_edit_repos table exists and round-trips a row', () async {

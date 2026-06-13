@@ -13,6 +13,8 @@ import 'package:path/path.dart' as p;
 import 'package:pockethands/features/local_edit/edit_tools.dart';
 import 'package:pockethands/features/local_edit/local_edit_agent.dart';
 import 'package:pockethands/features/local_models/local_inference_engine.dart';
+import 'package:pockethands/features/local_models/model_catalog.dart'
+    show ModelToolSupport;
 
 /// A scripted [LocalInferenceEngine] — stands in for BOTH the local GGUF engine
 /// and a cloud-backed engine (the agent depends only on this interface, so the
@@ -31,6 +33,9 @@ class _ScriptedEngine implements LocalInferenceEngine {
 
   @override
   Future<String> loadAndSampleOne(String modelPath) async => 'x';
+
+  @override
+  ModelToolSupport get modelToolSupport => ModelToolSupport.weak;
 
   @override
   Future<EngineReply> generateReply(

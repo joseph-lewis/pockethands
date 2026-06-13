@@ -43,9 +43,48 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/cache/app_database.dart';
+import '../../core/cache/cache_scope.dart';
+import '../../core/connectivity/connectivity_controller.dart';
 import '../../core/server/server_config.dart';
+import '../local_models/chat_routing.dart';
+import '../local_models/local_chat_providers.dart';
+import '../local_models/local_model_enabled_provider.dart';
+import '../local_models/model_catalog.dart';
+import '../local_models/unified_model_picker.dart';
 import 'last_used_model_store.dart';
+import 'new_chat/sandbox_warmup_controller.dart';
 import 'profiles_service.dart';
+
+/// Provider that builds ModelPickerEntry list from server profiles +
+/// downloaded local models (D2.1). Keyed by conversation ID so it watches
+/// the same controller instance that already loaded profiles.
+final unifiedModelEntriesProvider = FutureProvider.autoDispose
+    .family<List<ModelPickerEntry>, String>((ref, conversationId) async {
+  // Read the already-loaded profiles from the badge controller (avoids
+  // a duplicate /settings/profiles fetch).
+  final badgeState = ref.watch(modelBadgeControllerProvider(conversationId));
+  
+  // Build cloud entries from server profiles
+  final entries = badgeState.profiles.map(ModelPickerEntry.cloud).toList();
+  
+  // Add local models when enabled
+  final localEnabled = await ref.watch(localModelEnabledProvider.future);
+  if (localEnabled) {
+    final db = ref.watch(appDatabaseProvider);
+    final downloaded = await db.localModelsDao.all();
+    final catalog = await ref.watch(modelCatalogProvider.future);
+    
+    for (final row in downloaded) {
+      final info = catalog.byId(row.id);
+      if (info != null) {
+        entries.add(ModelPickerEntry.local(info));
+      }
+    }
+  }
+  
+  return entries;
+});
 
 /// Family-keyed controller: holds the badge's current label + the
 /// last-known active profile name per conversation. Family key is
@@ -57,6 +96,22 @@ final modelBadgeControllerProvider = AutoDisposeStateNotifierProvider.family<
     ModelBadgeController, ModelBadgeState, String>((ref, conversationId) {
   return ModelBadgeController(ref: ref, conversationId: conversationId);
 });
+
+/// Concrete [ServerSessionDisposer] over the sandbox-warmup controller: when a
+/// chat becomes local, invalidate its warmup controller so any in-flight server
+/// boot is cancelled (the controller's `dispose()` sets `_abandoned` + cancels
+/// the current boot). Idempotent — invalidating an absent/idle family entry is
+/// a safe no-op.
+class _WarmupSessionDisposer implements ServerSessionDisposer {
+  const _WarmupSessionDisposer(this._ref);
+
+  final Ref _ref;
+
+  @override
+  Future<void> disposeServerSession(String conversationId) async {
+    _ref.invalidate(sandboxWarmupControllerProvider(conversationId));
+  }
+}
 
 class ModelBadgeController extends StateNotifier<ModelBadgeState> {
   ModelBadgeController({
@@ -174,6 +229,14 @@ class ModelBadgeController extends StateNotifier<ModelBadgeState> {
             .read(lastUsedModelStoreProvider)
             .write(profileName)
             .catchError((_) {});
+        // D2.2: set the per-conversation selected-model provider so _send() routes server.
+        final serverProfile = state.profiles.cast<LlmProfile?>().firstWhere(
+          (p) => p?.name == profileName,
+          orElse: () => null,
+        );
+        if (serverProfile != null) {
+          _ref.read(selectedModelProfileProvider(conversationId).notifier).state = serverProfile;
+        }
         state = state.copyWith(isSwitching: false);
       case SwitchProfileUnauthorized():
         state = state.copyWith(
@@ -195,6 +258,44 @@ class ModelBadgeController extends StateNotifier<ModelBadgeState> {
     return result;
   }
 
+  /// Select a LOCAL model (D2.1). Builds a client-side [LlmProfile]
+  /// (kind=local, localModelId set) WITHOUT calling `switch_profile` —
+  /// the local lane is fully client-side, no server POST. The chat's
+  /// active profile becomes this local profile; `resolveChatLane` then
+  /// routes `_send()` on-device (wired in D2.2/D3.1).
+  Future<void> selectLocal(ModelPickerEntry entry) async {
+    assert(entry.isLocal, 'selectLocal called on a cloud entry');
+    final profile = localProfileFromEntry(entry);
+    final localOn = await _ref.read(localModelEnabledProvider.future);
+    final lane = await applyProfileSelection(
+      conversationId: conversationId,
+      profile: profile,
+      localModelEnabled: localOn,
+      disposer: _WarmupSessionDisposer(_ref),
+    );
+    _userSwitched = true;
+    // Remember this as the last-used model (T13a). Fire-and-forget.
+    // ignore: discarded_futures
+    _ref.read(lastUsedModelStoreProvider).write(entry.label).catchError((_) {});
+    // D2.2: set the per-conversation selected-model provider so _send() routes local.
+    _ref.read(selectedModelProfileProvider(conversationId).notifier).state = profile;
+    // D2.2: persist the choice to local_conversations.modelId (fire-and-forget).
+    // ignore: discarded_futures
+    persistLocalModelId(
+      _ref,
+      _ref.read(cacheScopeProvider),
+      conversationId,
+      entry.id,
+    ).catchError((_) {});
+    state = state.copyWith(
+      currentProfileName: entry.label,
+      currentProfile: profile,
+      clearError: true,
+    );
+    assert(lane == ChatLane.local,
+        'selectLocal should route local entries to the local lane when enabled');
+  }
+
   void clearError() {
     if (state.lastError == null) return;
     state = state.copyWith(clearError: true);
@@ -207,6 +308,7 @@ class ModelBadgeState {
     this.profiles = const <LlmProfile>[],
     this.activeProfile,
     this.currentProfileName,
+    this.currentProfile,
     this.isLoading = false,
     this.isSwitching = false,
     this.unauthorized = false,
@@ -225,6 +327,10 @@ class ModelBadgeState {
   /// back to [activeProfile] when we haven't switched yet.
   final String? currentProfileName;
 
+  /// The actual LlmProfile bound to this chat (server or local).
+  /// When a local model is selected, this is the client-side profile.
+  final LlmProfile? currentProfile;
+
   /// True while `/settings/profiles` is in flight.
   final bool isLoading;
 
@@ -242,6 +348,8 @@ class ModelBadgeState {
     String? activeProfile,
     String? currentProfileName,
     bool clearCurrentProfileName = false,
+    LlmProfile? currentProfile,
+    bool clearCurrentProfile = false,
     bool? isLoading,
     bool? isSwitching,
     bool? unauthorized,
@@ -257,6 +365,9 @@ class ModelBadgeState {
       currentProfileName: clearCurrentProfileName
           ? null
           : (currentProfileName ?? this.currentProfileName),
+      currentProfile: clearCurrentProfile
+          ? null
+          : (currentProfile ?? this.currentProfile),
       isLoading: isLoading ?? this.isLoading,
       isSwitching: isSwitching ?? this.isSwitching,
       unauthorized: unauthorized ?? this.unauthorized,
@@ -276,8 +387,27 @@ class ModelBadge extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(modelBadgeControllerProvider(conversationId));
+    final connectivity = ref.watch(connectivityControllerProvider);
+    final isOnline = connectivity.isOnline;
     final scheme = Theme.of(context).colorScheme;
-    final label = s.currentProfileName ?? 'Model';
+    final isLocal = s.currentProfile?.kind == ProfileKind.local;
+    // D5.2a: when offline and no profile cached, show last-used name or "(offline)".
+    final String label;
+    if (s.currentProfileName != null) {
+      label = s.currentProfileName!;
+    } else if (!isOnline) {
+      label = '(offline)';
+    } else {
+      label = 'Model';
+    }
+    // Disable sheet open when offline and no profiles cached yet.
+    final bool canOpenSheet = isOnline || s.profiles.isNotEmpty;
+    // Local lane reads with the success-ish tertiary tone + 🟢 glyph so the
+    // on-device lane is visually distinct from a ☁️ cloud profile.
+    final bg = isLocal ? scheme.tertiaryContainer : scheme.secondaryContainer;
+    final fg =
+        isLocal ? scheme.onTertiaryContainer : scheme.onSecondaryContainer;
+    final glyph = isLocal ? '🟢 ' : '';
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
       child: ActionChip(
@@ -285,17 +415,17 @@ class ModelBadge extends ConsumerWidget {
         avatar: Icon(
           Icons.tune,
           size: 16,
-          color: scheme.onSecondaryContainer,
+          color: fg,
         ),
         label: Text(
-          label,
+          '$glyph$label',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: scheme.onSecondaryContainer),
+          style: TextStyle(color: fg),
         ),
-        backgroundColor: scheme.secondaryContainer,
-        tooltip: 'Switch model for this chat',
-        onPressed: () => _openSheet(context, ref),
+        backgroundColor: bg,
+        tooltip: canOpenSheet ? 'Switch model for this chat' : 'Offline',
+        onPressed: canOpenSheet ? () => _openSheet(context, ref) : null,
       ),
     );
   }
@@ -319,6 +449,45 @@ class _ProfilesSheet extends ConsumerWidget {
   const _ProfilesSheet({required this.conversationId});
 
   final String conversationId;
+
+  /// Handle a unified-picker tap. Local entries bind a client-side profile
+  /// (no server call); server entries run the existing `switch_profile` POST.
+  Future<void> _onPickEntry(
+    BuildContext context,
+    ModelBadgeController notifier,
+    ModelPickerEntry entry,
+  ) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (entry.isLocal) {
+      await notifier.selectLocal(entry);
+      if (!context.mounted) return;
+      Navigator.of(context).pop();
+      messenger?.hideCurrentSnackBar();
+      messenger?.showSnackBar(
+        SnackBar(content: Text('Switched to ${entry.label} (on-device)')),
+      );
+      return;
+    }
+    final result = await notifier.switchTo(entry.id);
+    if (!context.mounted) return;
+    Navigator.of(context).pop();
+    messenger?.hideCurrentSnackBar();
+    switch (result) {
+      case SwitchProfileOk():
+        messenger?.showSnackBar(
+          SnackBar(content: Text('Switched to ${entry.label}')),
+        );
+      case SwitchProfileUnauthorized():
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text('Your session expired. Please sign in again.'),
+          ),
+        );
+      case SwitchProfileNotFound(:final message):
+      case SwitchProfileError(:final message):
+        messenger?.showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -409,87 +578,41 @@ class _ProfilesSheet extends ConsumerWidget {
         );
       }
     } else {
-      body = ListView.builder(
-        key: const ValueKey('chat-model-sheet-list'),
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        itemBuilder: (context, i) {
-          final p = s.profiles[i];
-          final isActive = p.name == s.activeProfile;
-          final isCurrent = p.name == s.currentProfileName;
-          return ListTile(
-            key: ValueKey('chat-model-sheet-row-${p.name}'),
-            leading: Icon(
-              isCurrent ? Icons.check_circle : Icons.tune,
-              color: isCurrent ? scheme.primary : scheme.onSurfaceVariant,
-            ),
-            title: Row(
-              children: [
-                Flexible(
-                  child: Text(
-                    p.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                if (isActive)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 6),
-                    child: Icon(
-                      Icons.star,
-                      size: 16,
-                      color: scheme.primary,
-                    ),
-                  ),
-              ],
-            ),
-            subtitle: p.model == null
-                ? null
-                : Text(
-                    p.model!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-            trailing: isCurrent
-                ? Text(
-                    'Currently using',
-                    style: textTheme.labelSmall?.copyWith(
-                      color: scheme.primary,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  )
-                : null,
-            enabled: !s.isSwitching,
-            onTap: () async {
-              if (isCurrent) {
-                Navigator.of(context).pop();
-                return;
-              }
-              final messenger = ScaffoldMessenger.maybeOf(context);
-              final result = await notifier.switchTo(p.name);
-              if (!context.mounted) return;
-              Navigator.of(context).pop();
-              messenger?.hideCurrentSnackBar();
-              switch (result) {
-                case SwitchProfileOk():
-                  messenger?.showSnackBar(
-                    SnackBar(content: Text('Switched to ${p.name}')),
-                  );
-                case SwitchProfileUnauthorized():
-                  messenger?.showSnackBar(
-                    const SnackBar(
-                      content:
-                          Text('Your session expired. Please sign in again.'),
-                    ),
-                  );
-                case SwitchProfileNotFound(:final message):
-                case SwitchProfileError(:final message):
-                  messenger?.showSnackBar(SnackBar(content: Text(message)));
-              }
-            },
+      // D2.1: unified picker — server profiles (☁️ Cloud) + downloaded local
+      // models (🟢 On-device). Selecting a local entry binds a client-side
+      // local profile (no `switch_profile` POST); selecting a server entry
+      // keeps the existing `switch_profile` flow.
+      final entriesAsync =
+          ref.watch(unifiedModelEntriesProvider(conversationId));
+      body = entriesAsync.when(
+        loading: () => const Padding(
+          padding: EdgeInsets.symmetric(vertical: 48),
+          child: Center(child: CircularProgressIndicator()),
+        ),
+        error: (_, _) => ListView(
+          key: const ValueKey('chat-model-sheet-list'),
+          shrinkWrap: true,
+          children: [
+            for (final p in s.profiles)
+              ListTile(
+                key: ValueKey('chat-model-sheet-row-${p.name}'),
+                title: Text(p.name),
+                onTap: () => _onPickEntry(
+                    context, notifier, ModelPickerEntry.cloud(p)),
+              ),
+          ],
+        ),
+        data: (entries) {
+          final selectedId = s.currentProfile?.kind == ProfileKind.local
+              ? s.currentProfile?.localModelId
+              : s.currentProfileName;
+          return UnifiedModelPicker(
+            entries: entries,
+            selectedId: selectedId,
+            onSelected: (entry) =>
+                _onPickEntry(context, notifier, entry),
           );
         },
-        itemCount: s.profiles.length,
       );
     }
 

@@ -28,6 +28,7 @@ import 'package:fcllama/fllama.dart';
 import 'package:fcllama/fllama_type.dart';
 
 import 'local_inference_engine.dart';
+import 'model_catalog.dart' show ModelToolSupport;
 
 /// Concrete [LocalInferenceEngine] backed by native llama.cpp (`fcllama`).
 class LlamaCppInferenceEngine implements LocalInferenceEngine {
@@ -35,10 +36,12 @@ class LlamaCppInferenceEngine implements LocalInferenceEngine {
     this.modelPath,
     bool localModelEnabled = false,
     int contextTokens = 2048,
+    ModelToolSupport modelToolSupport = ModelToolSupport.weak,
     bool Function()? isSupportedPlatform,
     FCllama? Function()? bindingFactory,
   })  : _localModelEnabled = localModelEnabled,
         _contextTokens = contextTokens,
+        _modelToolSupport = modelToolSupport,
         _isSupportedPlatform = isSupportedPlatform ?? _defaultPlatformSupported,
         _bindingFactory = bindingFactory ?? FCllama.instance;
 
@@ -49,8 +52,16 @@ class LlamaCppInferenceEngine implements LocalInferenceEngine {
 
   final bool _localModelEnabled;
   final int _contextTokens;
+  final ModelToolSupport _modelToolSupport;
   final bool Function() _isSupportedPlatform;
   final FCllama? Function() _bindingFactory;
+
+  // D1.3: the loaded model's tool-calling tier, used by [LocalAskAgent.ask] to
+  // scale the compact system prompt. Defaults to the conservative `weak` tier
+  // (set via the constructor); a caller that knows the selected model's catalog
+  // entry can pass its real [ModelToolSupport.tools] so the prompt matches.
+  @override
+  ModelToolSupport get modelToolSupport => _modelToolSupport;
 
   /// Cached llama.cpp context id from [initContext]; `> 0` once a model is
   /// loaded. Reused across [generateReply] turns; released by [dispose].

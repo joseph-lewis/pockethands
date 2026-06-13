@@ -11,6 +11,8 @@
 // Keeping the interface separate from the native binding lets the routing
 // layer (chat_routing.dart) and its tests depend only on this contract.
 
+import 'model_catalog.dart' show ModelToolSupport;
+
 /// One generated token (or chunk) streamed out of the engine.
 class InferenceToken {
   const InferenceToken(this.text, {this.isLast = false});
@@ -108,6 +110,14 @@ abstract class LocalInferenceEngine {
     List<AskMessage> messages, {
     required List<ToolSpec> tools,
   });
+
+  /// The tool-calling tier of the model this engine currently has loaded
+  /// (D1.3). [LocalAskAgent.ask] reads this to scale the compact system prompt
+  /// via [compactLocalSystemPrompt] — a `weak` model gets a terser, lower-
+  /// expectation prompt than a `full` tool-caller. Implementations that don't
+  /// (yet) know their model's tier should return the conservative
+  /// [ModelToolSupport.weak] so the prompt never over-promises tool use.
+  ModelToolSupport get modelToolSupport;
 }
 
 /// Thrown when a method is called on an engine whose native binding is not
@@ -139,4 +149,9 @@ class UnavailableLocalInferenceEngine implements LocalInferenceEngine {
     required List<ToolSpec> tools,
   }) async =>
       throw const LocalEngineUnavailable();
+
+  // No model is ever loaded on the unavailable engine; report the conservative
+  // tier so any prompt built against it never over-promises tool use.
+  @override
+  ModelToolSupport get modelToolSupport => ModelToolSupport.weak;
 }

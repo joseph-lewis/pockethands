@@ -4596,6 +4596,395 @@ class LocalEventsCompanion extends UpdateCompanion<LocalEvent> {
   }
 }
 
+class $IdeChatCacheTable extends IdeChatCache
+    with TableInfo<$IdeChatCacheTable, IdeChatCacheData> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $IdeChatCacheTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+      'id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _accountIdMeta =
+      const VerificationMeta('accountId');
+  @override
+  late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
+      'account_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+      'title', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _repoKeyMeta =
+      const VerificationMeta('repoKey');
+  @override
+  late final GeneratedColumn<String> repoKey = GeneratedColumn<String>(
+      'repo_key', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _transcriptJsonMeta =
+      const VerificationMeta('transcriptJson');
+  @override
+  late final GeneratedColumn<String> transcriptJson = GeneratedColumn<String>(
+      'transcript_json', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _updatedAtMeta =
+      const VerificationMeta('updatedAt');
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+      'updated_at', aliasedName, false,
+      type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  static const VerificationMeta _cachedAtMeta =
+      const VerificationMeta('cachedAt');
+  @override
+  late final GeneratedColumn<DateTime> cachedAt = GeneratedColumn<DateTime>(
+      'cached_at', aliasedName, false,
+      type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  @override
+  List<GeneratedColumn> get $columns =>
+      [id, accountId, title, repoKey, transcriptJson, updatedAt, cachedAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'ide_chat_cache';
+  @override
+  VerificationContext validateIntegrity(Insertable<IdeChatCacheData> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('account_id')) {
+      context.handle(_accountIdMeta,
+          accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta));
+    } else if (isInserting) {
+      context.missing(_accountIdMeta);
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+          _titleMeta, title.isAcceptableOrUnknown(data['title']!, _titleMeta));
+    }
+    if (data.containsKey('repo_key')) {
+      context.handle(_repoKeyMeta,
+          repoKey.isAcceptableOrUnknown(data['repo_key']!, _repoKeyMeta));
+    }
+    if (data.containsKey('transcript_json')) {
+      context.handle(
+          _transcriptJsonMeta,
+          transcriptJson.isAcceptableOrUnknown(
+              data['transcript_json']!, _transcriptJsonMeta));
+    } else if (isInserting) {
+      context.missing(_transcriptJsonMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(_updatedAtMeta,
+          updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta));
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('cached_at')) {
+      context.handle(_cachedAtMeta,
+          cachedAt.isAcceptableOrUnknown(data['cached_at']!, _cachedAtMeta));
+    } else if (isInserting) {
+      context.missing(_cachedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id, accountId};
+  @override
+  IdeChatCacheData map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return IdeChatCacheData(
+      id: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}id'])!,
+      accountId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}account_id'])!,
+      title: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}title']),
+      repoKey: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}repo_key']),
+      transcriptJson: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}transcript_json'])!,
+      updatedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}updated_at'])!,
+      cachedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}cached_at'])!,
+    );
+  }
+
+  @override
+  $IdeChatCacheTable createAlias(String alias) {
+    return $IdeChatCacheTable(attachedDatabase, alias);
+  }
+}
+
+class IdeChatCacheData extends DataClass
+    implements Insertable<IdeChatCacheData> {
+  final String id;
+  final String accountId;
+  final String? title;
+  final String? repoKey;
+  final String transcriptJson;
+  final DateTime updatedAt;
+  final DateTime cachedAt;
+  const IdeChatCacheData(
+      {required this.id,
+      required this.accountId,
+      this.title,
+      this.repoKey,
+      required this.transcriptJson,
+      required this.updatedAt,
+      required this.cachedAt});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['account_id'] = Variable<String>(accountId);
+    if (!nullToAbsent || title != null) {
+      map['title'] = Variable<String>(title);
+    }
+    if (!nullToAbsent || repoKey != null) {
+      map['repo_key'] = Variable<String>(repoKey);
+    }
+    map['transcript_json'] = Variable<String>(transcriptJson);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    map['cached_at'] = Variable<DateTime>(cachedAt);
+    return map;
+  }
+
+  IdeChatCacheCompanion toCompanion(bool nullToAbsent) {
+    return IdeChatCacheCompanion(
+      id: Value(id),
+      accountId: Value(accountId),
+      title:
+          title == null && nullToAbsent ? const Value.absent() : Value(title),
+      repoKey: repoKey == null && nullToAbsent
+          ? const Value.absent()
+          : Value(repoKey),
+      transcriptJson: Value(transcriptJson),
+      updatedAt: Value(updatedAt),
+      cachedAt: Value(cachedAt),
+    );
+  }
+
+  factory IdeChatCacheData.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return IdeChatCacheData(
+      id: serializer.fromJson<String>(json['id']),
+      accountId: serializer.fromJson<String>(json['accountId']),
+      title: serializer.fromJson<String?>(json['title']),
+      repoKey: serializer.fromJson<String?>(json['repoKey']),
+      transcriptJson: serializer.fromJson<String>(json['transcriptJson']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+      cachedAt: serializer.fromJson<DateTime>(json['cachedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'accountId': serializer.toJson<String>(accountId),
+      'title': serializer.toJson<String?>(title),
+      'repoKey': serializer.toJson<String?>(repoKey),
+      'transcriptJson': serializer.toJson<String>(transcriptJson),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+      'cachedAt': serializer.toJson<DateTime>(cachedAt),
+    };
+  }
+
+  IdeChatCacheData copyWith(
+          {String? id,
+          String? accountId,
+          Value<String?> title = const Value.absent(),
+          Value<String?> repoKey = const Value.absent(),
+          String? transcriptJson,
+          DateTime? updatedAt,
+          DateTime? cachedAt}) =>
+      IdeChatCacheData(
+        id: id ?? this.id,
+        accountId: accountId ?? this.accountId,
+        title: title.present ? title.value : this.title,
+        repoKey: repoKey.present ? repoKey.value : this.repoKey,
+        transcriptJson: transcriptJson ?? this.transcriptJson,
+        updatedAt: updatedAt ?? this.updatedAt,
+        cachedAt: cachedAt ?? this.cachedAt,
+      );
+  IdeChatCacheData copyWithCompanion(IdeChatCacheCompanion data) {
+    return IdeChatCacheData(
+      id: data.id.present ? data.id.value : this.id,
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
+      title: data.title.present ? data.title.value : this.title,
+      repoKey: data.repoKey.present ? data.repoKey.value : this.repoKey,
+      transcriptJson: data.transcriptJson.present
+          ? data.transcriptJson.value
+          : this.transcriptJson,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      cachedAt: data.cachedAt.present ? data.cachedAt.value : this.cachedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('IdeChatCacheData(')
+          ..write('id: $id, ')
+          ..write('accountId: $accountId, ')
+          ..write('title: $title, ')
+          ..write('repoKey: $repoKey, ')
+          ..write('transcriptJson: $transcriptJson, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('cachedAt: $cachedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+      id, accountId, title, repoKey, transcriptJson, updatedAt, cachedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is IdeChatCacheData &&
+          other.id == this.id &&
+          other.accountId == this.accountId &&
+          other.title == this.title &&
+          other.repoKey == this.repoKey &&
+          other.transcriptJson == this.transcriptJson &&
+          other.updatedAt == this.updatedAt &&
+          other.cachedAt == this.cachedAt);
+}
+
+class IdeChatCacheCompanion extends UpdateCompanion<IdeChatCacheData> {
+  final Value<String> id;
+  final Value<String> accountId;
+  final Value<String?> title;
+  final Value<String?> repoKey;
+  final Value<String> transcriptJson;
+  final Value<DateTime> updatedAt;
+  final Value<DateTime> cachedAt;
+  final Value<int> rowid;
+  const IdeChatCacheCompanion({
+    this.id = const Value.absent(),
+    this.accountId = const Value.absent(),
+    this.title = const Value.absent(),
+    this.repoKey = const Value.absent(),
+    this.transcriptJson = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.cachedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  IdeChatCacheCompanion.insert({
+    required String id,
+    required String accountId,
+    this.title = const Value.absent(),
+    this.repoKey = const Value.absent(),
+    required String transcriptJson,
+    required DateTime updatedAt,
+    required DateTime cachedAt,
+    this.rowid = const Value.absent(),
+  })  : id = Value(id),
+        accountId = Value(accountId),
+        transcriptJson = Value(transcriptJson),
+        updatedAt = Value(updatedAt),
+        cachedAt = Value(cachedAt);
+  static Insertable<IdeChatCacheData> custom({
+    Expression<String>? id,
+    Expression<String>? accountId,
+    Expression<String>? title,
+    Expression<String>? repoKey,
+    Expression<String>? transcriptJson,
+    Expression<DateTime>? updatedAt,
+    Expression<DateTime>? cachedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (accountId != null) 'account_id': accountId,
+      if (title != null) 'title': title,
+      if (repoKey != null) 'repo_key': repoKey,
+      if (transcriptJson != null) 'transcript_json': transcriptJson,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (cachedAt != null) 'cached_at': cachedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  IdeChatCacheCompanion copyWith(
+      {Value<String>? id,
+      Value<String>? accountId,
+      Value<String?>? title,
+      Value<String?>? repoKey,
+      Value<String>? transcriptJson,
+      Value<DateTime>? updatedAt,
+      Value<DateTime>? cachedAt,
+      Value<int>? rowid}) {
+    return IdeChatCacheCompanion(
+      id: id ?? this.id,
+      accountId: accountId ?? this.accountId,
+      title: title ?? this.title,
+      repoKey: repoKey ?? this.repoKey,
+      transcriptJson: transcriptJson ?? this.transcriptJson,
+      updatedAt: updatedAt ?? this.updatedAt,
+      cachedAt: cachedAt ?? this.cachedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (accountId.present) {
+      map['account_id'] = Variable<String>(accountId.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (repoKey.present) {
+      map['repo_key'] = Variable<String>(repoKey.value);
+    }
+    if (transcriptJson.present) {
+      map['transcript_json'] = Variable<String>(transcriptJson.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (cachedAt.present) {
+      map['cached_at'] = Variable<DateTime>(cachedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('IdeChatCacheCompanion(')
+          ..write('id: $id, ')
+          ..write('accountId: $accountId, ')
+          ..write('title: $title, ')
+          ..write('repoKey: $repoKey, ')
+          ..write('transcriptJson: $transcriptJson, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('cachedAt: $cachedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -4618,6 +5007,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $LocalConversationsTable localConversations =
       $LocalConversationsTable(this);
   late final $LocalEventsTable localEvents = $LocalEventsTable(this);
+  late final $IdeChatCacheTable ideChatCache = $IdeChatCacheTable(this);
   late final ConversationsDao conversationsDao =
       ConversationsDao(this as AppDatabase);
   late final RepositoriesDao repositoriesDao =
@@ -4653,7 +5043,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         offlineProjects,
         offlineEditRepos,
         localConversations,
-        localEvents
+        localEvents,
+        ideChatCache
       ];
 }
 
@@ -7115,6 +7506,211 @@ typedef $$LocalEventsTableProcessedTableManager = ProcessedTableManager<
     (LocalEvent, BaseReferences<_$AppDatabase, $LocalEventsTable, LocalEvent>),
     LocalEvent,
     PrefetchHooks Function()>;
+typedef $$IdeChatCacheTableCreateCompanionBuilder = IdeChatCacheCompanion
+    Function({
+  required String id,
+  required String accountId,
+  Value<String?> title,
+  Value<String?> repoKey,
+  required String transcriptJson,
+  required DateTime updatedAt,
+  required DateTime cachedAt,
+  Value<int> rowid,
+});
+typedef $$IdeChatCacheTableUpdateCompanionBuilder = IdeChatCacheCompanion
+    Function({
+  Value<String> id,
+  Value<String> accountId,
+  Value<String?> title,
+  Value<String?> repoKey,
+  Value<String> transcriptJson,
+  Value<DateTime> updatedAt,
+  Value<DateTime> cachedAt,
+  Value<int> rowid,
+});
+
+class $$IdeChatCacheTableFilterComposer
+    extends Composer<_$AppDatabase, $IdeChatCacheTable> {
+  $$IdeChatCacheTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get accountId => $composableBuilder(
+      column: $table.accountId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get title => $composableBuilder(
+      column: $table.title, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get repoKey => $composableBuilder(
+      column: $table.repoKey, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get transcriptJson => $composableBuilder(
+      column: $table.transcriptJson,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+      column: $table.updatedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get cachedAt => $composableBuilder(
+      column: $table.cachedAt, builder: (column) => ColumnFilters(column));
+}
+
+class $$IdeChatCacheTableOrderingComposer
+    extends Composer<_$AppDatabase, $IdeChatCacheTable> {
+  $$IdeChatCacheTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get accountId => $composableBuilder(
+      column: $table.accountId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get title => $composableBuilder(
+      column: $table.title, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get repoKey => $composableBuilder(
+      column: $table.repoKey, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get transcriptJson => $composableBuilder(
+      column: $table.transcriptJson,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+      column: $table.updatedAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get cachedAt => $composableBuilder(
+      column: $table.cachedAt, builder: (column) => ColumnOrderings(column));
+}
+
+class $$IdeChatCacheTableAnnotationComposer
+    extends Composer<_$AppDatabase, $IdeChatCacheTable> {
+  $$IdeChatCacheTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<String> get repoKey =>
+      $composableBuilder(column: $table.repoKey, builder: (column) => column);
+
+  GeneratedColumn<String> get transcriptJson => $composableBuilder(
+      column: $table.transcriptJson, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get cachedAt =>
+      $composableBuilder(column: $table.cachedAt, builder: (column) => column);
+}
+
+class $$IdeChatCacheTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $IdeChatCacheTable,
+    IdeChatCacheData,
+    $$IdeChatCacheTableFilterComposer,
+    $$IdeChatCacheTableOrderingComposer,
+    $$IdeChatCacheTableAnnotationComposer,
+    $$IdeChatCacheTableCreateCompanionBuilder,
+    $$IdeChatCacheTableUpdateCompanionBuilder,
+    (
+      IdeChatCacheData,
+      BaseReferences<_$AppDatabase, $IdeChatCacheTable, IdeChatCacheData>
+    ),
+    IdeChatCacheData,
+    PrefetchHooks Function()> {
+  $$IdeChatCacheTableTableManager(_$AppDatabase db, $IdeChatCacheTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$IdeChatCacheTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$IdeChatCacheTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$IdeChatCacheTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> id = const Value.absent(),
+            Value<String> accountId = const Value.absent(),
+            Value<String?> title = const Value.absent(),
+            Value<String?> repoKey = const Value.absent(),
+            Value<String> transcriptJson = const Value.absent(),
+            Value<DateTime> updatedAt = const Value.absent(),
+            Value<DateTime> cachedAt = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              IdeChatCacheCompanion(
+            id: id,
+            accountId: accountId,
+            title: title,
+            repoKey: repoKey,
+            transcriptJson: transcriptJson,
+            updatedAt: updatedAt,
+            cachedAt: cachedAt,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String id,
+            required String accountId,
+            Value<String?> title = const Value.absent(),
+            Value<String?> repoKey = const Value.absent(),
+            required String transcriptJson,
+            required DateTime updatedAt,
+            required DateTime cachedAt,
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              IdeChatCacheCompanion.insert(
+            id: id,
+            accountId: accountId,
+            title: title,
+            repoKey: repoKey,
+            transcriptJson: transcriptJson,
+            updatedAt: updatedAt,
+            cachedAt: cachedAt,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$IdeChatCacheTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $IdeChatCacheTable,
+    IdeChatCacheData,
+    $$IdeChatCacheTableFilterComposer,
+    $$IdeChatCacheTableOrderingComposer,
+    $$IdeChatCacheTableAnnotationComposer,
+    $$IdeChatCacheTableCreateCompanionBuilder,
+    $$IdeChatCacheTableUpdateCompanionBuilder,
+    (
+      IdeChatCacheData,
+      BaseReferences<_$AppDatabase, $IdeChatCacheTable, IdeChatCacheData>
+    ),
+    IdeChatCacheData,
+    PrefetchHooks Function()>;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -7145,6 +7741,8 @@ class $AppDatabaseManager {
       $$LocalConversationsTableTableManager(_db, _db.localConversations);
   $$LocalEventsTableTableManager get localEvents =>
       $$LocalEventsTableTableManager(_db, _db.localEvents);
+  $$IdeChatCacheTableTableManager get ideChatCache =>
+      $$IdeChatCacheTableTableManager(_db, _db.ideChatCache);
 }
 
 mixin _$ConversationsDaoMixin on DatabaseAccessor<AppDatabase> {

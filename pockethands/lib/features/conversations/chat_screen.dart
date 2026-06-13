@@ -43,6 +43,7 @@
 //     leave the screen.
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -51,8 +52,15 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/cache/cache_scope.dart';
 import '../../core/connectivity/connectivity_controller.dart';
+import 'package:path_provider/path_provider.dart';
+import '../local_models/chat_routing.dart';
+import '../local_models/local_ask_agent.dart';
 import '../local_models/local_chat_providers.dart';
 import '../local_models/local_chat_repository.dart';
+import '../local_models/local_model_enabled_provider.dart';
+import '../local_models/model_manager_service.dart';
+import '../local_models/read_only_tools.dart';
+import 'profiles_service.dart';
 import '../../core/server/server_config.dart';
 import '../../services/autopilot_classifier_api.dart';
 import '../../services/clipboard_image_service.dart';
@@ -964,6 +972,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// dependency (the first send still recovers via "Restart & continue").
   Future<void> _maybeWarmExistingChat() async {
     if (!mounted) return;
+    // D5.2 (offline break-fix): warming spins up a server-side sandbox, which
+    // is pointless and noisy when the device has no network path. Skip warmup
+    // entirely when offline — recovery-on-send still kicks warmup once the user
+    // is back online and actually sends.
+    if (ref.read(connectivityControllerProvider).isOffline) {
+      debugPrint('[ChatScreen] warm-on-open: offline — skipping warmup for '
+          '${widget.conversationId}');
+      return;
+    }
     final ChatRepoIdentity? identity;
     try {
       identity = await ref
@@ -2451,9 +2468,23 @@ class _ComposerState extends ConsumerState<Composer> {
     // derivation can't, since there's no first message at open. Placed after the
     // slash-command return so a `/ralph …` launch never becomes the title.
     // Display-only; the hidden server-side AI title supersedes it within seconds.
+    //
+    // NOTE (merge 2026-06-13, local-llm-offline): set the instant title BEFORE
+    // the local-lane early-return below so a brand-new LOCAL chat still gets the
+    // same instant client-side title as a server chat (the title is idempotent
+    // and display-only, so it's safe + correct for both lanes).
     ref
         .read(localChatTitleProvider.notifier)
         .set(widget.conversationId, deriveLocalChatTitle(composerText));
+
+    // D3.1: local-lane routing. If the user selected a local model, route to
+    // LocalAskAgent + LocalChatRepository — no server POST.
+    final selProfile = ref.read(selectedModelProfileProvider(widget.conversationId));
+    final localOn = await ref.read(localModelEnabledProvider.future);
+    if (mounted && resolveChatLane(selProfile, localModelEnabled: localOn) == ChatLane.local) {
+      await _sendLocalTurn(composerText, selProfile!);
+      return;
+    }
 
     // Hybrid auto-route on send (PRD §3): a pure Stage-1 heuristic decides
     // most messages instantly; only when it can't, one bounded Stage-2 LLM
@@ -2477,6 +2508,79 @@ class _ComposerState extends ConsumerState<Composer> {
         // resolves it.
         setState(() => _pendingSuggestionReason = reason);
     }
+  }
+
+  /// D3.1: Run a local-lane turn via [LocalAskAgent] and persist both turns.
+  Future<void> _sendLocalTurn(String text, LlmProfile profile) async {
+    if (!mounted) return;
+    final accountId = ref.read(cacheScopeProvider);
+    if (accountId == null) return; // no account — bail silently
+
+    final modelId = profile.localModelId;
+    if (modelId == null) return; // no local model id — bail
+    final conversationId = widget.conversationId;
+
+    // Resolve repoKey from the conversation's persisted metadata.
+    final repo = ref.read(localChatRepositoryProvider);
+    final localId = LocalChatRepository.ensureLocalId(conversationId);
+    final dao = ref.read(localConversationsDaoProvider);
+    final conv = await dao.getById(accountId, localId);
+    final repoKey = conv?.repoKey ?? conversationId;
+
+    // Build the offline root path (must exist before ReadOnlyToolRegistry ctor).
+    final appSupport = await getApplicationSupportDirectory();
+    final rootPath = '${appSupport.path}/offline/$accountId/$repoKey';
+    await Directory(rootPath).create(recursive: true);
+
+    // Construct the engine host-safely (returns unavailable off device) via the
+    // injectable builder so tests can supply a scripted engine — the default
+    // builder yields the real native-backed LlamaCppInferenceEngine.
+    final manager = await ref.read(modelManagerServiceProvider.future);
+    if (!mounted) return;
+    final buildEngine = ref.read(localInferenceEngineBuilderProvider);
+    final engine = buildEngine(
+      modelPath: manager.ggufFileFor(modelId).path,
+    );
+
+    // Run the agent.
+    final tools = ReadOnlyToolRegistry(rootPath);
+    final agent = LocalAskAgent(engine: engine, tools: tools);
+    final result = await agent.ask(repoKey, text);
+
+    // Ensure the local conversation row exists before appending turns (D3.3).
+    // For a NEW local chat the row is absent, so appendTurn would persist
+    // events with no parent metadata (missing repoKey/modelId, invisible in the
+    // chat list). startConversation is an idempotent upsert: it creates the row
+    // for a new chat and preserves createdAt for an existing one.
+    await repo.startConversation(
+      accountId: accountId,
+      id: conversationId,
+      repoKey: repoKey,
+      modelId: modelId,
+    );
+
+    // Persist user and assistant turns.
+    final now = DateTime.now();
+    final userSeq = now.millisecondsSinceEpoch;
+    // The repository mints UUIDs internally via its _uuid field.
+    await repo.appendTurn(
+      accountId: accountId,
+      conversationId: conversationId,
+      eventId: '',  // The repository will mint a UUID.
+      seq: userSeq,
+      role: 'user',
+      content: text,
+    );
+    await repo.appendTurn(
+      accountId: accountId,
+      conversationId: conversationId,
+      eventId: '',  // The repository will mint a UUID.
+      seq: userSeq + 1,
+      role: 'assistant',
+      content: result.answer,
+    );
+
+    if (mounted) setState(() {});
   }
 
   /// Runs the §3 hybrid auto-router for [message] and returns the resolved

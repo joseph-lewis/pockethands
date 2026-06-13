@@ -164,6 +164,15 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
 
+  # Used by widget tests to fake platform-channel plugins on host/CI:
+  # `path_provider_platform_interface` lets us stub getApplicationSupportPath()
+  # (e.g. d33_new_local_chat_test → _sendLocalTurn), and
+  # `plugin_platform_interface` supplies MockPlatformInterfaceMixin. Both are
+  # already transitive deps of `path_provider`; pinned here so the test imports
+  # are first-class (satisfies depend_on_referenced_packages).
+  path_provider_platform_interface: ^2.1.0
+  plugin_platform_interface: ^2.1.0
+
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is
   # activated in the `analysis_options.yaml` file located at the root of your

@@ -1,0 +1,7 @@
+targets:
+  $default:
+    builders:
+      riverpod_generator:
+        enabled: false
+      mockito|mockBuilder:
+        enabled: false

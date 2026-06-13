@@ -253,6 +253,24 @@ class LocalEvents extends Table {
   Set<Column> get primaryKey => {accountId, conversationId, eventId};
 }
 
+/// IdeChatCache (v7 / D4.1) — account-scoped cache of IDE chat transcripts.
+/// Stale-while-revalidate: the screen shows the cached transcript immediately
+/// then fires a background fetch and upserts on success.
+/// Per-user isolation: (id, account_id) composite PK — account A can never
+/// read account B's cached IDE chats (AGENTS.md rule 3).
+class IdeChatCache extends Table {
+  TextColumn get id => text()();
+  TextColumn get accountId => text()();
+  TextColumn get title => text().nullable()();
+  TextColumn get repoKey => text().nullable()();
+  TextColumn get transcriptJson => text()();
+  DateTimeColumn get updatedAt => dateTime()();
+  DateTimeColumn get cachedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id, accountId};
+}
+
 @DriftDatabase(
   tables: [
     CacheMeta,
@@ -268,6 +286,7 @@ class LocalEvents extends Table {
     OfflineEditRepos,
     LocalConversations,
     LocalEvents,
+    IdeChatCache,
   ],
   daos: [
     ConversationsDao,
@@ -289,8 +308,23 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor])
       : super(executor ?? _openConnection());
 
+  // Manual DAO getters — drift code generation is blocked by Dart 3.8 analyzer
+  // incompatibility (see iter-028/iter-030 notes). These getters provide the
+  // same API drift would generate. Remove once drift regeneration works.
+  late final ConversationsDao conversationsDao = ConversationsDao(this);
+  late final RepositoriesDao repositoriesDao = RepositoriesDao(this);
+  late final EventsDao eventsDao = EventsDao(this);
+  late final ProfilesDao profilesDao = ProfilesDao(this);
+  late final SettingsDao settingsDao = SettingsDao(this);
+  late final OutboxDao outboxDao = OutboxDao(this);
+  late final LocalModelsDao localModelsDao = LocalModelsDao(this);
+  late final OfflineProjectsDao offlineProjectsDao = OfflineProjectsDao(this);
+  late final OfflineEditReposDao offlineEditReposDao = OfflineEditReposDao(this);
+  late final LocalConversationsDao localConversationsDao = LocalConversationsDao(this);
+  late final LocalEventsDao localEventsDao = LocalEventsDao(this);
+
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -348,6 +382,15 @@ class AppDatabase extends _$AppDatabase {
             await customStatement(
               'CREATE INDEX IF NOT EXISTS idx_offline_edit_repos_account '
               'ON offline_edit_repos (account_id)',
+            );
+          }
+          // v7 (D4.1) adds the account-scoped `ide_chat_cache` transcript cache.
+          // Account-scoped reads (AGENTS.md rule 3) ⇒ an `account_id` index.
+          if (from < 7) {
+            await m.createTable(ideChatCache);
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_ide_chat_cache_account '
+              'ON ide_chat_cache (account_id)',
             );
           }
         },
