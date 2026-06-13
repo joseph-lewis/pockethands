@@ -38,7 +38,7 @@
 - [x] F8b (dart): Add named Install / Open buttons to `ProjectDetailSubAppBar`, wired to existing `apkDetectProvider` / `webDetectProvider` state (read-only — no new logic). Widget test: buttons render in correct Install/Open/Loading states given mock provider values. (PRD §7.F8)
 - [x] F8c (dart): Add settings `IconButton` + background-job `CircularProgressIndicator` (watches an existing or new `backgroundJobProvider` bool) to `ProjectDetailSubAppBar`. Widget test: indicator visible when provider is true, hidden when false. (PRD §7.F8)
 - [x] F8d (dart): Mount `ProjectDetailSubAppBar` in `project_detail_screen.dart` as a `bottom:` slot on the existing `AppBar` (or as a second `SliverAppBar`), sitting ABOVE the Autopilot roof banner. Widget-level smoke test: screen renders without overflow/layout errors. (PRD §7.F8)
-- [ ] G1 (dart): Fix-with-AI handoff opens ChatScreen immediately (skip launcher), warm at top, seed preloaded, send held until READY; gate to seeded/handoff case; widget tests + normal-new-chat regression. (PRD §8.G1)
+- [x] G1 (dart): Fix-with-AI handoff opens ChatScreen immediately (skip launcher), warm at top, seed preloaded, send held until READY; gate to seeded/handoff case; widget tests + normal-new-chat regression. (PRD §8.G1)
 - [ ] FINAL: full `flutter analyze` (No issues found!) + `flutter test` (no NEW failures vs baseline) + server pytest all green. Confirm detect-cache, multi-target picker, roof-banner contract (sync-autopilot worktree), chat-bottom, queued banner all intact. Overlay .py committed; live Docker rebuild + warm-pool/cache-volume = operator-verified (NOT in loop). Write docs/GOCODE_INSTALL_DEPLOY_APPBAR_SUMMARY.md. (PRD §11, §12)
 <!-- TASKS_END -->
 
