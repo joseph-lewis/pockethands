@@ -146,3 +146,9 @@ Task: F4 (dart): install-screen branch dropdown — defaults to project default,
 Files: .homer/tracker.md (checkbox only)
 Result: ok
 Notes: F4 implementation was already committed in iter-114 alongside F3 (as noted in iter-114 journal). Tests (4/4 pass) and analyze (No issues found!) verified clean. Checked the F4 box.
+
+---
+iter: 120
+task: F5 (dart): editable web slug field w/ live /web/slug/check + full-URL preview + slugOverride on deploy; widget tests.
+result: ok
+notes: F5 implementation and tests were already committed in a prior iteration. Verified: flutter analyze (No issues), flutter test test/web_slug_check_test.dart (5/5 pass). Checked tracker box.
