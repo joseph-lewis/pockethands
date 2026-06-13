@@ -111,6 +111,10 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
   final Set<String> _completedStages = <String>{};
   String? _errorMessage;
   WebDeployResult? _result;
+  late final TextEditingController _slugController;
+  Timer? _slugDebounce;
+  WebSlugCheck? _slugCheck;
+  bool _slugChecking = false;
 
   final Stopwatch _stopwatch = Stopwatch();
   Timer? _ticker;
@@ -119,16 +123,26 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
   @override
   void initState() {
     super.initState();
+    _slugController = TextEditingController(text: widget.slug ?? '');
+    _slugController.addListener(_onSlugChanged);
+    if ((widget.slug ?? '').isNotEmpty) {
+      _slugDebounce = Timer(const Duration(milliseconds: 10), _checkSlug);
+    }
     _stopwatch.start();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
       setState(() => _elapsed = _stopwatch.elapsed);
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_run()));
+    if (widget.resumeDeployId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_run()));
+    }
   }
 
   @override
   void dispose() {
+    _slugDebounce?.cancel();
+    _slugController.removeListener(_onSlugChanged);
+    _slugController.dispose();
     _ticker?.cancel();
     _stopwatch.stop();
     super.dispose();

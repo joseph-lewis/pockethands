@@ -335,6 +335,33 @@ class WebBuildService {
     yield* parseSse(body.stream);
   }
 
+  /// `GET /api/v1/web/slug/check?slug=...` — live availability check for
+  /// the editable slug field on the web deploy sheet.
+  Future<WebSlugCheck> checkSlug({
+    required String baseUrl,
+    required String slug,
+  }) async {
+    final url = '$baseUrl/api/v1/web/slug/check';
+    try {
+      final resp = await _dio.get<dynamic>(
+        url,
+        queryParameters: <String, dynamic>{'slug': slug},
+        options: Options(validateStatus: (_) => true),
+      );
+      final code = resp.statusCode ?? 0;
+      if (code >= 200 && code < 300) {
+        return WebSlugCheck.fromJson(resp.data);
+      }
+      throw WebBuildException(
+        _reasonDetail(resp.data) ?? 'Could not check slug (HTTP $code).',
+        statusCode: code,
+        reason: _reason(resp.data),
+      );
+    } on DioException catch (e) {
+      throw WebBuildException(e.message ?? 'Could not reach the build service.');
+    }
+  }
+
   /// `GET /api/v1/web/deploy/:id/result` — the terminal/current job JSON.
   Future<WebDeployResult> getResult({
     required String baseUrl,
