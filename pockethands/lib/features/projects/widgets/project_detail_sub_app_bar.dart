@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/cache/cache_scope.dart';
 import '../../apk_install/apk_detect_service.dart';
 import '../../apk_install/apk_installed_provider.dart';
+import '../../web_install/background_jobs_provider.dart';
 import '../../web_install/web_detect_service.dart';
 
 /// Slim secondary toolbar for ProjectDetailScreen (PRD §7.F8).
@@ -55,6 +57,15 @@ class ProjectDetailSubAppBar extends ConsumerWidget
     // Loading state: either provider is still loading.
     final isLoading = apkAsync.isLoading || webAsync.isLoading;
 
+    // Background-job indicator (F8c): watch running jobs for this repo.
+    final accountId = ref.watch(activeAccountIdProvider);
+    final jobsAsync = ref.watch(
+      runningBackgroundJobsForRepoProvider(
+        (accountId: accountId, repoFullName: fullName),
+      ),
+    );
+    final hasRunningJob = (jobsAsync.valueOrNull ?? const []).isNotEmpty;
+
     return Material(
       color: scheme.surface,
       elevation: 1,
@@ -83,6 +94,27 @@ class ProjectDetailSubAppBar extends ConsumerWidget
                   androidInstallable: androidInstallable,
                   webInstallable: webInstallable,
                   apk: apk,
+                ),
+                // Background-job indicator (F8c).
+                if (hasRunningJob)
+                  const Padding(
+                    key: ValueKey('sub-appbar-job-indicator'),
+                    padding: EdgeInsets.symmetric(horizontal: 4),
+                    child: SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
+                // Settings icon button (F8c).
+                IconButton(
+                  key: const ValueKey('sub-appbar-settings'),
+                  icon: const Icon(Icons.settings_outlined),
+                  iconSize: 20,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  tooltip: 'Project settings',
+                  onPressed: null, // action wired in F8d
                 ),
               ],
             ),

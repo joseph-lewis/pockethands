@@ -1,16 +1,20 @@
-// Widget tests for ProjectDetailSubAppBar (F8a + F8b).
+// Widget tests for ProjectDetailSubAppBar (F8a + F8b + F8c).
 //
 // F8a: renders long project name without overflow error.
 // F8b: Install/Open/Loading buttons render given mock provider values.
+// F8c: settings IconButton + background-job CircularProgressIndicator.
 
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pockethands/core/cache/app_database.dart';
+import 'package:pockethands/core/cache/cache_scope.dart';
 import 'package:pockethands/features/apk_install/apk_detect_service.dart';
 import 'package:pockethands/features/apk_install/apk_installed_provider.dart';
 import 'package:pockethands/features/projects/widgets/project_detail_sub_app_bar.dart';
+import 'package:pockethands/features/web_install/background_jobs_provider.dart';
 import 'package:pockethands/features/web_install/web_detect_service.dart';
 
 // ---------------------------------------------------------------------------
@@ -239,6 +243,89 @@ void main() {
       );
       expect(find.text('Install'), findsNothing);
       expect(find.text('Open'), findsNothing);
+    });
+  });
+
+  group('ProjectDetailSubAppBar — F8c (settings button + job indicator)', () {
+    // Helper overrides that suppress detect + account providers.
+    List<Override> baseOverrides({
+      String? accountId,
+      List<BackgroundJob> jobs = const [],
+    }) =>
+        [
+          apkDetectProvider(_apkQuery)
+              .overrideWith((_) async => _apkNotInstallable()),
+          webDetectProvider(_webQuery)
+              .overrideWith((_) async => _webNotInstallable()),
+          activeAccountIdProvider.overrideWithValue(accountId),
+          runningBackgroundJobsForRepoProvider(
+            (accountId: accountId, repoFullName: _fullName),
+          ).overrideWith((_) => Stream.value(jobs)),
+        ];
+
+    testWidgets('settings IconButton is always visible', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          const ProjectDetailSubAppBar(fullName: _fullName),
+          overrides: baseOverrides(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('sub-appbar-settings')),
+        findsOneWidget,
+        reason: 'Settings icon button should always be visible',
+      );
+    });
+
+    testWidgets('job indicator hidden when no running jobs', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          const ProjectDetailSubAppBar(fullName: _fullName),
+          overrides: baseOverrides(accountId: 'github:123', jobs: const []),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('sub-appbar-job-indicator')),
+        findsNothing,
+        reason: 'Job indicator should be hidden when no jobs are running',
+      );
+    });
+
+    testWidgets('job indicator visible when a background job is running',
+        (tester) async {
+      final fakeJob = BackgroundJob(
+        accountId: 'github:123',
+        jobId: 'job-abc',
+        kind: 'web_deploy',
+        repoFullName: _fullName,
+        gitProvider: 'github',
+        startedAt: DateTime(2024),
+        status: 'running',
+      );
+
+      await tester.pumpWidget(
+        _wrap(
+          const ProjectDetailSubAppBar(fullName: _fullName),
+          overrides: baseOverrides(
+            accountId: 'github:123',
+            jobs: [fakeJob],
+          ),
+        ),
+      );
+      // Use pump instead of pumpAndSettle: the CircularProgressIndicator
+      // animates indefinitely, so pumpAndSettle would time out.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(
+        find.byKey(const ValueKey('sub-appbar-job-indicator')),
+        findsOneWidget,
+        reason: 'Job indicator should be visible when a job is running',
+      );
     });
   });
 }
