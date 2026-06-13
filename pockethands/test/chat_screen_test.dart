@@ -447,7 +447,31 @@ void main() {
       final roof = find.byKey(const ValueKey('autopilot-roof-banner-collapsed'));
       expect(subbar, findsOneWidget);
       expect(roof, findsOneWidget);
-      expect(tester.getBottomLeft(subbar).dy, lessThanOrEqualTo(tester.getTopLeft(roof).dy));
+      expect(tester.getBottomLeft(subbar).dy,
+          lessThanOrEqualTo(tester.getTopLeft(roof).dy));
+    });
+
+    testWidgets('F7 keyboard inset does not dislodge slim sub-app-bar order',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: _FakeAdapter(),
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+      addTearDown(() => tester.view.resetViewInsets());
+      await tester.pumpAndSettle();
+
+      final subbar = find.byKey(const ValueKey('chat-subappbar'));
+      final roof = find.byKey(const ValueKey('autopilot-roof-banner-collapsed'));
+      expect(subbar, findsOneWidget);
+      expect(roof, findsOneWidget);
+      expect(tester.getBottomLeft(subbar).dy,
+          lessThanOrEqualTo(tester.getTopLeft(roof).dy));
     });
 
     testWidgets(
