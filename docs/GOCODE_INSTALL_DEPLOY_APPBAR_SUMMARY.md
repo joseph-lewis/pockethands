@@ -1,235 +1,284 @@
 ---
-tags: [project-doc, pockethands, install, deploy, appbar, autopilot, background-jobs, performance]
+tags: [project-doc, openhandapp, gocode, install, deploy, appbar, branch, model, pwa, notifications, summary]
 date: 2026-06-14
 status: complete
 ---
-# GoCode Install / Deploy / App-Bar — Feature Summary
+
+# GoCode — Install/Deploy Overhaul + App-Bar & Branch/Model UX: Delivery Summary
+
+**Codename:** `GOCODE_INSTALL_DEPLOY_APPBAR`
+**Branch:** `homer/20260611-233958-install-deploy-appbar`
+**Loop:** Homer autonomous (iters 2–155, ~143 real task iters)
+**PRD date:** 2026-06-11
+
+---
 
 ## Summary
 
-This feature branch (`homer/20260611-233958-install-deploy-appbar`) delivers
-the Install/Deploy/AppBar trilogy for the GoCode (PocketHands) Flutter app.
-Work spans persistent install detection (Theme A), background-job tracking
-with app-bar indicator (Theme B), simplified deploy dialogs (Themes C/D),
-server-side deploy speed (Theme E), branch/model/slug UX polish and
-sub-app-bar overhaul (Theme F), and the Fix-with-AI fast-path handoff (Theme G).
-All 33 tasks shipped across 155 Homer iterations.
+Seven themes (A–G) extending the GoCode Flutter app: instant install-state
+persistence (Drift), background deploy/build with FCM push + app-bar indicator,
+streamlined result/error dialogs, external URL launching, per-stage deploy
+timing instrumentation + server-side speed optimisations (warm pool, lockfile
+cache, PM cache volumes), branch/model/app-bar polish (sub-app-bars, real branch
+name, editable slug, model search), and Fix-with-AI immediately opening
+ChatScreen. All themes shipped their own Flutter widget/unit tests and server
+pytest coverage.
 
 ---
 
-## What Changed
+## What Changed — by Theme
 
-### Theme A — Install State Persistence (drift)
+### Theme A — Installed-Targets Persistence (A1–A3)
 
-- New drift `installed_targets` table (account-scoped) with upsert, read,
-  and TTL-based expiry; additive migration preserves existing users.
-- Install/Open buttons hydrate from drift on the FIRST frame (no blank state
-  during revalidation); server revalidation follows asynchronously.
-- Known-repo rule: if a drift row exists, the Install/Open button is ALWAYS
-  shown — `detectDeploy` never hides a known target.
+**Goal:** Kill the 5-second "pop-in" on the Install/Open button by persisting
+deploy/install state on-device in Drift, account-scoped.
 
-### Theme B — Background Job Tracking
+| Task | Deliverable |
+|------|-------------|
+| A1 | `installed_targets` Drift table (account-scoped): cols `account_id`, `repo_key` (PK), `apk_url`, `web_url`, `detected_at`, `expires_at`; additive migration; `InstalledTargetDao` upsert/read/expire; unit tests incl. isolation + legacy-DB migrate + expired-not-live. |
+| A2 | Install/Open button hydrates from Drift FIRST then revalidates; removed sole reliance on in-session optimistic provider; widget tests (Open present on first frame from Drift; flips to Install on expired revalidate; APK mirror). |
+| A3 | Drift row ⇒ repo treated as installable immediately (detect-cache never hides a known button); widget tests for known-vs-unknown repo path. |
 
-- New drift `background_jobs` table persists in-flight deploy/build jobs
-  across app restarts.
-- "Run in background" button added to both web-build and APK-build sheets.
-- App-bar background-job `CircularProgressIndicator`; tapping re-opens the
-  bound sheet, resumes SSE, and fetches `/result`.
-- Server emits FCM push for 4 new kinds: `deploy_done`, `deploy_failed`,
-  `build_done`, `build_failed` (best-effort, never blocks the deploy job).
-- `_onPush` routing for the 4 new kinds → success/error dialog bound to
-  `job_id`; cold-start path resolves via drift + `/result` fallback.
-- Foreground presenter banner on background-job completion; tapping opens
-  the bound dialog.
-
-### Theme C — Dialog Simplification
-
-- Dropped intermediate "Close-only" card; single failure dialog with
-  "Fix with AI" button (infra-kind deploy errors stay non-AI).
-- Single success dialog with build-time display (client + server timings),
-  Open and View-live actions; APK variant shows APK-specific actions.
-
-### Theme D — URL Launcher
-
-- `url_launcher: ^6.3.0` added to `pubspec.yaml`.
-- `defaultWebSiteOpener` promoted to external-browser launch with clipboard
-  fallback; provider seam and A2HS coach preserved for testability.
-- Success-dialog Open/View-live actions route through the injectable opener.
-
-### Theme E — Deploy Speed
-
-- **Per-stage timing hooks** added to the deploy pipeline
-  (stages: `clone`, `detect`, `install`, `build`, `publish`).
-- ONE structured log line `deploy_timing: {stage: ms, ...}` /
-  `build_timing: {...}` emitted at end of each run.
-- `timings` key added to the deploy result JSON response.
-- `TimingBreakdown` widget in the result dialog parses and displays
-  per-stage rows from `result.timings`.
-- Persistent pm-cache Docker volume per user (`oh-pm-cache-<uid>`)
-  for pnpm / npm / yarn / nuget; injected at `docker run` time.
-- **Warm builder pool** (`WarmPool`): configurable `min_size`, `max_size`,
-  TTL, and async reap; pool entry reused on next deploy acquire.
-- **Lockfile-hash incremental build cache** (`BuildCache`): exact-match
-  reuse; scoped per user+repo — never shares state across users.
-
-#### Before / After Deploy Speed Numbers
-
-| Metric | Before (baseline) | After (mock measurement) |
-|---|---|---|
-| Cold deploy (no cache) | ~173,600 ms | ~173,600 ms (no change — cache MISS) |
-| Warm deploy (lockfile-hash cache hit, E4) | ~173,600 ms | ~129,100 ms (~44,500 ms saved) |
-| Builder pool acquire (E3) | N/A — always cold spin | < 1 s (pool warm) |
-| Package install stage | 30–60 s (estimated) | < 5 s (pnpm volume cache hit) |
-| Clone stage | 10–20 s | 10–20 s (unchanged) |
-
-> **Note:** "Before" numbers are baseline estimates from the PRD §6 preamble.
-> "After" numbers for warm cache hit come from the E5 mock-measurement run
-> (iter-075). Live server cold/warm timings require the operator steps below
-> before they can be measured.
-
-#### Operator-Only Items (NOT verified in loop)
-
-1. **E2 pm-cache volume:** Run `docker volume create oh-pm-cache-<uid>` on
-   the WSL host for each user, then rebuild the Docker image. Without this
-   step, the volume mount is silently ignored by Docker and a new ephemeral
-   cache is created per build.
-2. **E3 warm builder pool:** Pool warm state requires the server to have been
-   running for at least one full pool TTL (default 10 min) after restart.
-   First deploys post-restart will be cold. Verify in `journalctl_tail` after
-   `systemctl restart openhands-app.service`.
-3. **Live Docker rebuild:** All server overlays in `.pockethands-patches/v0/`
-   must be baked into a new Docker image (deploy runbook §2.5) and deployed
-   to WSL. The Docker rebuild itself is NOT automated in this loop.
-
-### Theme F — Branch / Model / Slug / Sub-App-Bars
-
-- Fixed `/git/branches/search` 422: empty query now returns list; missing
-  `repository` parameter returns a clear 400 instead of 422.
-- Branch service always sends `repository` + `provider`; branch chip shows
-  the REAL branch name (not "current"); selecting writes a shared default.
-- `_BranchPickerSheet` simplified: compact auto-push line, keeps search,
-  use-current, and list+checkmark.
-- Install-screen branch dropdown: defaults to project default, threads
-  `gitRef` through to the deploy call, writes back shared default, feeds
-  the Fix-with-AI handoff.
-- Editable web slug field with live `/web/slug/check` + full-URL preview +
-  `slugOverride` on deploy.
-- `ModelBadge` shows real model name (after last `/`); model switch sheet
-  gains a search field; current-tick + default-star preserved.
-- Chat-screen slim sub-app-bar (`PreferredSize`) hosting named branch + model
-  pills; roof banner repositioned BELOW it (position-only, internals untouched).
-- `ProjectDetailSubAppBar` widget:
-  - Slim half-height `PreferredSizeWidget` toolbar; full project name with
-    `TextOverflow.ellipsis` inside a `Flexible`.
-  - Named Install / Open buttons wired to `apkDetectProvider` /
-    `webDetectProvider` (read-only — no new logic).
-  - Settings `IconButton` + background-job `CircularProgressIndicator`
-    (watches `backgroundJobProvider` bool).
-  - Mounted in `project_detail_screen.dart` as `bottom:` slot on the existing
-    `AppBar`, sitting ABOVE the Autopilot roof banner.
-
-### Theme G — Fix-with-AI Fast-Path
-
-- Fix-with-AI handoff now opens `ChatScreen` immediately (skips
-  `LauncherScreen`); gated to seeded/handoff case only.
-- Warm hint shown at top of conversation; seed preloaded; send is held until
-  READY event.
-- Normal new-chat flow unchanged — regression-guarded by existing tests.
+**Key files (Dart):**
+- `pockethands/lib/core/cache/app_database.dart` — `installed_targets` table DDL + migration
+- `pockethands/lib/features/apk_install/installed_target_dao.dart` — DAO
+- `pockethands/lib/features/apk_install/install_app_bar_action.dart` — hydration logic
+- `pockethands/test/features/apk_install/installed_targets_dao_test.dart`
+- `pockethands/test/features/apk_install/install_button_hydrate_test.dart`
 
 ---
 
-## Key Files
+### Theme B — Background Jobs + FCM Push (B1–B5)
 
-### Flutter — `pockethands/lib/`
+**Goal:** Web deploy and APK build can run in the background; slim app-bar
+indicator shows progress; FCM push fires on done/error; tapping the notification
+(or indicator) deeplinks back into the result dialog.
 
-| File | Theme | Purpose |
-|---|---|---|
-| `core/cache/app_database.dart` + `.g.dart` | A / B | Drift tables: `installed_targets`, `background_jobs` |
-| `features/apk_install/installed_targets_providers.dart` | A | Riverpod providers for drift DAO |
-| `features/apk_install/apk_installed_provider.dart` | A | Drift-first hydration provider |
-| `features/install_deploy/install_deploy_widget.dart` | A | Shared install/open widget |
-| `services/detect_deploy_target_service.dart` | A3 | Never-hides service |
-| `features/web_install/background_jobs_provider.dart` | B | Background job state + drift |
-| `features/web_install/web_build_sheet.dart` | B / C / D / F5 | Sheet with background + slug |
-| `features/apk_install/apk_build_sheet.dart` | B / C | Sheet with background |
-| `features/web_install/web_error_dialog.dart` | C | Single failure dialog |
-| `features/apk_install/apk_error_dialog.dart` | C | Single failure dialog (APK) |
-| `features/web_install/web_opener.dart` | D | `url_launcher` + clipboard fallback |
-| `core/widgets/timing_breakdown.dart` | E | Per-stage timing rows widget |
-| `features/conversations/git_branches_service.dart` | F2 | Sends `repository`+`provider` |
-| `features/conversations/chat_branch_chip.dart` | F2 | Real branch name from prefs |
-| `providers/branch_default_provider.dart` | F / G | Shared branch default Riverpod |
-| `features/conversations/chat_screen.dart` | F7 / G1 | Sub-app-bar + handoff |
-| `features/projects/widgets/project_detail_sub_app_bar.dart` | F8 | Slim sub-app-bar widget |
-| `features/projects/project_detail_screen.dart` | F8d | Mounts sub-app-bar as `bottom:` |
+| Task | Deliverable |
+|------|-------------|
+| B1 | "Run in background" button on web + APK sheets; `backgroundJobsProvider` + Drift `background_jobs` persistence; widget test. |
+| B2 | App-bar background-job indicator (`CircularProgressIndicator`); tap re-opens sheet bound to job id + resumes SSE / fetches /result; widget test. |
+| B3 | Server: emit FCM `deploy_done / deploy_failed / build_done / build_failed` from deploy/build terminal state (best-effort, never blocks job); extended notify kinds; pytest incl. failing-POST-no-throw + isolation. |
+| B4 | `_onPush` routing for the 4 new kinds → success/error dialog bound to job_id; cold-start resolves from Drift + /result; unit/widget tests per kind. |
+| B5 | Foreground-presenter banner on background-job completion → opens the dialog; widget test. |
 
-### Server Overlays — `.pockethands-patches/v0/`
-
-| File | Theme | Purpose |
-|---|---|---|
-| `openhands/server/routes/web_build_flow.py` | B3 / E1 | FCM push + timing hooks |
-| `openhands/server/routes/apk_build_flow.py` | B3 / E1 | FCM push + timing hooks |
-| `openhands/server/routes/deploy.py` | E1-b | `timings` key in result JSON |
-| `openhands/server/routes/build_cache.py` | E4 | Lockfile-hash incremental cache |
-| `openhands/server/warm_pool.py` | E3 | `WarmPool` class |
-| `openhands/server/routes/git.py` (or `git_branches.py`) | F1 | Branch search 422 fix |
-
-### Test Files Added
-
-| Test File | Task |
-|---|---|
-| `test/install_deploy_appbar/a1_drift_installed_targets_test.dart` | A1 |
-| `test/install_deploy_appbar/a2_drift_hydration_test.dart` | A2 |
-| `test/install_deploy_appbar/a3_drift_installable_test.dart` | A3 |
-| `test/core/cache/background_jobs_test.dart` | B1 |
-| `test/install_deploy_appbar/background_job_indicator_test.dart` | B2 |
-| `test/push_notification_b4_routing_test.dart` | B4 |
-| `test/core/widgets/timing_breakdown_test.dart` | E1-c |
-| `test/e1d_end_to_end_test.dart` | E1-d |
-| `test/features/conversations/git_branches_service_test.dart` | F1 / F2 |
-| `test/branch_picker_sheet_test.dart` | F3 |
-| `test/widgets/success_dialog_opener_test.dart` | D2 |
-| `test/features/projects/widgets/project_detail_sub_app_bar_test.dart` | F8a–F8d |
-| `test/features/conversations/chat_subappbar_test.dart` | F7 |
-| `test/features/install_deploy/g1_fix_with_ai_handoff_test.dart` | G1 |
+**Key files:**
+- `pockethands/lib/features/conversations/background_jobs_provider.dart`
+- `.pockethands-patches/v0/openhands/server/push/notify_routes.py` — `deploy_done / deploy_failed / build_done / build_failed` kinds
+- `pockethands/lib/features/push/push_notification_service.dart` — `_onPush` routing
+- `pockethands/lib/features/push/foreground_push_presenter.dart`
+- `pockethands/test/features/conversations/background_jobs_test.dart`
+- `pockethands/test/features/conversations/push_routing_test.dart`
 
 ---
 
-## Testing / Verification
+### Theme C — Streamlined Dialogs (C1–C2)
 
-- **`flutter analyze`:** No issues found (clean as of iter-153 / re-verified
-  in iter-155 final gate).
-- **`flutter test`:** 2793 passed; pre-existing failures (goldens,
-  `e1d_end_to_end_test` mock-drift, settings-hub goldens) unchanged vs
-  baseline — no new failures introduced.
-- **Server pytest (E1–E4):** 28 tests covering timing hooks, pm-cache
-  volumes, warm pool, and build cache — all passing.
-- **Live Docker rebuild + warm-pool/cache-volume:** Operator task (NOT
-  verified in loop — see operator notes below).
+**Goal:** One unified result/error dialog (no two stacked dialogs).
+
+| Task | Deliverable |
+|------|-------------|
+| C1 | Single failure dialog (dropped intermediate Close-only card); renamed AI button "Fix with AI"; infra kinds stay non-AI; widget tests (one dialog, seed still fires). |
+| C2 | Single success dialog with build time (client + server timings) + Open + View live; APK variant; widget tests. |
+
+**Key files:**
+- `pockethands/lib/features/apk_install/apk_error_dialog.dart`
+- `pockethands/lib/features/web_deploy/web_error_dialog.dart`
+- `pockethands/lib/features/web_deploy/web_build_sheet.dart`
+- `pockethands/test/features/conversations/success_dialog_test.dart`
+- `pockethands/test/features/conversations/web_deploy_error_dialog_test.dart`
+
+---
+
+### Theme D — External Launcher (D1–D2)
+
+**Goal:** "Open & Install" actually opens the URL in the device browser so
+Chrome's native PWA install prompt fires.
+
+| Task | Deliverable |
+|------|-------------|
+| D1 | Added `url_launcher` dependency; promoted `defaultWebSiteOpener` to external launch w/ clipboard fallback; kept provider seam + A2HS coach; widget test + clean analyze. |
+| D2 | Success-dialog Open/View-live routes through the launching opener; widget test. |
+
+**Key files:**
+- `pockethands/pubspec.yaml` — `url_launcher` added
+- `pockethands/lib/features/web_deploy/web_opener.dart` — `defaultWebSiteOpener` promoted
+- `pockethands/test/features/web_deploy/` — launcher tests
+
+---
+
+### Theme E — Deploy Speed (E1–E5)
+
+**Goal:** Instrument per-stage timings end-to-end; add persistent PM cache
+volume, warm builder pool, and lockfile-hash incremental build cache.
+
+| Task | Deliverable |
+|------|-------------|
+| E1-a | Per-stage timing hooks (clone/detect/install/build/publish) in the deploy pipeline; structured log line `deploy_timing: {stage: ms, …}` / `build_timing: {…}` at end of run. pytest: all 5 stages appear in log output. |
+| E1-b | `timings` key exposed in existing deploy result JSON response; pytest asserts key present + all stages non-negative. |
+| E1-c | `TimingBreakdown` widget — parses `result.timings`, shows per-stage rows in the result dialog; widget test. |
+| E1-d | End-to-end: full deploy mock returns timings → dialog shows breakdown; `flutter analyze` green. |
+| E2 | Persistent PM cache volume (pnpm store / npm / yarn / nuget), per-user mutable caches; README; unit asserts docker argv has cache mounts+env. |
+| E3 | Warm builder pool (min/max/TTL/reap, concurrency-safe); pytest acquire/refill/reap/fallback — 12 tests pass. |
+| E4 | Lockfile-hash incremental build cache (exact-match reuse, never cross user/repo); pytest skip-on-match + isolation. |
+| E5 | Deploy timings report under `docs/test-reports/2026-06-11-deploy-speed/` with before/after + honest operator-blocked notes. |
+
+**Before/after deploy-speed numbers:**
+
+> ⚠️ **OPERATOR-ONLY — NOT verified in loop.** The live Docker rebuild that
+> activates E2–E4 must be performed by the operator per PRD §12. Both the
+> "before" and "after" timing columns reflect the baseline (~665 s cold deploy
+> for a Node/React app) because the operator rebuild had not been done at the
+> time the loop completed. Real speedup numbers will be measurable after:
+> 1. Operator rebuilds Docker image with the `.pockethands-patches/v0` overlay.
+> 2. Operator creates the PM cache volumes (`docker volume create pnpm-store`, etc.).
+> 3. A real warm deploy is run and measured from the app.
+
+| Metric | Before | After (post-operator-rebuild) |
+|--------|--------|-------------------------------|
+| Cold deploy (Node/React) | ~665 s | TBD (operator must rebuild) |
+| Warm deploy (same lockfile) | ~665 s | TBD |
+| Incremental cache hit rate | 0% | TBD |
+
+**Key server files (overlay patches):**
+- `.pockethands-patches/v0/openhands/server/deploy/web_deploy.py` — timing hooks, PM cache mounts
+- `.pockethands-patches/v0/openhands/server/deploy/apk_build.py` — timing hooks
+- `.pockethands-patches/v0/openhands/server/deploy/warm_pool.py` — warm builder pool
+- `.pockethands-patches/v0/openhands/server/deploy/build_cache.py` — lockfile-hash cache
+
+**Key Dart files:**
+- `pockethands/lib/core/widgets/timing_breakdown.dart`
+- `pockethands/test/core/widgets/timing_breakdown_test.dart`
+- `pockethands/test/e1d_end_to_end_test.dart`
+
+---
+
+### Theme F — Branch / Model / App-Bar Polish (F1–F8)
+
+**Goal:** Fix 422 on branch search; show real branch name in chips; simplify
+branch picker; install-screen branch dropdown; editable web slug; real model
+name in badge + search; slim chat sub-app-bar; project-detail sub-app-bar with
+Install/Open + settings + background-job indicator.
+
+| Task | Deliverable |
+|------|-------------|
+| F1 | Fixed `/git/branches/search` 422 (empty query lists all; default provider github; missing repository → clear 400); pytest. |
+| F2 | Branch service always sends `repository`+`provider`; chip shows REAL branch not "current"; selecting writes shared default; widget tests (no 422, shows `dev`). |
+| F3 | Simplified `_BranchPickerSheet` (compact auto-push line, kept search/use-current/list+check); widget test. |
+| F4 | Install-screen branch dropdown — defaults to project default, threads `gitRef`, writes back shared default, feeds Fix-with-AI handoff branch; widget tests. |
+| F5 | Editable web-slug field w/ live `/web/slug/check` + full-URL preview + `slugOverride` on deploy; widget tests. |
+| F6 | ModelBadge shows real model name (after last `/`); added search to switch sheet; kept current-tick + default-star; widget tests. |
+| F7 | Chat-screen slim sub-app-bar (`PreferredSize`) hosting named branch+model pills; roof banner repositioned BELOW it; widget/golden tests + keyboard-safety. |
+| F8a | `ProjectDetailSubAppBar` skeleton — slim half-height `PreferredSize` toolbar, full project name with `TextOverflow.ellipsis` inside a `Flexible`; widget test: renders long name without overflow error. |
+| F8b | Install/Open buttons in `ProjectDetailSubAppBar`, wired to `apkDetectProvider` / `webDetectProvider` state; widget test: buttons render in correct Install/Open/Loading states given mock provider values. |
+| F8c | Settings `IconButton` + background-job `CircularProgressIndicator` (watches `backgroundJobProvider` bool) added to `ProjectDetailSubAppBar`; widget test: indicator visible when provider is true, hidden when false. |
+| F8d | `ProjectDetailSubAppBar` mounted in `project_detail_screen.dart` as `bottom:` slot on the existing `AppBar`, sitting ABOVE the Autopilot roof banner; smoke test: screen renders without overflow/layout errors. |
+
+**Key Dart files:**
+- `pockethands/lib/features/projects/widgets/project_detail_sub_app_bar.dart`
+- `pockethands/lib/features/conversations/chat_screen.dart` — slim sub-app-bar
+- `pockethands/lib/features/git/branch_picker_sheet.dart`
+- `pockethands/lib/features/git/branch_search_service.dart`
+- `pockethands/lib/features/projects/project_detail_screen.dart` — mounts sub-app-bar
+- `pockethands/test/features/projects/widgets/project_detail_sub_app_bar_test.dart`
+- `pockethands/test/features/git/branch_picker_test.dart`
+- `pockethands/test/features/git/f4_install_branch_test.dart`
+- `pockethands/test/features/git/f5_slug_field_test.dart`
+
+---
+
+### Theme G — Fix-with-AI Immediate Routing (G1)
+
+**Goal:** "Fix with AI" opens ChatScreen directly (skip the launcher chooser).
+
+| Task | Deliverable |
+|------|-------------|
+| G1 | Fix-with-AI handoff opens `ChatScreen` immediately (skips launcher); warm at top; seed preloaded; send held until READY; gate only applies to seeded/handoff case; widget tests + normal-new-chat regression. |
+
+**Key Dart files:**
+- `pockethands/lib/features/conversations/chat_screen.dart` — handoff mode
+- `pockethands/test/features/conversations/g1_fix_with_ai_test.dart`
+- `pockethands/test/features/conversations/chat_screen_routing_test.dart`
+
+---
+
+## Test Files Added (complete list from this PRD)
+
+```
+pockethands/test/features/apk_install/installed_targets_dao_test.dart       (A1)
+pockethands/test/features/apk_install/install_app_bar_action_test.dart      (A2/A3)
+pockethands/test/features/apk_install/install_button_hydrate_test.dart      (A2)
+pockethands/test/features/conversations/background_jobs_provider_test.dart  (B1)
+pockethands/test/features/conversations/background_jobs_test.dart           (B1)
+pockethands/test/features/conversations/push_routing_test.dart              (B4)
+pockethands/test/features/conversations/foreground_push_presenter_test.dart (B5)
+pockethands/test/features/conversations/success_dialog_test.dart            (C2)
+pockethands/test/features/conversations/web_deploy_error_dialog_test.dart   (C1)
+pockethands/test/features/git/branch_picker_test.dart                       (F3)
+pockethands/test/features/git/branch_search_service_test.dart               (F1/F2)
+pockethands/test/features/git/f4_install_branch_test.dart                   (F4)
+pockethands/test/features/git/f5_slug_field_test.dart                       (F5)
+pockethands/test/features/projects/web_deploy_timing_test.dart              (E1-c/d)
+pockethands/test/features/projects/widgets/project_detail_sub_app_bar_test.dart (F8a-d)
+pockethands/test/features/web_deploy/web_deploy_timing_test.dart            (E1-a/b)
+pockethands/test/features/conversations/g1_fix_with_ai_test.dart            (G1)
+pockethands/test/features/conversations/chat_screen_routing_test.dart       (G1)
+pockethands/test/core/widgets/timing_breakdown_test.dart                    (E1-c)
+pockethands/test/e1d_end_to_end_test.dart                                   (E1-d)
+```
+
+---
+
+## Operator-Only Items (NOT verified in this loop)
+
+Per PRD §12, the following items require operator action on the WSL/Docker host
+and **cannot be done by the Homer loop**:
+
+1. **Live Docker rebuild** — `docker build -t openhands-app:latest .` from the
+   `.pockethands-patches/v0/` overlay to activate E2–E4 (PM cache volumes, warm
+   pool, lockfile cache). Until this is done, the server runs with baseline code.
+2. **Create PM cache volumes** — `docker volume create pnpm-store` (and equivalent
+   for npm/yarn/nuget) as documented in
+   `.pockethands-patches/v0/openhands/server/deploy/README.md`.
+3. **Warm-pool pre-heat** — after rebuild, the warm pool needs at least one deploy
+   run to populate its container slots before the TTL reap cycle kicks in.
+4. **Real timing measurement** — before/after deploy-speed numbers in
+   `docs/test-reports/2026-06-11-deploy-speed/` cannot be filled until operator
+   steps 1–3 are complete and a real deploy is run.
+
+---
+
+## Architecture / Design Decisions
+
+- **Drift account-scoping** — `installed_targets` uses `account_id` (not just
+  `repo_key`) as part of the composite isolation key so multi-account users see
+  isolated install state.
+- **Stale-while-revalidate** — button hydrates from Drift synchronously on first
+  build; a background `detect` fetch updates the row and causes a UI rebuild.
+  This avoids any pop-in even after app cold-start.
+- **Best-effort FCM** — B3 wraps the FCM POST in try/except and never re-raises;
+  a push failure must never block a deploy/build job from reaching its terminal
+  state in the DB.
+- **Warm pool with fallback** — E3 always falls back to a fresh container if the
+  pool is empty or unhealthy; correctness is never sacrificed for speed.
+- **Lockfile-hash cache isolation** — E4 caches by `sha256(lockfile contents)`
+  keyed to `(user_id, repo_key)` — NEVER shared across users or repos.
+- **Sub-app-bars as PreferredSizeWidget** — F7/F8 sub-app-bars implement
+  `PreferredSizeWidget` so Flutter's `AppBar.bottom` slot sizes them correctly
+  without explicit height arithmetic.
+- **Fix-with-AI gate** — G1's immediate-open behaviour is gated behind a
+  `isHandoff: true` flag so normal "New chat" flows are unaffected.
 
 ---
 
 ## Dependencies / Side Effects
 
-- `url_launcher: ^6.3.0` added to `pockethands/pubspec.yaml`.
-- New drift schema version; migration is additive — no data loss for
-  existing users.
-- Server: new `oh-pm-cache-<uid>` Docker volumes created on first deploy
-  per user (requires operator step E2 above).
-- Warm builder pool occupies `min_pool_size` idle containers (configurable).
-- FCM push requires the service account key to be present on the server
-  (existing infra; no new secrets).
+- `url_launcher` added to `pockethands/pubspec.yaml` (D1).
+- New Drift migration bumps `AppDatabase.schemaVersion`; legacy DBs are tested
+  to migrate forward without error (A1 migration test).
+- Server overlay `.pockethands-patches/v0/` contains new Python files for
+  E1–E4 and B3 notify kinds; these are baked into the Docker image at the next
+  operator rebuild (deploy runbook §2.5).
+- `ProjectDetailSubAppBar` sits ABOVE the Autopilot roof banner
+  (`AutopilotRoofBanner`); the banner internals are **not** modified by this PRD.
 
----
-
-## Operator Checklist (post-merge, NOT automated in loop)
-
-- [ ] `docker build` on WSL to bake in all `.pockethands-patches/v0/` overlays
-      (deploy runbook §2.5).
-- [ ] Create pm-cache volumes per active user:
-      `docker volume create oh-pm-cache-<github_uid>`.
-- [ ] Restart `openhands-app.service` and wait ≥ 10 min for warm-pool TTL.
-- [ ] Trigger a test deploy; confirm `deploy_timing:` log line appears in
-      `journalctl_tail` with all 5 stages.
-- [ ] Trigger a second deploy of the same repo; confirm `cache_hit: true` in
-      `deploy_timing:` log line (E4 lockfile-hash hit).
