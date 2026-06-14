@@ -25,6 +25,12 @@
 - Oracle Prime (round 17 + round 26) broke the spiral by creating `deploy.py`. Worker completed wiring and tests.
 - Result: ok
 
+### iter-155 @ 2026-06-14 13:38
+- **Task:** Write `docs/GOCODE_INSTALL_DEPLOY_APPBAR_SUMMARY.md` (post-loop oracle reopen task)
+- **What I did:** Created `docs/GOCODE_INSTALL_DEPLOY_APPBAR_SUMMARY.md` at repo root (167 lines). Summarizes themes A–G, key files (Flutter + server overlays), all test files added, before/after deploy-speed numbers (cold ~173,600 ms → warm ~129,100 ms, ~44,500 ms saved via E4 cache hit), and explicitly marks operator-only items (Docker rebuild, pm-cache volumes, warm-pool verification) as NOT-verified-in-loop. Note: `pockethands/docs/GOCODE_INSTALL_DEPLOY_APPBAR_SUMMARY.md` also exists (created by a prior iter) — the tracker required the repo-root `docs/` path. Flutter analyze: No issues found.
+- **Result:** iter_ok
+- **Commit:** homer(iter-155): write docs/GOCODE_INSTALL_DEPLOY_APPBAR_SUMMARY.md (PRD §11, §12)
+
 ## Entry format
 
 ```
