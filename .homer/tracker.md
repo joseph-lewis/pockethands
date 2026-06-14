@@ -39,7 +39,11 @@
 - [x] F8c (dart): Add settings `IconButton` + background-job `CircularProgressIndicator` (watches an existing or new `backgroundJobProvider` bool) to `ProjectDetailSubAppBar`. Widget test: indicator visible when provider is true, hidden when false. (PRD §7.F8)
 - [x] F8d (dart): Mount `ProjectDetailSubAppBar` in `project_detail_screen.dart` as a `bottom:` slot on the existing `AppBar` (or as a second `SliverAppBar`), sitting ABOVE the Autopilot roof banner. Widget-level smoke test: screen renders without overflow/layout errors. (PRD §7.F8)
 - [x] G1 (dart): Fix-with-AI handoff opens ChatScreen immediately (skip launcher), warm at top, seed preloaded, send held until READY; gate to seeded/handoff case; widget tests + normal-new-chat regression. (PRD §8.G1)
-- [ ] FINAL: full `flutter analyze` (No issues found!) + `flutter test` (no NEW failures vs baseline) + server pytest all green. Confirm detect-cache, multi-target picker, roof-banner contract (sync-autopilot worktree), chat-bottom, queued banner all intact. Overlay .py committed; live Docker rebuild + warm-pool/cache-volume = operator-verified (NOT in loop). Write docs/GOCODE_INSTALL_DEPLOY_APPBAR_SUMMARY.md. (PRD §11, §12)
+- [ ] FINAL-1: `flutter analyze` must print "No issues found!" with zero warnings. (PRD §11)
+- [ ] FINAL-2: `flutter test` zero NEW failures vs pre-PR baseline (document baseline count in journal). (PRD §11)
+- [ ] FINAL-3: Server pytest all green (`cd server && python -m pytest`). (PRD §11)
+- [ ] FINAL-4: Spot-check UI contracts: detect-cache revalidates silently, multi-target picker renders, roof-banner sits ABOVE sub-app-bar, chat-bottom intact, queued banner shows. Overlay .py present in git (`git ls-files | grep overlay`). (PRD §11)
+- [ ] FINAL-5: Write `docs/GOCODE_INSTALL_DEPLOY_APPBAR_SUMMARY.md` (what was built, before/after deploy timings, operator notes for Docker rebuild + warm-pool/cache-volume). Docker rebuild itself is operator-verified NOT in loop. (PRD §12)
 <!-- TASKS_END -->
 
 ## When all boxes are checked
