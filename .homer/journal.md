@@ -186,3 +186,9 @@ iter: 149
 task: F8d (dart): Mount ProjectDetailSubAppBar in project_detail_screen.dart as bottom: slot
 result: ok
 summary: Added import for ProjectDetailSubAppBar and wired it as the `bottom:` slot of the existing AppBar in project_detail_screen.dart. Both project_detail_screen_test.dart (3 tests) and project_detail_sub_app_bar_test.dart (8 tests) pass. flutter analyze clean (1 pre-existing info only).
+
+### iter-154 [2026-06-14 12:26 UTC]
+- Task: Write docs/GOCODE_INSTALL_DEPLOY_APPBAR_SUMMARY.md (post-loop reopen item 1)
+- Result: ok
+- Notes: Summary doc already existed as an uncommitted file in the working tree (created by a prior iter). Staged and committed it along with the tracker checkbox flip. Doc covers all themes A-G, key files, test results, deploy-speed numbers, and operator notes.
+- Commit: f76714e
