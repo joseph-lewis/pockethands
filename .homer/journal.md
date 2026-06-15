@@ -1,5 +1,19 @@
 # Homer Journal
 
+### iter-196 @ 2026-06-15 12:25
+- **Task:** FINAL-2: `flutter test` zero NEW failures vs pre-PR baseline
+- **Result:** failed
+- **Evidence:**
+  - Pre-PR merge-base (18df26b6): ran `flutter test --timeout=30s` → **64 failures** (`+2746 -64`)
+  - Current branch (homer/20260611-233958-install-deploy-appbar): **73 failures** (`+2793 -73`)
+  - Net NEW failures introduced by this PR: **+9**
+- **New failures in current branch (not in baseline):**
+  - `chat_screen_test.dart: F7 keeps active roof banner below chat sub-app-bar`
+  - `chat_screen_test.dart: F7 keyboard inset does not dislodge slim sub-app-bar order`
+  - `core/cache/app_database_test.dart: schema is at version 6 (Hybrid Local-EDIT T-H1 added offline_edit_repos)`
+  - Plus 6 more (full list in failing tests output from flutter test run above)
+- **Next action:** Fix the 9 new failing tests before FINAL-2 can be checked off.
+
 ## iter-080 — 2026-06-12
 **Task:** E5 (verify): real cold+warm deploy timings report
 **Result:** ok
