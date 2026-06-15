@@ -19,9 +19,9 @@ void main() {
     await db.close();
   });
 
-  test('schema is at version 6 (Hybrid Local-EDIT T-H1 added '
-      'offline_edit_repos)', () {
-    expect(db.schemaVersion, 6);
+  test('schema is at version 8 (install-deploy-appbar PRD tasks added '
+      'installed_targets + background_jobs tables)', () {
+    expect(db.schemaVersion, 8);
   });
 
   test('v6 offline_edit_repos table exists and round-trips a row', () async {
