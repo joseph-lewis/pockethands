@@ -39,7 +39,7 @@
 - [x] F8c (dart): Add settings `IconButton` + background-job `CircularProgressIndicator` (watches an existing or new `backgroundJobProvider` bool) to `ProjectDetailSubAppBar`. Widget test: indicator visible when provider is true, hidden when false. (PRD §7.F8)
 - [x] F8d (dart): Mount `ProjectDetailSubAppBar` in `project_detail_screen.dart` as a `bottom:` slot on the existing `AppBar` (or as a second `SliverAppBar`), sitting ABOVE the Autopilot roof banner. Widget-level smoke test: screen renders without overflow/layout errors. (PRD §7.F8)
 - [x] G1 (dart): Fix-with-AI handoff opens ChatScreen immediately (skip launcher), warm at top, seed preloaded, send held until READY; gate to seeded/handoff case; widget tests + normal-new-chat regression. (PRD §8.G1)
-- [ ] FINAL-1: `flutter analyze` must print "No issues found!" with zero warnings. (PRD §11)
+- [x] FINAL-1: `flutter analyze` must print "No issues found!" with zero warnings. (PRD §11)
 - [ ] FINAL-2: `flutter test` zero NEW failures vs pre-PR baseline (document baseline count in journal). (PRD §11)
 - [ ] FINAL-3: Server pytest all green (`cd server && python -m pytest`). (PRD §11)
 - [ ] FINAL-4: Spot-check UI contracts: detect-cache revalidates silently, multi-target picker renders, roof-banner sits ABOVE sub-app-bar, chat-bottom intact, queued banner shows. Overlay .py present in git (`git ls-files | grep overlay`). (PRD §11)

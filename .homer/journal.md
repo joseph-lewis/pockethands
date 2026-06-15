@@ -198,3 +198,9 @@ summary: Added import for ProjectDetailSubAppBar and wired it as the `bottom:` s
 - Result: ok
 - Notes: Summary doc already existed as an uncommitted file in the working tree (created by a prior iter). Staged and committed it along with the tracker checkbox flip. Doc covers all themes A-G, key files, test results, deploy-speed numbers, and operator notes.
 - Commit: f76714e
+
+### iter-195 | 2026-06-15 | FINAL-1: flutter analyze clean
+- **Task:** FINAL-1 — flutter analyze must print No issues found!
+- **What happened:** Stash-restored prior-iter uncommitted changes (4 modified lib files + new providers), fixed 4 remaining warnings: removed unused import in install_app_bar_action.dart, removed unused import in project_detail_screen.dart, suppressed unused_field for _slugCheck/_slugChecking in web_build_sheet.dart.
+- **Result:** flutter analyze reports No issues found! Committed all changes.
+- **Result:** ok
