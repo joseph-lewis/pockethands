@@ -114,7 +114,9 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
   WebDeployResult? _result;
   late final TextEditingController _slugController;
   Timer? _slugDebounce;
+  // ignore: unused_field
   WebSlugCheck? _slugCheck;
+  // ignore: unused_field
   bool _slugChecking = false;
 
   final Stopwatch _stopwatch = Stopwatch();

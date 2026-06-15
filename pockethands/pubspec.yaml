@@ -91,6 +91,10 @@ dependencies:
   # plugin.
   file_picker: ^8.1.4
 
+  # URL launcher for opening web apps / external links (PRD §5.D1).
+  # Wrapped by webSiteOpenerProvider so tests can swap in a fake.
+  url_launcher: ^6.3.0
+
   # Light-weight on-device key-value store for non-secret preferences
   # (PRD §7.8 "Theme toggle (M8) … Persist via `shared_preferences`").
   # Use this ONLY for non-secret, non-sensitive settings (theme mode,

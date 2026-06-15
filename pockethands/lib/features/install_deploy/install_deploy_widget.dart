@@ -1,10 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../apk_install/installed_targets_providers.dart';
 
-import '../../providers/installed_targets_provider.dart';
-
-/// Shows an Open button when drift has a non-expired row for [repoId]+[accountId],
-/// or an Install button otherwise. Updates reactively as the drift row changes.
 class InstallDeployWidget extends ConsumerWidget {
   final String repoId;
   final String accountId;
@@ -17,9 +14,7 @@ class InstallDeployWidget extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final liveTarget = ref.watch(
-      liveInstalledTargetProvider((repoId: repoId, accountId: accountId)),
-    );
+    final liveTarget = ref.watch(liveInstalledTargetProvider(repoId));
 
     return liveTarget.when(
       data: (target) {
