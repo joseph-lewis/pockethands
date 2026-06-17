@@ -41,7 +41,17 @@ from openhands.app_server.utils.docker_utils import (
 )
 
 _logger = logging.getLogger(__name__)
-STARTUP_GRACE_SECONDS = 15
+# PocketHands cold-boot fix (2026-06-17): the agent-server container has to load
+# the OpenHands SDK, start tmux, chromium, the VSCode server and the tool-preload
+# service before uvicorn binds its port. On a cold boot (cold image-layer cache,
+# host under load, first run after a deploy) that routinely takes >15s, so the
+# previous 15s grace window let a perfectly-healthy-but-still-booting sandbox get
+# marked ERROR -> surfaced to the app as "500: Sandbox entered error state". Bump
+# to 90s to comfortably cover a cold boot. Genuinely-dead sandboxes are still
+# caught immediately by the container-state check in
+# `_container_to_checked_sandbox_info` (a `dead`/`exited` container is ERROR right
+# away, no grace), and the idle reaper still cleans up zombies.
+STARTUP_GRACE_SECONDS = 90
 
 # PocketHands v5-fix2: env var carrying the sandbox creator's user_id into the
 # container so `_container_to_sandbox_info` can populate `created_by_user_id`,
@@ -331,19 +341,36 @@ class DockerSandboxService(SandboxService):
                     started_at = datetime.fromisoformat(state['StartedAt'])
                 except Exception:
                     _logger.debug('Error getting container start time')
+                    state = {}
                     started_at = sandbox_info.created_at
 
-                # If the server has exceeded the startup grace period, it's an error
-                if started_at < utc_now() - timedelta(
+                # PocketHands cold-boot fix (2026-06-17): a health-probe failure
+                # is NOT proof the sandbox is dead. "Server disconnected without
+                # sending a response" / connection-refused just means uvicorn
+                # hasn't bound its port yet. The ONLY authoritative "this sandbox
+                # is dead" signal is the docker container itself having stopped.
+                # So before escalating to a terminal ERROR (which surfaces to the
+                # app as a 500 and kills the new-chat flow), require BOTH:
+                #   (a) we're past the startup grace window, AND
+                #   (b) the container is no longer actually running.
+                # A slow-but-still-running container stays STARTING and the
+                # caller keeps polling, which is what fixes the cold-boot race.
+                grace_expired = started_at < utc_now() - timedelta(
                     seconds=self.startup_grace_seconds
-                ):
+                )
+                container_alive = str(state.get('Status', '')).lower() == 'running'
+
+                if grace_expired and not container_alive:
                     _logger.info(
-                        f'Sandbox server not running: {app_server_url} : {exc}'
+                        f'Sandbox server not running and container is not alive '
+                        f'(status={state.get("Status")!r}): {app_server_url} : {exc}'
                     )
                     sandbox_info.status = SandboxStatus.ERROR
                 else:
                     _logger.debug(
-                        f'Sandbox server not yet available (still starting): '
+                        f'Sandbox server not yet available (still starting; '
+                        f'grace_expired={grace_expired}, '
+                        f'container_alive={container_alive}): '
                         f'{app_server_url} : {exc}'
                     )
                     sandbox_info.status = SandboxStatus.STARTING

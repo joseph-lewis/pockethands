@@ -409,23 +409,37 @@ class ModelBadge extends ConsumerWidget {
         isLocal ? scheme.onTertiaryContainer : scheme.onSecondaryContainer;
     final glyph = isLocal ? '🟢 ' : '';
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-      child: ActionChip(
-        key: const ValueKey('chat-model-badge'),
-        avatar: Icon(
-          Icons.tune,
-          size: 16,
-          color: fg,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Center(
+        child: ConstrainedBox(
+          // Keep the badge readable but never let a long profile name push
+          // the sub-app-bar children off-screen.
+          constraints: const BoxConstraints(maxWidth: 180),
+          child: ActionChip(
+            key: const ValueKey('chat-model-badge'),
+            // Compact + shrink-wrapped so the chip fits inside the 44px-tall
+            // sub-app-bar row without clipping the label (the default
+            // `padded` tap target forces a 48px min height → vertical clip).
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.compact,
+            labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            avatar: Icon(
+              Icons.tune,
+              size: 16,
+              color: fg,
+            ),
+            label: Text(
+              '$glyph$label',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: fg),
+            ),
+            backgroundColor: bg,
+            tooltip: canOpenSheet ? 'Switch model for this chat' : 'Offline',
+            onPressed: canOpenSheet ? () => _openSheet(context, ref) : null,
+          ),
         ),
-        label: Text(
-          '$glyph$label',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: fg),
-        ),
-        backgroundColor: bg,
-        tooltip: canOpenSheet ? 'Switch model for this chat' : 'Offline',
-        onPressed: canOpenSheet ? () => _openSheet(context, ref) : null,
       ),
     );
   }
