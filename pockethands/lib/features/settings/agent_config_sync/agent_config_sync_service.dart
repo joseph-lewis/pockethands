@@ -144,9 +144,192 @@ class RepoImportError extends RepoImportResult {
   final String message;
 }
 
+// ─── Per-project "read config live from git" (Project Configs view) ───
+//
+// The per-project screen calls `GET /api/v1/admin/agent-config/repo-preview`
+// once PER repo. The server fetches that repo's default-branch config from git
+// (no clone) and classifies it with the SAME loaders the importer uses, so the
+// preview lists exactly what a sync WOULD import. Each repo is independent: a
+// repo the user's token can't read returns a 200 with a per-repo `error`
+// string rather than failing the whole list.
+
+@immutable
+class RepoConfigPreview {
+  const RepoConfigPreview({
+    required this.repo,
+    required this.provider,
+    this.rules = const [],
+    this.skills = const [],
+    this.mcpServers = const [],
+    this.nonPortableMcp = const [],
+    this.systemPromptFragments = const [],
+    this.notes = const [],
+    this.error,
+  });
+
+  final String repo;
+  final String provider;
+
+  /// Rule files that WOULD import (portable), by name (filename stem).
+  final List<String> rules;
+
+  /// Skill names detected under `.claude/skills/` — detected-only (never
+  /// imported server-side, but auto-load inside chats from this repo).
+  final List<String> skills;
+
+  /// MCP server names that WOULD import (portable).
+  final List<String> mcpServers;
+
+  /// MCP server names that are NON-portable (host-path / localhost / local
+  /// launcher) — surfaced so the user sees why they won't import.
+  final List<String> nonPortableMcp;
+
+  /// AGENTS.md / CLAUDE.md sources seen (fold into the agent prompt in chats).
+  final List<String> systemPromptFragments;
+
+  /// Informational notes (the same shape as `portability_warnings`): why a
+  /// count reads lower than expected, skills explainer, etc.
+  final List<String> notes;
+
+  /// Per-repo failure (token can't read, unsupported provider, network).
+  /// Non-null means this ONE repo couldn't be previewed; others still render.
+  final String? error;
+
+  bool get isEmpty =>
+      rules.isEmpty &&
+      skills.isEmpty &&
+      mcpServers.isEmpty &&
+      nonPortableMcp.isEmpty &&
+      systemPromptFragments.isEmpty;
+
+  int get portableCount => rules.length + mcpServers.length;
+
+  static RepoConfigPreview fromJson(
+    Map<dynamic, dynamic> body, {
+    required String fallbackRepo,
+    required String fallbackProvider,
+  }) {
+    List<String> strs(Object? raw) {
+      final out = <String>[];
+      if (raw is List) {
+        for (final e in raw) {
+          if (e is String) out.add(e);
+        }
+      }
+      return List<String>.unmodifiable(out);
+    }
+
+    final repo = body['repo'];
+    final provider = body['provider'];
+    final err = body['error'];
+    return RepoConfigPreview(
+      repo: repo is String && repo.isNotEmpty ? repo : fallbackRepo,
+      provider: provider is String && provider.isNotEmpty
+          ? provider
+          : fallbackProvider,
+      rules: strs(body['rules']),
+      skills: strs(body['skills']),
+      mcpServers: strs(body['mcp_servers']),
+      nonPortableMcp: strs(body['non_portable_mcp']),
+      systemPromptFragments: strs(body['system_prompt_fragments']),
+      notes: strs(body['notes']),
+      error: err is String && err.isNotEmpty ? err : null,
+    );
+  }
+}
+
+sealed class RepoConfigPreviewResult {
+  const RepoConfigPreviewResult();
+}
+
+class RepoConfigPreviewOk extends RepoConfigPreviewResult {
+  const RepoConfigPreviewOk(this.preview);
+  final RepoConfigPreview preview;
+}
+
+class RepoConfigPreviewUnauthorized extends RepoConfigPreviewResult {
+  const RepoConfigPreviewUnauthorized();
+}
+
+/// 403 with a connected-provider problem (JWT fine, provider token missing).
+class RepoConfigPreviewProviderNotConnected extends RepoConfigPreviewResult {
+  const RepoConfigPreviewProviderNotConnected(this.message);
+  final String message;
+}
+
+class RepoConfigPreviewError extends RepoConfigPreviewResult {
+  const RepoConfigPreviewError(this.message);
+  final String message;
+}
+
 class AgentConfigSyncService {
   AgentConfigSyncService({required Dio dio}) : _dio = dio;
   final Dio _dio;
+
+  /// `GET /api/v1/admin/agent-config/repo-preview?repo=<full>&provider=<p>` —
+  /// read ONE repo's portable config live from git. Read-only; per-user
+  /// isolated server-side (rides the active user's provider token).
+  Future<RepoConfigPreviewResult> previewRepoConfig({
+    required String baseUrl,
+    required String repo,
+    required String provider,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) {
+      return const RepoConfigPreviewError('Server URL is not configured.');
+    }
+    final trimmed = repo.trim();
+    if (trimmed.isEmpty) {
+      return const RepoConfigPreviewError('Repo name is empty.');
+    }
+    final url = '$normalized/api/v1/admin/agent-config/repo-preview';
+    try {
+      final response = await _dio.get<dynamic>(
+        url,
+        queryParameters: <String, Object>{
+          'repo': trimmed,
+          'provider': provider.trim().isEmpty ? 'github' : provider.trim(),
+        },
+        cancelToken: cancelToken,
+        options: Options(
+          validateStatus: (_) => true,
+          sendTimeout: const Duration(seconds: 5),
+          // The server may stream a tarball + classify, so allow headroom.
+          receiveTimeout: const Duration(seconds: 40),
+        ),
+      );
+      final code = response.statusCode ?? 0;
+      if (code == 401) return const RepoConfigPreviewUnauthorized();
+      if (code == 403) {
+        return RepoConfigPreviewProviderNotConnected(
+          _extractDetail(response.data) ??
+              'Reconnect your Git provider, then try again.',
+        );
+      }
+      if (code < 200 || code >= 300) {
+        return RepoConfigPreviewError(
+          _extractDetail(response.data) ?? 'Server replied HTTP $code.',
+        );
+      }
+      final body = response.data;
+      if (body is! Map) {
+        return const RepoConfigPreviewError('Bad response shape.');
+      }
+      return RepoConfigPreviewOk(
+        RepoConfigPreview.fromJson(
+          body,
+          fallbackRepo: trimmed,
+          fallbackProvider: provider,
+        ),
+      );
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) {
+        return const RepoConfigPreviewError('Request cancelled.');
+      }
+      return RepoConfigPreviewError(e.message ?? 'Network error.');
+    }
+  }
 
   /// POST the same `/sync` endpoint as [sync], but parse the response into
   /// the §7.4/§7.5 [ImportResult] shape so the repo-picker flow (tracker

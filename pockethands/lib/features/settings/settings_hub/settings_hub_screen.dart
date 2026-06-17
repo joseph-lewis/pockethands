@@ -53,7 +53,7 @@ import '../../../core/server/server_config.dart';
 import '../../../services/push_notification_service.dart';
 import '../../active_runs/active_runs_screen.dart';
 import '../../local_models/model_manager_screen.dart';
-import '../agent_config_sync/agent_config_sync_screen.dart';
+import '../agent_config_sync/project_configs_screen.dart';
 import '../knowledge_health/knowledge_health_screen.dart';
 import '../linked_providers/linked_providers_screen.dart';
 import '../llm_profiles/llm_profiles_screen.dart';
@@ -177,10 +177,10 @@ const List<_Section> _kSections = [
       // rendered only when the admin probe says so — see [_AdminCatalogRow].
       _AdminCatalogRow(),
       _SettingsRow(
-        icon: Icons.sync,
-        title: 'Agent Config Sync',
-        subtitle: 'Import .cursor / .claude / microagents config',
-        routeName: AgentConfigSyncScreen.routeName,
+        icon: Icons.folder_special_outlined,
+        title: 'Project Configs',
+        subtitle: "Each project's rules, skills & MCP — read from git",
+        routeName: ProjectConfigsScreen.routeName,
       ),
     ],
   ),

@@ -41,6 +41,7 @@ import 'features/onboarding/onboarding_screen.dart';
 import 'features/projects/project_detail_screen.dart';
 import 'features/projects/project_list_screen.dart';
 import 'features/settings/agent_config_sync/agent_config_sync_screen.dart';
+import 'features/settings/agent_config_sync/project_configs_screen.dart';
 import 'features/ide_chats/external_ide_chat_screen.dart';
 import 'features/ide_chats/ide_chats_list_screen.dart';
 import 'features/local_models/model_manager_screen.dart';
@@ -552,6 +553,18 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: AgentConfigSyncScreen.routePath,
         name: AgentConfigSyncScreen.routeName,
         builder: (context, state) => const AgentConfigSyncScreen(),
+      ),
+      GoRoute(
+        // Per-project agent-config view (2026-06-17 UX ask). Lists the
+        // user's repos; each expands to show the rules/skills/MCP that
+        // project declares in git, read live via the new
+        // `/admin/agent-config/repo-preview` endpoint. Replaces the
+        // single-repo AgentConfigSyncScreen as the Settings entry point
+        // (that screen stays mounted above for deep links / the
+        // import-from-chat flow).
+        path: ProjectConfigsScreen.routePath,
+        name: ProjectConfigsScreen.routeName,
+        builder: (context, state) => const ProjectConfigsScreen(),
       ),
       GoRoute(
         // T21 (PRD §7.3) — "Sync from repo": pick a connected repo and

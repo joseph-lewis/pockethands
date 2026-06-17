@@ -46,12 +46,15 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from openhands.server.agent_config_import.core import (
     ImportResult,
     import_agent_config_from_repo,
+)
+from openhands.server.agent_config_import.repo_preview import (
+    preview_repo_config,
 )
 
 # Resolve UserAuth + per-user stores via existing OpenHands DI. The module
@@ -267,6 +270,94 @@ async def last_sync_status(request: Request) -> dict[str, Any]:
             e,
         )
         return never_synced
+
+
+@auto_import_router.get("/repo-preview")
+async def repo_preview(
+    request: Request,
+    repo: str = Query(
+        ...,
+        description="Repo full name, e.g. 'octocat/Hello-World'.",
+    ),
+    provider: str = Query(
+        "github",
+        description="Git provider: 'github' or 'gitlab'.",
+    ),
+) -> dict[str, Any]:
+    """Read ONE repo's portable agent-config LIVE from git (no clone).
+
+    Powers the phone app's per-project "Project Configs" view: for each of the
+    user's connected repos, show what rules / skills / MCP servers that repo
+    declares in git, classified the SAME way `/sync` would import them.
+
+    Read-only + per-user isolated: uses the authenticated user's own provider
+    token (so they can only preview repos that token can read) and writes
+    NOTHING to their namespace. A repo the token can't read returns a 200 with
+    a per-repo ``error`` string (NOT a hard failure) so a multi-repo UI can
+    render one bad row without breaking the rest.
+    """
+    user_auth: UserAuth = await get_user_auth(request)
+    user_id = await user_auth.get_user_id()
+    if not user_id:
+        raise HTTPException(401, "Missing user identity")
+
+    repo = (repo or "").strip()
+    if not repo:
+        raise HTTPException(400, "repo query param is required")
+    provider = (provider or "github").strip().lower()
+
+    provider_tokens = await user_auth.get_provider_tokens()
+    if not provider_tokens:
+        # JWT is fine but no git provider is connected — 403 (NOT 401) so the
+        # app doesn't bounce the user to sign-in; it should prompt "reconnect
+        # your git provider" instead, exactly like the repo-search endpoint.
+        raise HTTPException(
+            403, "Git provider token required (such as GitHub)."
+        )
+
+    # Resolve the ProviderToken for the requested provider. Keys are
+    # ProviderType enums; match by `.value` so a plain string param works.
+    token_entry = None
+    for ptype, tok in provider_tokens.items():
+        pval = getattr(ptype, "value", str(ptype))
+        if pval == provider:
+            token_entry = tok
+            break
+    if token_entry is None:
+        raise HTTPException(
+            403,
+            f"No connected {provider} token — link {provider} in Linked "
+            "providers, then try again.",
+        )
+
+    raw_token = token_entry.token
+    # ProviderToken.token is a SecretStr; unwrap without logging it.
+    token_value = (
+        raw_token.get_secret_value()
+        if hasattr(raw_token, "get_secret_value")
+        else str(raw_token)
+    )
+    host = getattr(token_entry, "host", None) or ""
+
+    preview = await preview_repo_config(
+        repo=repo,
+        provider=provider,
+        token=token_value,
+        host=host,
+    )
+    logger.info(
+        "agent_config repo_preview user=%s repo=%s provider=%s rules=%d "
+        "skills=%d mcp=%d non_portable=%d error=%s",
+        user_id,
+        repo,
+        provider,
+        len(preview.rules),
+        len(preview.skills),
+        len(preview.mcp_servers),
+        len(preview.non_portable_mcp),
+        bool(preview.error),
+    )
+    return preview.to_dict()
 
 
 @auto_import_router.delete("/last-sync-status")

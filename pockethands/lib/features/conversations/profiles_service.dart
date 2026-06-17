@@ -423,11 +423,33 @@ class ProfilesService {
               'Server replied with HTTP $code.',
         );
       }
-      // The body is sometimes the profile object directly, sometimes
-      // wrapped: `{ "profile": {...} }`. Tolerate both.
+      // The server's single-profile DETAIL endpoint
+      // (`GET /settings/profiles/{name}`) wraps the LLM config in a
+      // `config` envelope, NOT at the top level like the LIST endpoint:
+      //
+      //   { "name": "opus",
+      //     "config": { "model": "...", "base_url": "...", "api_key": null },
+      //     "api_key_set": true }
+      //
+      // [LlmProfile.fromJson] reads `model` / `base_url` at the TOP level
+      // (that's the LIST shape), so without flattening the envelope the
+      // edit screen got a profile with null model/base_url → the form
+      // rendered EMPTY. We therefore normalize the body here: lift the
+      // `config` fields up to the top level while preserving the
+      // top-level `name` and `api_key_set`. We also still tolerate the
+      // legacy `{ "profile": {...} }` wrapper and a bare profile object.
       Object? body = response.data;
       if (body is Map && body['profile'] is Map) {
         body = body['profile'];
+      }
+      if (body is Map && body['config'] is Map) {
+        final flattened = <String, Object?>{
+          // Config fields (model, base_url, api_key, kind, …) first…
+          ...Map<String, Object?>.from(body['config'] as Map),
+          // …then top-level fields win (name, api_key_set, kind override).
+          ...Map<String, Object?>.from(body)..remove('config'),
+        };
+        body = flattened;
       }
       final p = LlmProfile.fromJson(body) ??
           // Fall back: the server might have echoed the name only in
