@@ -49,13 +49,14 @@ class GitBranchesService {
 
   /// Hits `GET /api/v1/git/branches/search?repository=<full_name>&provider=<p>&query=<q>`.
   ///
-  /// [repository] is the repo `owner/repo` the branches belong to; when blank
-  /// the server applies its own default (the active conversation's repo). [query]
+  /// [repository] is the repo `owner/repo` the branches belong to. [provider]
+  /// is the git provider (for example `github`). Both are required because the
+  /// server returns a clear 400/422 when callers omit repo context. [query]
   /// filters branch names server-side; an empty query returns the first page.
   Future<GitBranchesResult> search({
     required String baseUrl,
-    String repository = '',
-    String? provider,
+    required String repository,
+    required String provider,
     String query = '',
     CancelToken? cancelToken,
   }) async {
@@ -63,13 +64,20 @@ class GitBranchesService {
     if (normalized == null) {
       return const GitBranchesError('Server URL is not configured.');
     }
+    final trimmedRepository = repository.trim();
+    final trimmedProvider = provider.trim();
+    if (trimmedRepository.isEmpty) {
+      throw ArgumentError.value(repository, 'repository', 'must not be empty');
+    }
+    if (trimmedProvider.isEmpty) {
+      throw ArgumentError.value(provider, 'provider', 'must not be empty');
+    }
     try {
       final response = await _dio.get<dynamic>(
         '$normalized/api/v1/git/branches/search',
         queryParameters: <String, dynamic>{
-          if (repository.trim().isNotEmpty) 'repository': repository.trim(),
-          if (provider != null && provider.trim().isNotEmpty)
-            'provider': provider.trim(),
+          'repository': trimmedRepository,
+          'provider': trimmedProvider,
           // The server's `/git/branches/search` declares `query` as a REQUIRED
           // query param (no default) and uses `if query:` server-side to switch
           // between "search" and "list all branches". Omitting it on an empty

@@ -271,6 +271,54 @@ class IdeChatCache extends Table {
   Set<Column> get primaryKey => {id, accountId};
 }
 
+/// Install/Deploy Overhaul PRD §2.A1 `installed_targets` — on-device cache of
+/// web/APK deploy/install state so Open/Install buttons show instantly on revisit.
+/// ACCOUNT-SCOPED: PK is composite `(account_id, repo_full_name, target)` so two
+/// users never see each other's deploy state (AGENTS.md rule 3). `target` is
+/// 'web' or 'apk' — a user can have both for the same repo. `status` tracks
+/// the deployment lifecycle: `live` (deployed and accessible), `expired`
+/// (deploy no longer exists, e.g., server-side teardown), or `building`
+/// (in-flight). `last_deployed_at` records the successful deploy timestamp;
+/// `expires_at` can be set for time-limited deployments. `slug` (web) and
+/// `url` (public URL) enable instant "Open" button rendering. `package_id`
+/// (apk) holds the server-assigned package identifier.
+class InstalledTargets extends Table {
+  TextColumn get accountId => text()();
+  TextColumn get repoFullName => text()();
+  TextColumn get target => text()();
+  TextColumn get slug => text().nullable()();
+  TextColumn get url => text().nullable()();
+  TextColumn get packageId => text().nullable()();
+  DateTimeColumn get lastDeployedAt => dateTime().nullable()();
+  DateTimeColumn get expiresAt => dateTime().nullable()();
+  TextColumn get status =>
+      text().withDefault(const Constant('live'))(); // 'live' | 'expired' | 'building'
+
+  @override
+  Set<Column> get primaryKey => {accountId, repoFullName, target};
+}
+
+/// Background build jobs (PRD §3.B1) — persisted jobs that run after
+/// dismissing the build sheet. Account-scoped so users can't see each other's jobs.
+class BackgroundJobs extends Table {
+  TextColumn get accountId => text()();
+  TextColumn get jobId => text()(); // deploy_id or build_id
+  TextColumn get kind => text()(); // 'web_deploy' or 'apk_build'
+  TextColumn get repoFullName => text()();
+  TextColumn get gitProvider => text()();
+  TextColumn get ref => text().nullable()();
+  TextColumn get moduleDir => text().nullable()();
+  DateTimeColumn get startedAt => dateTime()();
+  TextColumn get status =>
+      text().withDefault(const Constant('running'))(); // 'running' | 'completed' | 'failed'
+  TextColumn get url => text().nullable()(); // Final URL on success
+  TextColumn get errorReason => text().nullable()(); // Error reason on failure
+  DateTimeColumn get completedAt => dateTime().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {accountId, jobId};
+}
+
 @DriftDatabase(
   tables: [
     CacheMeta,
@@ -287,6 +335,8 @@ class IdeChatCache extends Table {
     LocalConversations,
     LocalEvents,
     IdeChatCache,
+    InstalledTargets,
+    BackgroundJobs,
   ],
   daos: [
     ConversationsDao,
@@ -300,6 +350,8 @@ class IdeChatCache extends Table {
     OfflineEditReposDao,
     LocalConversationsDao,
     LocalEventsDao,
+    InstalledTargetsDao,
+    BackgroundJobsDao,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -324,7 +376,7 @@ class AppDatabase extends _$AppDatabase {
   late final LocalEventsDao localEventsDao = LocalEventsDao(this);
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 9;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -393,6 +445,32 @@ class AppDatabase extends _$AppDatabase {
               'ON ide_chat_cache (account_id)',
             );
           }
+          // v8 (Install/Deploy Overhaul PRD §2.A1) adds the account-scoped
+          // `installed_targets` deploy/install-state cache. Account-scoped reads
+          // ⇒ an `account_id` index (idempotent).
+          // NOTE: this PRD originally shipped this table as v7; renumbered to v8
+          // at merge time because v7 was already taken by `ide_chat_cache`
+          // (D4.1 local-llm-offline merge). Distinct version branches keep both
+          // upgrade paths correct for existing installs.
+          if (from < 8) {
+            await m.createTable(installedTargets);
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_installed_targets_account '
+              'ON installed_targets (account_id)',
+            );
+          }
+          // v9 (Install/Deploy Overhaul PRD §3.B1) adds the account-scoped
+          // `background_jobs` table — persisted build/deploy jobs that keep
+          // running after the sheet is dismissed. Account-scoped reads ⇒ an
+          // `account_id` index (idempotent). Renumbered from v8 at merge time
+          // (see installed_targets note above).
+          if (from < 9) {
+            await m.createTable(backgroundJobs);
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_background_jobs_account '
+              'ON background_jobs (account_id)',
+            );
+          }
         },
       );
 
@@ -434,6 +512,10 @@ class AppDatabase extends _$AppDatabase {
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_local_events_account_conv_seq '
       'ON local_events (account_id, conversation_id, seq)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_installed_targets_account '
+      'ON installed_targets (account_id)',
     );
   }
 
@@ -901,4 +983,203 @@ class LocalEventsDao extends DatabaseAccessor<AppDatabase>
 
   Future<int> deleteForAccount(String accountId) =>
       (delete(localEvents)..where((t) => t.accountId.equals(accountId))).go();
+}
+
+/// Install/Deploy-state cache DAO (Install/Deploy Overhaul PRD §2.A1).
+/// ACCOUNT-SCOPED: every read/delete is `WHERE account_id = ?` (AGENTS.md rule 3)
+/// so account A never sees account B's deploy/install state. The install/deploy
+/// surface writes through [upsert] on a successful deploy/build and reads via
+/// [getForRepo]/[watchForRepo] to render the Open/Install button INSTANTLY on
+/// revisit, then silently revalidates. [getLive] returns only non-expired rows
+/// so an [expire]d deploy never renders a live Open button.
+@DriftAccessor(tables: [InstalledTargets])
+class InstalledTargetsDao extends DatabaseAccessor<AppDatabase>
+    with _$InstalledTargetsDaoMixin {
+  InstalledTargetsDao(super.db);
+
+  Future<void> upsert(InstalledTargetsCompanion row) =>
+      into(installedTargets).insertOnConflictUpdate(row);
+
+  /// All install/deploy rows for [accountId] (account-fenced).
+  Future<List<InstalledTarget>> getForAccount(String accountId) =>
+      (select(installedTargets)..where((t) => t.accountId.equals(accountId)))
+          .get();
+
+  /// All install/deploy rows for one repo, account-fenced (web + apk).
+  Future<List<InstalledTarget>> getForRepo(
+    String accountId,
+    String repoFullName,
+  ) =>
+      (select(installedTargets)
+            ..where((t) =>
+                t.accountId.equals(accountId) &
+                t.repoFullName.equals(repoFullName)))
+          .get();
+
+  /// Reactive variant so the install/deploy button reflects deploy completion /
+  /// expiry without a manual refresh (A2 hydrates from this).
+  Stream<List<InstalledTarget>> watchForRepo(
+    String accountId,
+    String repoFullName,
+  ) =>
+      (select(installedTargets)
+            ..where((t) =>
+                t.accountId.equals(accountId) &
+                t.repoFullName.equals(repoFullName)))
+          .watch();
+
+  /// Reactive single live web row for one repo, account-fenced.
+  Stream<InstalledTarget?> watchInstalledTarget(
+    String accountId,
+    String repoFullName,
+  ) =>
+      (select(installedTargets)
+            ..where((t) =>
+                t.accountId.equals(accountId) &
+                t.repoFullName.equals(repoFullName) &
+                t.target.equals('web') &
+                t.status.equals('live')))
+          .watchSingleOrNull();
+
+  /// One (repo, target) row, account-fenced. `null` if not installed/deployed.
+  Future<InstalledTarget?> getByTarget(
+    String accountId,
+    String repoFullName,
+    String target,
+  ) =>
+      (select(installedTargets)
+            ..where((t) =>
+                t.accountId.equals(accountId) &
+                t.repoFullName.equals(repoFullName) &
+                t.target.equals(target)))
+          .getSingleOrNull();
+
+  /// A live (status='live' AND not past `expires_at`) row for one (repo,
+  /// target), or `null`. Drives the "show Open instantly" decision — an expired
+  /// or torn-down deploy must NOT render a live Open button (A2 revalidate flips
+  /// it back to Install).
+  Future<InstalledTarget?> getLive(
+    String accountId,
+    String repoFullName,
+    String target, {
+    DateTime? now,
+  }) async {
+    final row = await getByTarget(accountId, repoFullName, target);
+    if (row == null) return null;
+    if (row.status != 'live') return null;
+    final expiry = row.expiresAt;
+    if (expiry != null && !expiry.isAfter(now ?? DateTime.now())) return null;
+    return row;
+  }
+
+  /// Mark one (repo, target) as expired (server teardown / revalidate miss) so a
+  /// later read renders Install, not Open. Account-fenced.
+  Future<int> expire(
+    String accountId,
+    String repoFullName,
+    String target,
+  ) =>
+      (update(installedTargets)
+            ..where((t) =>
+                t.accountId.equals(accountId) &
+                t.repoFullName.equals(repoFullName) &
+                t.target.equals(target)))
+          .write(const InstalledTargetsCompanion(status: Value('expired')));
+
+  /// Remove one (repo, target) row, account-fenced.
+  Future<int> remove(
+    String accountId,
+    String repoFullName,
+    String target,
+  ) =>
+      (delete(installedTargets)
+            ..where((t) =>
+                t.accountId.equals(accountId) &
+                t.repoFullName.equals(repoFullName) &
+                t.target.equals(target)))
+          .go();
+
+  Future<int> deleteForAccount(String accountId) =>
+      (delete(installedTargets)..where((t) => t.accountId.equals(accountId)))
+          .go();
+}
+
+/// DAO for background build/deploy jobs (PRD §3.B1).
+@DriftAccessor(tables: [BackgroundJobs])
+class BackgroundJobsDao extends DatabaseAccessor<AppDatabase>
+    with _$BackgroundJobsDaoMixin {
+  BackgroundJobsDao(super.db);
+
+  /// Insert or update a background job (account-fenced).
+  Future<void> upsert(BackgroundJobsCompanion row) =>
+      into(backgroundJobs).insertOnConflictUpdate(row);
+
+  /// Get all running jobs for an account (B2 indicator uses this).
+  Future<List<BackgroundJob>> getRunningJobs(String accountId) =>
+      (select(backgroundJobs)
+            ..where((j) =>
+                j.accountId.equals(accountId) & j.status.equals('running')))
+          .get();
+
+  /// Watch running jobs for an account/repo (B2 app-bar indicator).
+  Stream<List<BackgroundJob>> watchRunningJobsForRepo(
+    String accountId,
+    String repoFullName,
+  ) =>
+      (select(backgroundJobs)
+            ..where((j) =>
+                j.accountId.equals(accountId) &
+                j.repoFullName.equals(repoFullName) &
+                j.status.equals('running'))
+            ..orderBy([(j) => OrderingTerm.desc(j.startedAt)]))
+          .watch();
+
+  /// Get a specific job by ID (for re-opening the sheet).
+  Future<BackgroundJob?> getById(String accountId, String jobId) =>
+      (select(backgroundJobs)
+            ..where((j) =>
+                j.accountId.equals(accountId) & j.jobId.equals(jobId)))
+          .getSingleOrNull();
+
+  /// Mark a job as completed with final URL.
+  Future<int> markCompleted(
+    String accountId,
+    String jobId,
+    String url,
+  ) =>
+      (update(backgroundJobs)
+            ..where((j) =>
+                j.accountId.equals(accountId) & j.jobId.equals(jobId)))
+          .write(BackgroundJobsCompanion(
+            status: const Value('completed'),
+            url: Value(url),
+            completedAt: Value(DateTime.now()),
+          ));
+
+  /// Mark a job as failed with error reason.
+  Future<int> markFailed(
+    String accountId,
+    String jobId,
+    String errorReason,
+  ) =>
+      (update(backgroundJobs)
+            ..where((j) =>
+                j.accountId.equals(accountId) & j.jobId.equals(jobId)))
+          .write(BackgroundJobsCompanion(
+            status: const Value('failed'),
+            errorReason: Value(errorReason),
+            completedAt: Value(DateTime.now()),
+          ));
+
+  /// Delete a job (after user dismisses the result dialog).
+  Future<int> remove(String accountId, String jobId) =>
+      (delete(backgroundJobs)
+            ..where((j) =>
+                j.accountId.equals(accountId) & j.jobId.equals(jobId)))
+          .go();
+
+  /// Delete all jobs for an account (logout cleanup).
+  Future<int> deleteForAccount(String accountId) =>
+      (delete(backgroundJobs)..where((j) => j.accountId.equals(accountId)))
+          .go();
 }

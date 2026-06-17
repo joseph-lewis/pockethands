@@ -4985,6 +4985,1082 @@ class IdeChatCacheCompanion extends UpdateCompanion<IdeChatCacheData> {
   }
 }
 
+class $InstalledTargetsTable extends InstalledTargets
+    with TableInfo<$InstalledTargetsTable, InstalledTarget> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $InstalledTargetsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _accountIdMeta =
+      const VerificationMeta('accountId');
+  @override
+  late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
+      'account_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _repoFullNameMeta =
+      const VerificationMeta('repoFullName');
+  @override
+  late final GeneratedColumn<String> repoFullName = GeneratedColumn<String>(
+      'repo_full_name', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _targetMeta = const VerificationMeta('target');
+  @override
+  late final GeneratedColumn<String> target = GeneratedColumn<String>(
+      'target', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _slugMeta = const VerificationMeta('slug');
+  @override
+  late final GeneratedColumn<String> slug = GeneratedColumn<String>(
+      'slug', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _urlMeta = const VerificationMeta('url');
+  @override
+  late final GeneratedColumn<String> url = GeneratedColumn<String>(
+      'url', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _packageIdMeta =
+      const VerificationMeta('packageId');
+  @override
+  late final GeneratedColumn<String> packageId = GeneratedColumn<String>(
+      'package_id', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _lastDeployedAtMeta =
+      const VerificationMeta('lastDeployedAt');
+  @override
+  late final GeneratedColumn<DateTime> lastDeployedAt =
+      GeneratedColumn<DateTime>('last_deployed_at', aliasedName, true,
+          type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  static const VerificationMeta _expiresAtMeta =
+      const VerificationMeta('expiresAt');
+  @override
+  late final GeneratedColumn<DateTime> expiresAt = GeneratedColumn<DateTime>(
+      'expires_at', aliasedName, true,
+      type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+      'status', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('live'));
+  @override
+  List<GeneratedColumn> get $columns => [
+        accountId,
+        repoFullName,
+        target,
+        slug,
+        url,
+        packageId,
+        lastDeployedAt,
+        expiresAt,
+        status
+      ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'installed_targets';
+  @override
+  VerificationContext validateIntegrity(Insertable<InstalledTarget> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('account_id')) {
+      context.handle(_accountIdMeta,
+          accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta));
+    } else if (isInserting) {
+      context.missing(_accountIdMeta);
+    }
+    if (data.containsKey('repo_full_name')) {
+      context.handle(
+          _repoFullNameMeta,
+          repoFullName.isAcceptableOrUnknown(
+              data['repo_full_name']!, _repoFullNameMeta));
+    } else if (isInserting) {
+      context.missing(_repoFullNameMeta);
+    }
+    if (data.containsKey('target')) {
+      context.handle(_targetMeta,
+          target.isAcceptableOrUnknown(data['target']!, _targetMeta));
+    } else if (isInserting) {
+      context.missing(_targetMeta);
+    }
+    if (data.containsKey('slug')) {
+      context.handle(
+          _slugMeta, slug.isAcceptableOrUnknown(data['slug']!, _slugMeta));
+    }
+    if (data.containsKey('url')) {
+      context.handle(
+          _urlMeta, url.isAcceptableOrUnknown(data['url']!, _urlMeta));
+    }
+    if (data.containsKey('package_id')) {
+      context.handle(_packageIdMeta,
+          packageId.isAcceptableOrUnknown(data['package_id']!, _packageIdMeta));
+    }
+    if (data.containsKey('last_deployed_at')) {
+      context.handle(
+          _lastDeployedAtMeta,
+          lastDeployedAt.isAcceptableOrUnknown(
+              data['last_deployed_at']!, _lastDeployedAtMeta));
+    }
+    if (data.containsKey('expires_at')) {
+      context.handle(_expiresAtMeta,
+          expiresAt.isAcceptableOrUnknown(data['expires_at']!, _expiresAtMeta));
+    }
+    if (data.containsKey('status')) {
+      context.handle(_statusMeta,
+          status.isAcceptableOrUnknown(data['status']!, _statusMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {accountId, repoFullName, target};
+  @override
+  InstalledTarget map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return InstalledTarget(
+      accountId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}account_id'])!,
+      repoFullName: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}repo_full_name'])!,
+      target: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}target'])!,
+      slug: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}slug']),
+      url: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}url']),
+      packageId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}package_id']),
+      lastDeployedAt: attachedDatabase.typeMapping.read(
+          DriftSqlType.dateTime, data['${effectivePrefix}last_deployed_at']),
+      expiresAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}expires_at']),
+      status: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}status'])!,
+    );
+  }
+
+  @override
+  $InstalledTargetsTable createAlias(String alias) {
+    return $InstalledTargetsTable(attachedDatabase, alias);
+  }
+}
+
+class InstalledTarget extends DataClass implements Insertable<InstalledTarget> {
+  final String accountId;
+  final String repoFullName;
+  final String target;
+  final String? slug;
+  final String? url;
+  final String? packageId;
+  final DateTime? lastDeployedAt;
+  final DateTime? expiresAt;
+  final String status;
+  const InstalledTarget(
+      {required this.accountId,
+      required this.repoFullName,
+      required this.target,
+      this.slug,
+      this.url,
+      this.packageId,
+      this.lastDeployedAt,
+      this.expiresAt,
+      required this.status});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['account_id'] = Variable<String>(accountId);
+    map['repo_full_name'] = Variable<String>(repoFullName);
+    map['target'] = Variable<String>(target);
+    if (!nullToAbsent || slug != null) {
+      map['slug'] = Variable<String>(slug);
+    }
+    if (!nullToAbsent || url != null) {
+      map['url'] = Variable<String>(url);
+    }
+    if (!nullToAbsent || packageId != null) {
+      map['package_id'] = Variable<String>(packageId);
+    }
+    if (!nullToAbsent || lastDeployedAt != null) {
+      map['last_deployed_at'] = Variable<DateTime>(lastDeployedAt);
+    }
+    if (!nullToAbsent || expiresAt != null) {
+      map['expires_at'] = Variable<DateTime>(expiresAt);
+    }
+    map['status'] = Variable<String>(status);
+    return map;
+  }
+
+  InstalledTargetsCompanion toCompanion(bool nullToAbsent) {
+    return InstalledTargetsCompanion(
+      accountId: Value(accountId),
+      repoFullName: Value(repoFullName),
+      target: Value(target),
+      slug: slug == null && nullToAbsent ? const Value.absent() : Value(slug),
+      url: url == null && nullToAbsent ? const Value.absent() : Value(url),
+      packageId: packageId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(packageId),
+      lastDeployedAt: lastDeployedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastDeployedAt),
+      expiresAt: expiresAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(expiresAt),
+      status: Value(status),
+    );
+  }
+
+  factory InstalledTarget.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return InstalledTarget(
+      accountId: serializer.fromJson<String>(json['accountId']),
+      repoFullName: serializer.fromJson<String>(json['repoFullName']),
+      target: serializer.fromJson<String>(json['target']),
+      slug: serializer.fromJson<String?>(json['slug']),
+      url: serializer.fromJson<String?>(json['url']),
+      packageId: serializer.fromJson<String?>(json['packageId']),
+      lastDeployedAt: serializer.fromJson<DateTime?>(json['lastDeployedAt']),
+      expiresAt: serializer.fromJson<DateTime?>(json['expiresAt']),
+      status: serializer.fromJson<String>(json['status']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'accountId': serializer.toJson<String>(accountId),
+      'repoFullName': serializer.toJson<String>(repoFullName),
+      'target': serializer.toJson<String>(target),
+      'slug': serializer.toJson<String?>(slug),
+      'url': serializer.toJson<String?>(url),
+      'packageId': serializer.toJson<String?>(packageId),
+      'lastDeployedAt': serializer.toJson<DateTime?>(lastDeployedAt),
+      'expiresAt': serializer.toJson<DateTime?>(expiresAt),
+      'status': serializer.toJson<String>(status),
+    };
+  }
+
+  InstalledTarget copyWith(
+          {String? accountId,
+          String? repoFullName,
+          String? target,
+          Value<String?> slug = const Value.absent(),
+          Value<String?> url = const Value.absent(),
+          Value<String?> packageId = const Value.absent(),
+          Value<DateTime?> lastDeployedAt = const Value.absent(),
+          Value<DateTime?> expiresAt = const Value.absent(),
+          String? status}) =>
+      InstalledTarget(
+        accountId: accountId ?? this.accountId,
+        repoFullName: repoFullName ?? this.repoFullName,
+        target: target ?? this.target,
+        slug: slug.present ? slug.value : this.slug,
+        url: url.present ? url.value : this.url,
+        packageId: packageId.present ? packageId.value : this.packageId,
+        lastDeployedAt:
+            lastDeployedAt.present ? lastDeployedAt.value : this.lastDeployedAt,
+        expiresAt: expiresAt.present ? expiresAt.value : this.expiresAt,
+        status: status ?? this.status,
+      );
+  InstalledTarget copyWithCompanion(InstalledTargetsCompanion data) {
+    return InstalledTarget(
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
+      repoFullName: data.repoFullName.present
+          ? data.repoFullName.value
+          : this.repoFullName,
+      target: data.target.present ? data.target.value : this.target,
+      slug: data.slug.present ? data.slug.value : this.slug,
+      url: data.url.present ? data.url.value : this.url,
+      packageId: data.packageId.present ? data.packageId.value : this.packageId,
+      lastDeployedAt: data.lastDeployedAt.present
+          ? data.lastDeployedAt.value
+          : this.lastDeployedAt,
+      expiresAt: data.expiresAt.present ? data.expiresAt.value : this.expiresAt,
+      status: data.status.present ? data.status.value : this.status,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('InstalledTarget(')
+          ..write('accountId: $accountId, ')
+          ..write('repoFullName: $repoFullName, ')
+          ..write('target: $target, ')
+          ..write('slug: $slug, ')
+          ..write('url: $url, ')
+          ..write('packageId: $packageId, ')
+          ..write('lastDeployedAt: $lastDeployedAt, ')
+          ..write('expiresAt: $expiresAt, ')
+          ..write('status: $status')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(accountId, repoFullName, target, slug, url,
+      packageId, lastDeployedAt, expiresAt, status);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is InstalledTarget &&
+          other.accountId == this.accountId &&
+          other.repoFullName == this.repoFullName &&
+          other.target == this.target &&
+          other.slug == this.slug &&
+          other.url == this.url &&
+          other.packageId == this.packageId &&
+          other.lastDeployedAt == this.lastDeployedAt &&
+          other.expiresAt == this.expiresAt &&
+          other.status == this.status);
+}
+
+class InstalledTargetsCompanion extends UpdateCompanion<InstalledTarget> {
+  final Value<String> accountId;
+  final Value<String> repoFullName;
+  final Value<String> target;
+  final Value<String?> slug;
+  final Value<String?> url;
+  final Value<String?> packageId;
+  final Value<DateTime?> lastDeployedAt;
+  final Value<DateTime?> expiresAt;
+  final Value<String> status;
+  final Value<int> rowid;
+  const InstalledTargetsCompanion({
+    this.accountId = const Value.absent(),
+    this.repoFullName = const Value.absent(),
+    this.target = const Value.absent(),
+    this.slug = const Value.absent(),
+    this.url = const Value.absent(),
+    this.packageId = const Value.absent(),
+    this.lastDeployedAt = const Value.absent(),
+    this.expiresAt = const Value.absent(),
+    this.status = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  InstalledTargetsCompanion.insert({
+    required String accountId,
+    required String repoFullName,
+    required String target,
+    this.slug = const Value.absent(),
+    this.url = const Value.absent(),
+    this.packageId = const Value.absent(),
+    this.lastDeployedAt = const Value.absent(),
+    this.expiresAt = const Value.absent(),
+    this.status = const Value.absent(),
+    this.rowid = const Value.absent(),
+  })  : accountId = Value(accountId),
+        repoFullName = Value(repoFullName),
+        target = Value(target);
+  static Insertable<InstalledTarget> custom({
+    Expression<String>? accountId,
+    Expression<String>? repoFullName,
+    Expression<String>? target,
+    Expression<String>? slug,
+    Expression<String>? url,
+    Expression<String>? packageId,
+    Expression<DateTime>? lastDeployedAt,
+    Expression<DateTime>? expiresAt,
+    Expression<String>? status,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (accountId != null) 'account_id': accountId,
+      if (repoFullName != null) 'repo_full_name': repoFullName,
+      if (target != null) 'target': target,
+      if (slug != null) 'slug': slug,
+      if (url != null) 'url': url,
+      if (packageId != null) 'package_id': packageId,
+      if (lastDeployedAt != null) 'last_deployed_at': lastDeployedAt,
+      if (expiresAt != null) 'expires_at': expiresAt,
+      if (status != null) 'status': status,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  InstalledTargetsCompanion copyWith(
+      {Value<String>? accountId,
+      Value<String>? repoFullName,
+      Value<String>? target,
+      Value<String?>? slug,
+      Value<String?>? url,
+      Value<String?>? packageId,
+      Value<DateTime?>? lastDeployedAt,
+      Value<DateTime?>? expiresAt,
+      Value<String>? status,
+      Value<int>? rowid}) {
+    return InstalledTargetsCompanion(
+      accountId: accountId ?? this.accountId,
+      repoFullName: repoFullName ?? this.repoFullName,
+      target: target ?? this.target,
+      slug: slug ?? this.slug,
+      url: url ?? this.url,
+      packageId: packageId ?? this.packageId,
+      lastDeployedAt: lastDeployedAt ?? this.lastDeployedAt,
+      expiresAt: expiresAt ?? this.expiresAt,
+      status: status ?? this.status,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (accountId.present) {
+      map['account_id'] = Variable<String>(accountId.value);
+    }
+    if (repoFullName.present) {
+      map['repo_full_name'] = Variable<String>(repoFullName.value);
+    }
+    if (target.present) {
+      map['target'] = Variable<String>(target.value);
+    }
+    if (slug.present) {
+      map['slug'] = Variable<String>(slug.value);
+    }
+    if (url.present) {
+      map['url'] = Variable<String>(url.value);
+    }
+    if (packageId.present) {
+      map['package_id'] = Variable<String>(packageId.value);
+    }
+    if (lastDeployedAt.present) {
+      map['last_deployed_at'] = Variable<DateTime>(lastDeployedAt.value);
+    }
+    if (expiresAt.present) {
+      map['expires_at'] = Variable<DateTime>(expiresAt.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('InstalledTargetsCompanion(')
+          ..write('accountId: $accountId, ')
+          ..write('repoFullName: $repoFullName, ')
+          ..write('target: $target, ')
+          ..write('slug: $slug, ')
+          ..write('url: $url, ')
+          ..write('packageId: $packageId, ')
+          ..write('lastDeployedAt: $lastDeployedAt, ')
+          ..write('expiresAt: $expiresAt, ')
+          ..write('status: $status, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $BackgroundJobsTable extends BackgroundJobs
+    with TableInfo<$BackgroundJobsTable, BackgroundJob> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $BackgroundJobsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _accountIdMeta =
+      const VerificationMeta('accountId');
+  @override
+  late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
+      'account_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _jobIdMeta = const VerificationMeta('jobId');
+  @override
+  late final GeneratedColumn<String> jobId = GeneratedColumn<String>(
+      'job_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+      'kind', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _repoFullNameMeta =
+      const VerificationMeta('repoFullName');
+  @override
+  late final GeneratedColumn<String> repoFullName = GeneratedColumn<String>(
+      'repo_full_name', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _gitProviderMeta =
+      const VerificationMeta('gitProvider');
+  @override
+  late final GeneratedColumn<String> gitProvider = GeneratedColumn<String>(
+      'git_provider', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _refMeta = const VerificationMeta('ref');
+  @override
+  late final GeneratedColumn<String> ref = GeneratedColumn<String>(
+      'ref', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _moduleDirMeta =
+      const VerificationMeta('moduleDir');
+  @override
+  late final GeneratedColumn<String> moduleDir = GeneratedColumn<String>(
+      'module_dir', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _startedAtMeta =
+      const VerificationMeta('startedAt');
+  @override
+  late final GeneratedColumn<DateTime> startedAt = GeneratedColumn<DateTime>(
+      'started_at', aliasedName, false,
+      type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+      'status', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('running'));
+  static const VerificationMeta _urlMeta = const VerificationMeta('url');
+  @override
+  late final GeneratedColumn<String> url = GeneratedColumn<String>(
+      'url', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _errorReasonMeta =
+      const VerificationMeta('errorReason');
+  @override
+  late final GeneratedColumn<String> errorReason = GeneratedColumn<String>(
+      'error_reason', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _completedAtMeta =
+      const VerificationMeta('completedAt');
+  @override
+  late final GeneratedColumn<DateTime> completedAt = GeneratedColumn<DateTime>(
+      'completed_at', aliasedName, true,
+      type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  @override
+  List<GeneratedColumn> get $columns => [
+        accountId,
+        jobId,
+        kind,
+        repoFullName,
+        gitProvider,
+        ref,
+        moduleDir,
+        startedAt,
+        status,
+        url,
+        errorReason,
+        completedAt
+      ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'background_jobs';
+  @override
+  VerificationContext validateIntegrity(Insertable<BackgroundJob> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('account_id')) {
+      context.handle(_accountIdMeta,
+          accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta));
+    } else if (isInserting) {
+      context.missing(_accountIdMeta);
+    }
+    if (data.containsKey('job_id')) {
+      context.handle(
+          _jobIdMeta, jobId.isAcceptableOrUnknown(data['job_id']!, _jobIdMeta));
+    } else if (isInserting) {
+      context.missing(_jobIdMeta);
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+          _kindMeta, kind.isAcceptableOrUnknown(data['kind']!, _kindMeta));
+    } else if (isInserting) {
+      context.missing(_kindMeta);
+    }
+    if (data.containsKey('repo_full_name')) {
+      context.handle(
+          _repoFullNameMeta,
+          repoFullName.isAcceptableOrUnknown(
+              data['repo_full_name']!, _repoFullNameMeta));
+    } else if (isInserting) {
+      context.missing(_repoFullNameMeta);
+    }
+    if (data.containsKey('git_provider')) {
+      context.handle(
+          _gitProviderMeta,
+          gitProvider.isAcceptableOrUnknown(
+              data['git_provider']!, _gitProviderMeta));
+    } else if (isInserting) {
+      context.missing(_gitProviderMeta);
+    }
+    if (data.containsKey('ref')) {
+      context.handle(
+          _refMeta, ref.isAcceptableOrUnknown(data['ref']!, _refMeta));
+    }
+    if (data.containsKey('module_dir')) {
+      context.handle(_moduleDirMeta,
+          moduleDir.isAcceptableOrUnknown(data['module_dir']!, _moduleDirMeta));
+    }
+    if (data.containsKey('started_at')) {
+      context.handle(_startedAtMeta,
+          startedAt.isAcceptableOrUnknown(data['started_at']!, _startedAtMeta));
+    } else if (isInserting) {
+      context.missing(_startedAtMeta);
+    }
+    if (data.containsKey('status')) {
+      context.handle(_statusMeta,
+          status.isAcceptableOrUnknown(data['status']!, _statusMeta));
+    }
+    if (data.containsKey('url')) {
+      context.handle(
+          _urlMeta, url.isAcceptableOrUnknown(data['url']!, _urlMeta));
+    }
+    if (data.containsKey('error_reason')) {
+      context.handle(
+          _errorReasonMeta,
+          errorReason.isAcceptableOrUnknown(
+              data['error_reason']!, _errorReasonMeta));
+    }
+    if (data.containsKey('completed_at')) {
+      context.handle(
+          _completedAtMeta,
+          completedAt.isAcceptableOrUnknown(
+              data['completed_at']!, _completedAtMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {accountId, jobId};
+  @override
+  BackgroundJob map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return BackgroundJob(
+      accountId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}account_id'])!,
+      jobId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}job_id'])!,
+      kind: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}kind'])!,
+      repoFullName: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}repo_full_name'])!,
+      gitProvider: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}git_provider'])!,
+      ref: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}ref']),
+      moduleDir: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}module_dir']),
+      startedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}started_at'])!,
+      status: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}status'])!,
+      url: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}url']),
+      errorReason: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}error_reason']),
+      completedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}completed_at']),
+    );
+  }
+
+  @override
+  $BackgroundJobsTable createAlias(String alias) {
+    return $BackgroundJobsTable(attachedDatabase, alias);
+  }
+}
+
+class BackgroundJob extends DataClass implements Insertable<BackgroundJob> {
+  final String accountId;
+  final String jobId;
+  final String kind;
+  final String repoFullName;
+  final String gitProvider;
+  final String? ref;
+  final String? moduleDir;
+  final DateTime startedAt;
+  final String status;
+  final String? url;
+  final String? errorReason;
+  final DateTime? completedAt;
+  const BackgroundJob(
+      {required this.accountId,
+      required this.jobId,
+      required this.kind,
+      required this.repoFullName,
+      required this.gitProvider,
+      this.ref,
+      this.moduleDir,
+      required this.startedAt,
+      required this.status,
+      this.url,
+      this.errorReason,
+      this.completedAt});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['account_id'] = Variable<String>(accountId);
+    map['job_id'] = Variable<String>(jobId);
+    map['kind'] = Variable<String>(kind);
+    map['repo_full_name'] = Variable<String>(repoFullName);
+    map['git_provider'] = Variable<String>(gitProvider);
+    if (!nullToAbsent || ref != null) {
+      map['ref'] = Variable<String>(ref);
+    }
+    if (!nullToAbsent || moduleDir != null) {
+      map['module_dir'] = Variable<String>(moduleDir);
+    }
+    map['started_at'] = Variable<DateTime>(startedAt);
+    map['status'] = Variable<String>(status);
+    if (!nullToAbsent || url != null) {
+      map['url'] = Variable<String>(url);
+    }
+    if (!nullToAbsent || errorReason != null) {
+      map['error_reason'] = Variable<String>(errorReason);
+    }
+    if (!nullToAbsent || completedAt != null) {
+      map['completed_at'] = Variable<DateTime>(completedAt);
+    }
+    return map;
+  }
+
+  BackgroundJobsCompanion toCompanion(bool nullToAbsent) {
+    return BackgroundJobsCompanion(
+      accountId: Value(accountId),
+      jobId: Value(jobId),
+      kind: Value(kind),
+      repoFullName: Value(repoFullName),
+      gitProvider: Value(gitProvider),
+      ref: ref == null && nullToAbsent ? const Value.absent() : Value(ref),
+      moduleDir: moduleDir == null && nullToAbsent
+          ? const Value.absent()
+          : Value(moduleDir),
+      startedAt: Value(startedAt),
+      status: Value(status),
+      url: url == null && nullToAbsent ? const Value.absent() : Value(url),
+      errorReason: errorReason == null && nullToAbsent
+          ? const Value.absent()
+          : Value(errorReason),
+      completedAt: completedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(completedAt),
+    );
+  }
+
+  factory BackgroundJob.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return BackgroundJob(
+      accountId: serializer.fromJson<String>(json['accountId']),
+      jobId: serializer.fromJson<String>(json['jobId']),
+      kind: serializer.fromJson<String>(json['kind']),
+      repoFullName: serializer.fromJson<String>(json['repoFullName']),
+      gitProvider: serializer.fromJson<String>(json['gitProvider']),
+      ref: serializer.fromJson<String?>(json['ref']),
+      moduleDir: serializer.fromJson<String?>(json['moduleDir']),
+      startedAt: serializer.fromJson<DateTime>(json['startedAt']),
+      status: serializer.fromJson<String>(json['status']),
+      url: serializer.fromJson<String?>(json['url']),
+      errorReason: serializer.fromJson<String?>(json['errorReason']),
+      completedAt: serializer.fromJson<DateTime?>(json['completedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'accountId': serializer.toJson<String>(accountId),
+      'jobId': serializer.toJson<String>(jobId),
+      'kind': serializer.toJson<String>(kind),
+      'repoFullName': serializer.toJson<String>(repoFullName),
+      'gitProvider': serializer.toJson<String>(gitProvider),
+      'ref': serializer.toJson<String?>(ref),
+      'moduleDir': serializer.toJson<String?>(moduleDir),
+      'startedAt': serializer.toJson<DateTime>(startedAt),
+      'status': serializer.toJson<String>(status),
+      'url': serializer.toJson<String?>(url),
+      'errorReason': serializer.toJson<String?>(errorReason),
+      'completedAt': serializer.toJson<DateTime?>(completedAt),
+    };
+  }
+
+  BackgroundJob copyWith(
+          {String? accountId,
+          String? jobId,
+          String? kind,
+          String? repoFullName,
+          String? gitProvider,
+          Value<String?> ref = const Value.absent(),
+          Value<String?> moduleDir = const Value.absent(),
+          DateTime? startedAt,
+          String? status,
+          Value<String?> url = const Value.absent(),
+          Value<String?> errorReason = const Value.absent(),
+          Value<DateTime?> completedAt = const Value.absent()}) =>
+      BackgroundJob(
+        accountId: accountId ?? this.accountId,
+        jobId: jobId ?? this.jobId,
+        kind: kind ?? this.kind,
+        repoFullName: repoFullName ?? this.repoFullName,
+        gitProvider: gitProvider ?? this.gitProvider,
+        ref: ref.present ? ref.value : this.ref,
+        moduleDir: moduleDir.present ? moduleDir.value : this.moduleDir,
+        startedAt: startedAt ?? this.startedAt,
+        status: status ?? this.status,
+        url: url.present ? url.value : this.url,
+        errorReason: errorReason.present ? errorReason.value : this.errorReason,
+        completedAt: completedAt.present ? completedAt.value : this.completedAt,
+      );
+  BackgroundJob copyWithCompanion(BackgroundJobsCompanion data) {
+    return BackgroundJob(
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
+      jobId: data.jobId.present ? data.jobId.value : this.jobId,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      repoFullName: data.repoFullName.present
+          ? data.repoFullName.value
+          : this.repoFullName,
+      gitProvider:
+          data.gitProvider.present ? data.gitProvider.value : this.gitProvider,
+      ref: data.ref.present ? data.ref.value : this.ref,
+      moduleDir: data.moduleDir.present ? data.moduleDir.value : this.moduleDir,
+      startedAt: data.startedAt.present ? data.startedAt.value : this.startedAt,
+      status: data.status.present ? data.status.value : this.status,
+      url: data.url.present ? data.url.value : this.url,
+      errorReason:
+          data.errorReason.present ? data.errorReason.value : this.errorReason,
+      completedAt:
+          data.completedAt.present ? data.completedAt.value : this.completedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('BackgroundJob(')
+          ..write('accountId: $accountId, ')
+          ..write('jobId: $jobId, ')
+          ..write('kind: $kind, ')
+          ..write('repoFullName: $repoFullName, ')
+          ..write('gitProvider: $gitProvider, ')
+          ..write('ref: $ref, ')
+          ..write('moduleDir: $moduleDir, ')
+          ..write('startedAt: $startedAt, ')
+          ..write('status: $status, ')
+          ..write('url: $url, ')
+          ..write('errorReason: $errorReason, ')
+          ..write('completedAt: $completedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+      accountId,
+      jobId,
+      kind,
+      repoFullName,
+      gitProvider,
+      ref,
+      moduleDir,
+      startedAt,
+      status,
+      url,
+      errorReason,
+      completedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is BackgroundJob &&
+          other.accountId == this.accountId &&
+          other.jobId == this.jobId &&
+          other.kind == this.kind &&
+          other.repoFullName == this.repoFullName &&
+          other.gitProvider == this.gitProvider &&
+          other.ref == this.ref &&
+          other.moduleDir == this.moduleDir &&
+          other.startedAt == this.startedAt &&
+          other.status == this.status &&
+          other.url == this.url &&
+          other.errorReason == this.errorReason &&
+          other.completedAt == this.completedAt);
+}
+
+class BackgroundJobsCompanion extends UpdateCompanion<BackgroundJob> {
+  final Value<String> accountId;
+  final Value<String> jobId;
+  final Value<String> kind;
+  final Value<String> repoFullName;
+  final Value<String> gitProvider;
+  final Value<String?> ref;
+  final Value<String?> moduleDir;
+  final Value<DateTime> startedAt;
+  final Value<String> status;
+  final Value<String?> url;
+  final Value<String?> errorReason;
+  final Value<DateTime?> completedAt;
+  final Value<int> rowid;
+  const BackgroundJobsCompanion({
+    this.accountId = const Value.absent(),
+    this.jobId = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.repoFullName = const Value.absent(),
+    this.gitProvider = const Value.absent(),
+    this.ref = const Value.absent(),
+    this.moduleDir = const Value.absent(),
+    this.startedAt = const Value.absent(),
+    this.status = const Value.absent(),
+    this.url = const Value.absent(),
+    this.errorReason = const Value.absent(),
+    this.completedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  BackgroundJobsCompanion.insert({
+    required String accountId,
+    required String jobId,
+    required String kind,
+    required String repoFullName,
+    required String gitProvider,
+    this.ref = const Value.absent(),
+    this.moduleDir = const Value.absent(),
+    required DateTime startedAt,
+    this.status = const Value.absent(),
+    this.url = const Value.absent(),
+    this.errorReason = const Value.absent(),
+    this.completedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  })  : accountId = Value(accountId),
+        jobId = Value(jobId),
+        kind = Value(kind),
+        repoFullName = Value(repoFullName),
+        gitProvider = Value(gitProvider),
+        startedAt = Value(startedAt);
+  static Insertable<BackgroundJob> custom({
+    Expression<String>? accountId,
+    Expression<String>? jobId,
+    Expression<String>? kind,
+    Expression<String>? repoFullName,
+    Expression<String>? gitProvider,
+    Expression<String>? ref,
+    Expression<String>? moduleDir,
+    Expression<DateTime>? startedAt,
+    Expression<String>? status,
+    Expression<String>? url,
+    Expression<String>? errorReason,
+    Expression<DateTime>? completedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (accountId != null) 'account_id': accountId,
+      if (jobId != null) 'job_id': jobId,
+      if (kind != null) 'kind': kind,
+      if (repoFullName != null) 'repo_full_name': repoFullName,
+      if (gitProvider != null) 'git_provider': gitProvider,
+      if (ref != null) 'ref': ref,
+      if (moduleDir != null) 'module_dir': moduleDir,
+      if (startedAt != null) 'started_at': startedAt,
+      if (status != null) 'status': status,
+      if (url != null) 'url': url,
+      if (errorReason != null) 'error_reason': errorReason,
+      if (completedAt != null) 'completed_at': completedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  BackgroundJobsCompanion copyWith(
+      {Value<String>? accountId,
+      Value<String>? jobId,
+      Value<String>? kind,
+      Value<String>? repoFullName,
+      Value<String>? gitProvider,
+      Value<String?>? ref,
+      Value<String?>? moduleDir,
+      Value<DateTime>? startedAt,
+      Value<String>? status,
+      Value<String?>? url,
+      Value<String?>? errorReason,
+      Value<DateTime?>? completedAt,
+      Value<int>? rowid}) {
+    return BackgroundJobsCompanion(
+      accountId: accountId ?? this.accountId,
+      jobId: jobId ?? this.jobId,
+      kind: kind ?? this.kind,
+      repoFullName: repoFullName ?? this.repoFullName,
+      gitProvider: gitProvider ?? this.gitProvider,
+      ref: ref ?? this.ref,
+      moduleDir: moduleDir ?? this.moduleDir,
+      startedAt: startedAt ?? this.startedAt,
+      status: status ?? this.status,
+      url: url ?? this.url,
+      errorReason: errorReason ?? this.errorReason,
+      completedAt: completedAt ?? this.completedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (accountId.present) {
+      map['account_id'] = Variable<String>(accountId.value);
+    }
+    if (jobId.present) {
+      map['job_id'] = Variable<String>(jobId.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (repoFullName.present) {
+      map['repo_full_name'] = Variable<String>(repoFullName.value);
+    }
+    if (gitProvider.present) {
+      map['git_provider'] = Variable<String>(gitProvider.value);
+    }
+    if (ref.present) {
+      map['ref'] = Variable<String>(ref.value);
+    }
+    if (moduleDir.present) {
+      map['module_dir'] = Variable<String>(moduleDir.value);
+    }
+    if (startedAt.present) {
+      map['started_at'] = Variable<DateTime>(startedAt.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (url.present) {
+      map['url'] = Variable<String>(url.value);
+    }
+    if (errorReason.present) {
+      map['error_reason'] = Variable<String>(errorReason.value);
+    }
+    if (completedAt.present) {
+      map['completed_at'] = Variable<DateTime>(completedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('BackgroundJobsCompanion(')
+          ..write('accountId: $accountId, ')
+          ..write('jobId: $jobId, ')
+          ..write('kind: $kind, ')
+          ..write('repoFullName: $repoFullName, ')
+          ..write('gitProvider: $gitProvider, ')
+          ..write('ref: $ref, ')
+          ..write('moduleDir: $moduleDir, ')
+          ..write('startedAt: $startedAt, ')
+          ..write('status: $status, ')
+          ..write('url: $url, ')
+          ..write('errorReason: $errorReason, ')
+          ..write('completedAt: $completedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -5008,6 +6084,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       $LocalConversationsTable(this);
   late final $LocalEventsTable localEvents = $LocalEventsTable(this);
   late final $IdeChatCacheTable ideChatCache = $IdeChatCacheTable(this);
+  late final $InstalledTargetsTable installedTargets =
+      $InstalledTargetsTable(this);
+  late final $BackgroundJobsTable backgroundJobs = $BackgroundJobsTable(this);
   late final ConversationsDao conversationsDao =
       ConversationsDao(this as AppDatabase);
   late final RepositoriesDao repositoriesDao =
@@ -5026,6 +6105,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       LocalConversationsDao(this as AppDatabase);
   late final LocalEventsDao localEventsDao =
       LocalEventsDao(this as AppDatabase);
+  late final InstalledTargetsDao installedTargetsDao =
+      InstalledTargetsDao(this as AppDatabase);
+  late final BackgroundJobsDao backgroundJobsDao =
+      BackgroundJobsDao(this as AppDatabase);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -5044,7 +6127,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         offlineEditRepos,
         localConversations,
         localEvents,
-        ideChatCache
+        ideChatCache,
+        installedTargets,
+        backgroundJobs
       ];
 }
 
@@ -7711,6 +8796,523 @@ typedef $$IdeChatCacheTableProcessedTableManager = ProcessedTableManager<
     ),
     IdeChatCacheData,
     PrefetchHooks Function()>;
+typedef $$InstalledTargetsTableCreateCompanionBuilder
+    = InstalledTargetsCompanion Function({
+  required String accountId,
+  required String repoFullName,
+  required String target,
+  Value<String?> slug,
+  Value<String?> url,
+  Value<String?> packageId,
+  Value<DateTime?> lastDeployedAt,
+  Value<DateTime?> expiresAt,
+  Value<String> status,
+  Value<int> rowid,
+});
+typedef $$InstalledTargetsTableUpdateCompanionBuilder
+    = InstalledTargetsCompanion Function({
+  Value<String> accountId,
+  Value<String> repoFullName,
+  Value<String> target,
+  Value<String?> slug,
+  Value<String?> url,
+  Value<String?> packageId,
+  Value<DateTime?> lastDeployedAt,
+  Value<DateTime?> expiresAt,
+  Value<String> status,
+  Value<int> rowid,
+});
+
+class $$InstalledTargetsTableFilterComposer
+    extends Composer<_$AppDatabase, $InstalledTargetsTable> {
+  $$InstalledTargetsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get accountId => $composableBuilder(
+      column: $table.accountId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get repoFullName => $composableBuilder(
+      column: $table.repoFullName, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get target => $composableBuilder(
+      column: $table.target, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get slug => $composableBuilder(
+      column: $table.slug, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get url => $composableBuilder(
+      column: $table.url, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get packageId => $composableBuilder(
+      column: $table.packageId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get lastDeployedAt => $composableBuilder(
+      column: $table.lastDeployedAt,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get expiresAt => $composableBuilder(
+      column: $table.expiresAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get status => $composableBuilder(
+      column: $table.status, builder: (column) => ColumnFilters(column));
+}
+
+class $$InstalledTargetsTableOrderingComposer
+    extends Composer<_$AppDatabase, $InstalledTargetsTable> {
+  $$InstalledTargetsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get accountId => $composableBuilder(
+      column: $table.accountId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get repoFullName => $composableBuilder(
+      column: $table.repoFullName,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get target => $composableBuilder(
+      column: $table.target, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get slug => $composableBuilder(
+      column: $table.slug, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get url => $composableBuilder(
+      column: $table.url, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get packageId => $composableBuilder(
+      column: $table.packageId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get lastDeployedAt => $composableBuilder(
+      column: $table.lastDeployedAt,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get expiresAt => $composableBuilder(
+      column: $table.expiresAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get status => $composableBuilder(
+      column: $table.status, builder: (column) => ColumnOrderings(column));
+}
+
+class $$InstalledTargetsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $InstalledTargetsTable> {
+  $$InstalledTargetsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
+
+  GeneratedColumn<String> get repoFullName => $composableBuilder(
+      column: $table.repoFullName, builder: (column) => column);
+
+  GeneratedColumn<String> get target =>
+      $composableBuilder(column: $table.target, builder: (column) => column);
+
+  GeneratedColumn<String> get slug =>
+      $composableBuilder(column: $table.slug, builder: (column) => column);
+
+  GeneratedColumn<String> get url =>
+      $composableBuilder(column: $table.url, builder: (column) => column);
+
+  GeneratedColumn<String> get packageId =>
+      $composableBuilder(column: $table.packageId, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get lastDeployedAt => $composableBuilder(
+      column: $table.lastDeployedAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get expiresAt =>
+      $composableBuilder(column: $table.expiresAt, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+}
+
+class $$InstalledTargetsTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $InstalledTargetsTable,
+    InstalledTarget,
+    $$InstalledTargetsTableFilterComposer,
+    $$InstalledTargetsTableOrderingComposer,
+    $$InstalledTargetsTableAnnotationComposer,
+    $$InstalledTargetsTableCreateCompanionBuilder,
+    $$InstalledTargetsTableUpdateCompanionBuilder,
+    (
+      InstalledTarget,
+      BaseReferences<_$AppDatabase, $InstalledTargetsTable, InstalledTarget>
+    ),
+    InstalledTarget,
+    PrefetchHooks Function()> {
+  $$InstalledTargetsTableTableManager(
+      _$AppDatabase db, $InstalledTargetsTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$InstalledTargetsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$InstalledTargetsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$InstalledTargetsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> accountId = const Value.absent(),
+            Value<String> repoFullName = const Value.absent(),
+            Value<String> target = const Value.absent(),
+            Value<String?> slug = const Value.absent(),
+            Value<String?> url = const Value.absent(),
+            Value<String?> packageId = const Value.absent(),
+            Value<DateTime?> lastDeployedAt = const Value.absent(),
+            Value<DateTime?> expiresAt = const Value.absent(),
+            Value<String> status = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              InstalledTargetsCompanion(
+            accountId: accountId,
+            repoFullName: repoFullName,
+            target: target,
+            slug: slug,
+            url: url,
+            packageId: packageId,
+            lastDeployedAt: lastDeployedAt,
+            expiresAt: expiresAt,
+            status: status,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String accountId,
+            required String repoFullName,
+            required String target,
+            Value<String?> slug = const Value.absent(),
+            Value<String?> url = const Value.absent(),
+            Value<String?> packageId = const Value.absent(),
+            Value<DateTime?> lastDeployedAt = const Value.absent(),
+            Value<DateTime?> expiresAt = const Value.absent(),
+            Value<String> status = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              InstalledTargetsCompanion.insert(
+            accountId: accountId,
+            repoFullName: repoFullName,
+            target: target,
+            slug: slug,
+            url: url,
+            packageId: packageId,
+            lastDeployedAt: lastDeployedAt,
+            expiresAt: expiresAt,
+            status: status,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$InstalledTargetsTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $InstalledTargetsTable,
+    InstalledTarget,
+    $$InstalledTargetsTableFilterComposer,
+    $$InstalledTargetsTableOrderingComposer,
+    $$InstalledTargetsTableAnnotationComposer,
+    $$InstalledTargetsTableCreateCompanionBuilder,
+    $$InstalledTargetsTableUpdateCompanionBuilder,
+    (
+      InstalledTarget,
+      BaseReferences<_$AppDatabase, $InstalledTargetsTable, InstalledTarget>
+    ),
+    InstalledTarget,
+    PrefetchHooks Function()>;
+typedef $$BackgroundJobsTableCreateCompanionBuilder = BackgroundJobsCompanion
+    Function({
+  required String accountId,
+  required String jobId,
+  required String kind,
+  required String repoFullName,
+  required String gitProvider,
+  Value<String?> ref,
+  Value<String?> moduleDir,
+  required DateTime startedAt,
+  Value<String> status,
+  Value<String?> url,
+  Value<String?> errorReason,
+  Value<DateTime?> completedAt,
+  Value<int> rowid,
+});
+typedef $$BackgroundJobsTableUpdateCompanionBuilder = BackgroundJobsCompanion
+    Function({
+  Value<String> accountId,
+  Value<String> jobId,
+  Value<String> kind,
+  Value<String> repoFullName,
+  Value<String> gitProvider,
+  Value<String?> ref,
+  Value<String?> moduleDir,
+  Value<DateTime> startedAt,
+  Value<String> status,
+  Value<String?> url,
+  Value<String?> errorReason,
+  Value<DateTime?> completedAt,
+  Value<int> rowid,
+});
+
+class $$BackgroundJobsTableFilterComposer
+    extends Composer<_$AppDatabase, $BackgroundJobsTable> {
+  $$BackgroundJobsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get accountId => $composableBuilder(
+      column: $table.accountId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get jobId => $composableBuilder(
+      column: $table.jobId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get kind => $composableBuilder(
+      column: $table.kind, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get repoFullName => $composableBuilder(
+      column: $table.repoFullName, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get gitProvider => $composableBuilder(
+      column: $table.gitProvider, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get ref => $composableBuilder(
+      column: $table.ref, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get moduleDir => $composableBuilder(
+      column: $table.moduleDir, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get startedAt => $composableBuilder(
+      column: $table.startedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get status => $composableBuilder(
+      column: $table.status, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get url => $composableBuilder(
+      column: $table.url, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get errorReason => $composableBuilder(
+      column: $table.errorReason, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get completedAt => $composableBuilder(
+      column: $table.completedAt, builder: (column) => ColumnFilters(column));
+}
+
+class $$BackgroundJobsTableOrderingComposer
+    extends Composer<_$AppDatabase, $BackgroundJobsTable> {
+  $$BackgroundJobsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get accountId => $composableBuilder(
+      column: $table.accountId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get jobId => $composableBuilder(
+      column: $table.jobId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+      column: $table.kind, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get repoFullName => $composableBuilder(
+      column: $table.repoFullName,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get gitProvider => $composableBuilder(
+      column: $table.gitProvider, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get ref => $composableBuilder(
+      column: $table.ref, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get moduleDir => $composableBuilder(
+      column: $table.moduleDir, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get startedAt => $composableBuilder(
+      column: $table.startedAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get status => $composableBuilder(
+      column: $table.status, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get url => $composableBuilder(
+      column: $table.url, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get errorReason => $composableBuilder(
+      column: $table.errorReason, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get completedAt => $composableBuilder(
+      column: $table.completedAt, builder: (column) => ColumnOrderings(column));
+}
+
+class $$BackgroundJobsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $BackgroundJobsTable> {
+  $$BackgroundJobsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
+
+  GeneratedColumn<String> get jobId =>
+      $composableBuilder(column: $table.jobId, builder: (column) => column);
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<String> get repoFullName => $composableBuilder(
+      column: $table.repoFullName, builder: (column) => column);
+
+  GeneratedColumn<String> get gitProvider => $composableBuilder(
+      column: $table.gitProvider, builder: (column) => column);
+
+  GeneratedColumn<String> get ref =>
+      $composableBuilder(column: $table.ref, builder: (column) => column);
+
+  GeneratedColumn<String> get moduleDir =>
+      $composableBuilder(column: $table.moduleDir, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get startedAt =>
+      $composableBuilder(column: $table.startedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<String> get url =>
+      $composableBuilder(column: $table.url, builder: (column) => column);
+
+  GeneratedColumn<String> get errorReason => $composableBuilder(
+      column: $table.errorReason, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get completedAt => $composableBuilder(
+      column: $table.completedAt, builder: (column) => column);
+}
+
+class $$BackgroundJobsTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $BackgroundJobsTable,
+    BackgroundJob,
+    $$BackgroundJobsTableFilterComposer,
+    $$BackgroundJobsTableOrderingComposer,
+    $$BackgroundJobsTableAnnotationComposer,
+    $$BackgroundJobsTableCreateCompanionBuilder,
+    $$BackgroundJobsTableUpdateCompanionBuilder,
+    (
+      BackgroundJob,
+      BaseReferences<_$AppDatabase, $BackgroundJobsTable, BackgroundJob>
+    ),
+    BackgroundJob,
+    PrefetchHooks Function()> {
+  $$BackgroundJobsTableTableManager(
+      _$AppDatabase db, $BackgroundJobsTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$BackgroundJobsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$BackgroundJobsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$BackgroundJobsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> accountId = const Value.absent(),
+            Value<String> jobId = const Value.absent(),
+            Value<String> kind = const Value.absent(),
+            Value<String> repoFullName = const Value.absent(),
+            Value<String> gitProvider = const Value.absent(),
+            Value<String?> ref = const Value.absent(),
+            Value<String?> moduleDir = const Value.absent(),
+            Value<DateTime> startedAt = const Value.absent(),
+            Value<String> status = const Value.absent(),
+            Value<String?> url = const Value.absent(),
+            Value<String?> errorReason = const Value.absent(),
+            Value<DateTime?> completedAt = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              BackgroundJobsCompanion(
+            accountId: accountId,
+            jobId: jobId,
+            kind: kind,
+            repoFullName: repoFullName,
+            gitProvider: gitProvider,
+            ref: ref,
+            moduleDir: moduleDir,
+            startedAt: startedAt,
+            status: status,
+            url: url,
+            errorReason: errorReason,
+            completedAt: completedAt,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String accountId,
+            required String jobId,
+            required String kind,
+            required String repoFullName,
+            required String gitProvider,
+            Value<String?> ref = const Value.absent(),
+            Value<String?> moduleDir = const Value.absent(),
+            required DateTime startedAt,
+            Value<String> status = const Value.absent(),
+            Value<String?> url = const Value.absent(),
+            Value<String?> errorReason = const Value.absent(),
+            Value<DateTime?> completedAt = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              BackgroundJobsCompanion.insert(
+            accountId: accountId,
+            jobId: jobId,
+            kind: kind,
+            repoFullName: repoFullName,
+            gitProvider: gitProvider,
+            ref: ref,
+            moduleDir: moduleDir,
+            startedAt: startedAt,
+            status: status,
+            url: url,
+            errorReason: errorReason,
+            completedAt: completedAt,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$BackgroundJobsTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $BackgroundJobsTable,
+    BackgroundJob,
+    $$BackgroundJobsTableFilterComposer,
+    $$BackgroundJobsTableOrderingComposer,
+    $$BackgroundJobsTableAnnotationComposer,
+    $$BackgroundJobsTableCreateCompanionBuilder,
+    $$BackgroundJobsTableUpdateCompanionBuilder,
+    (
+      BackgroundJob,
+      BaseReferences<_$AppDatabase, $BackgroundJobsTable, BackgroundJob>
+    ),
+    BackgroundJob,
+    PrefetchHooks Function()>;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -7743,6 +9345,10 @@ class $AppDatabaseManager {
       $$LocalEventsTableTableManager(_db, _db.localEvents);
   $$IdeChatCacheTableTableManager get ideChatCache =>
       $$IdeChatCacheTableTableManager(_db, _db.ideChatCache);
+  $$InstalledTargetsTableTableManager get installedTargets =>
+      $$InstalledTargetsTableTableManager(_db, _db.installedTargets);
+  $$BackgroundJobsTableTableManager get backgroundJobs =>
+      $$BackgroundJobsTableTableManager(_db, _db.backgroundJobs);
 }
 
 mixin _$ConversationsDaoMixin on DatabaseAccessor<AppDatabase> {
@@ -7783,4 +9389,11 @@ mixin _$LocalConversationsDaoMixin on DatabaseAccessor<AppDatabase> {
 }
 mixin _$LocalEventsDaoMixin on DatabaseAccessor<AppDatabase> {
   $LocalEventsTable get localEvents => attachedDatabase.localEvents;
+}
+mixin _$InstalledTargetsDaoMixin on DatabaseAccessor<AppDatabase> {
+  $InstalledTargetsTable get installedTargets =>
+      attachedDatabase.installedTargets;
+}
+mixin _$BackgroundJobsDaoMixin on DatabaseAccessor<AppDatabase> {
+  $BackgroundJobsTable get backgroundJobs => attachedDatabase.backgroundJobs;
 }

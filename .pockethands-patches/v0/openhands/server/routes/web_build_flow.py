@@ -67,6 +67,27 @@ from openhands.server.routes.web_detect_flow import (
 logger = logging.getLogger(__name__)
 
 
+def _fcm_notify(job, kind: str) -> None:
+    """Best-effort terminal-state FCM. Never raises; no-op without a token.
+
+    Imports the sender LAZILY so this module still imports clean on hosts
+    without ``firebase_admin`` (unit tests). A failing POST can never block a job.
+    """
+    token = getattr(job, 'fcm_token', None)
+    if not token:
+        return
+    try:
+        from openhands.server.routes.deploy import _send_fcm_notification
+        _send_fcm_notification(
+            fcm_token=token,
+            kind=kind,
+            job_id=getattr(job, 'deploy_id', None) or getattr(job, 'build_id', ''),
+            repo_id=getattr(job, 'repo_id', '') or '',
+        )
+    except Exception as exc:  # pragma: no cover - never block a job
+        logger.warning('FCM notify failed (non-fatal) kind=%s: %s', kind, exc)
+
+
 # --------------------------------------------------------------------------
 # Deploy status + job model (PRD §3.3: clone → detect → build → publish → ready)
 # --------------------------------------------------------------------------
@@ -230,6 +251,7 @@ class WebDeployJob:
             'slug': self.slug,
             'moduleDir': self.module_dir,
             'timingsMs': dict(self.timings_ms),
+            'timings': dict(self.timings_ms),
         }
         if self.status == WebDeployStatus.READY:
             out.update(
@@ -728,6 +750,7 @@ def run_web_deploy_job(
         job.status = WebDeployStatus.READY
         emit({'stage': WebDeployStatus.READY, 'status': WebDeployStatus.READY,
               **job.to_public()})
+        _fcm_notify(job, 'deploy_done')
         return job
 
     except BuildError as exc:
@@ -738,6 +761,7 @@ def run_web_deploy_job(
         job.classified = exc.classified
         emit({'stage': WebDeployStatus.ERROR, 'status': WebDeployStatus.ERROR,
               **job.to_public()})
+        _fcm_notify(job, 'deploy_failed')
         return job
     except Exception as exc:  # pragma: no cover - defensive catch-all
         logger.exception('web deploy %s crashed', job.deploy_id)
@@ -748,6 +772,7 @@ def run_web_deploy_job(
         job.classified = None
         emit({'stage': WebDeployStatus.ERROR, 'status': WebDeployStatus.ERROR,
               **job.to_public()})
+        _fcm_notify(job, 'deploy_failed')
         return job
     finally:
         # ALWAYS delete the temp checkout (success OR failure) — PRD §3.3.

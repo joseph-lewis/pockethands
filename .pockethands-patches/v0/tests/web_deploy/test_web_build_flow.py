@@ -443,3 +443,24 @@ def test_deploy_job_to_public_keys_unchanged_for_git_push():
     pushed.trigger = 'git_push'
     pushed.actor = 'github:999'
     assert set(pushed.to_public().keys()) == set(manual.keys())
+
+
+def test_deploy_result_has_timings_key_with_non_negative_stages():
+    """E1-b: to_public() exposes snake_case `timings` key; all stage values non-negative."""
+    job = flow.WebDeployJob(
+        deploy_id='aabbccdd00112233aabbccdd',
+        status=flow.WebDeployStatus.READY,
+        repo='owner/repo',
+        git_provider='github',
+        ref='main',
+        slug='owner-repo',
+        module_dir='',
+    )
+    job.timings_ms = {'clone': 1100, 'detect': 40, 'install': 3200, 'build': 25000, 'publish': 600}
+    pub = job.to_public()
+    assert 'timings' in pub
+    timings = pub['timings']
+    assert isinstance(timings, dict)
+    for stage in ('clone', 'detect', 'install', 'build', 'publish'):
+        assert stage in timings, f'missing stage: {stage}'
+        assert timings[stage] >= 0, f'stage {stage} is negative: {timings[stage]}'

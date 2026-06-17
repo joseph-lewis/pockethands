@@ -18,7 +18,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/cache/cache_scope.dart';
 import '../../core/server/server_config.dart';
+import '../../core/widgets/timing_breakdown.dart';
+import 'background_jobs_provider.dart';
 import 'web_build_service.dart';
 
 /// What the sheet returns to its caller (the Install action) on close.
@@ -55,6 +58,7 @@ class WebBuildSheet extends ConsumerStatefulWidget {
     this.ref,
     this.moduleDir,
     this.slug,
+    this.resumeDeployId,
   });
 
   final String repo;
@@ -67,6 +71,9 @@ class WebBuildSheet extends ConsumerStatefulWidget {
   /// The suggested slug to request (the server allocates/collides as needed).
   final String? slug;
 
+  /// Existing server deploy id when re-opening a background job from the app bar.
+  final String? resumeDeployId;
+
   /// Open the sheet and resolve with the [WebDeployOutcome] (or `null` if the
   /// platform popped it without a result).
   static Future<WebDeployOutcome?> show(
@@ -76,6 +83,7 @@ class WebBuildSheet extends ConsumerStatefulWidget {
     String? ref,
     String? moduleDir,
     String? slug,
+    String? resumeDeployId,
   }) {
     return showModalBottomSheet<WebDeployOutcome>(
       context: context,
@@ -88,6 +96,7 @@ class WebBuildSheet extends ConsumerStatefulWidget {
         ref: ref,
         moduleDir: moduleDir,
         slug: slug,
+        resumeDeployId: resumeDeployId,
       ),
     );
   }
@@ -98,10 +107,17 @@ class WebBuildSheet extends ConsumerStatefulWidget {
 
 class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
   _Phase _phase = _Phase.preparing;
+  String? _deployId;
   String? _currentStage;
   final Set<String> _completedStages = <String>{};
   String? _errorMessage;
   WebDeployResult? _result;
+  late final TextEditingController _slugController;
+  Timer? _slugDebounce;
+  // ignore: unused_field
+  WebSlugCheck? _slugCheck;
+  // ignore: unused_field
+  bool _slugChecking = false;
 
   final Stopwatch _stopwatch = Stopwatch();
   Timer? _ticker;
@@ -110,16 +126,26 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
   @override
   void initState() {
     super.initState();
+    _slugController = TextEditingController(text: widget.slug ?? '');
+    _slugController.addListener(_onSlugChanged);
+    if ((widget.slug ?? '').isNotEmpty) {
+      _slugDebounce = Timer(const Duration(milliseconds: 10), _checkSlug);
+    }
     _stopwatch.start();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
       setState(() => _elapsed = _stopwatch.elapsed);
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_run()));
+    if (widget.resumeDeployId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_run()));
+    }
   }
 
   @override
   void dispose() {
+    _slugDebounce?.cancel();
+    _slugController.removeListener(_onSlugChanged);
+    _slugController.dispose();
     _ticker?.cancel();
     _stopwatch.stop();
     super.dispose();
@@ -132,30 +158,68 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
     _elapsed = _stopwatch.elapsed;
   }
 
+  void _onSlugChanged() {
+    _slugDebounce?.cancel();
+    final slug = _slugController.text.trim();
+    setState(() {
+      _slugCheck = null;
+      _slugChecking = slug.isNotEmpty;
+    });
+    if (slug.isEmpty) return;
+    _slugDebounce = Timer(const Duration(milliseconds: 300), _checkSlug);
+  }
+
+  Future<void> _checkSlug() async {
+    final slug = _slugController.text.trim();
+    if (slug.isEmpty) return;
+    final buildService = ref.read(webBuildServiceProvider);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    try {
+      final check = await buildService.checkSlug(baseUrl: baseUrl, slug: slug);
+      if (!mounted || _slugController.text.trim() != slug) return;
+      setState(() {
+        _slugCheck = check;
+        _slugChecking = false;
+      });
+    } catch (_) {
+      if (!mounted || _slugController.text.trim() != slug) return;
+      setState(() {
+        _slugCheck = const WebSlugCheck(available: false, reason: 'unreachable');
+        _slugChecking = false;
+      });
+    }
+  }
+
   Future<void> _run() async {
     final buildService = ref.read(webBuildServiceProvider);
     final baseUrl = ref.read(serverConfigProvider).baseUrl;
 
-    // 1. start the deploy ---------------------------------------------------
-    final WebDeployHandle handle;
-    try {
-      handle = await buildService.startDeploy(
-        baseUrl: baseUrl,
-        repo: widget.repo,
-        gitProvider: widget.gitProvider,
-        ref: widget.ref,
-        moduleDir: widget.moduleDir,
-        slug: widget.slug,
-      );
-    } on WebBuildException catch (e) {
-      return _fail(
-        e.isInFlight
-            ? 'You already have a deploy running. Wait for it to finish.'
-            : e.message,
-      );
+    // 1. start the deploy, or resume an existing background deploy ----------
+    final String deployId;
+    if (widget.resumeDeployId != null) {
+      deployId = widget.resumeDeployId!;
+    } else {
+      try {
+        final handle = await buildService.startDeploy(
+          baseUrl: baseUrl,
+          repo: widget.repo,
+          gitProvider: widget.gitProvider,
+          ref: widget.ref,
+          moduleDir: widget.moduleDir,
+          slug: widget.slug,
+        );
+        deployId = handle.deployId;
+      } on WebBuildException catch (e) {
+        return _fail(
+          e.isInFlight
+              ? 'You already have a deploy running. Wait for it to finish.'
+              : e.message,
+        );
+      }
     }
     if (!mounted) return;
     setState(() {
+      _deployId = deployId;
       _phase = _Phase.building;
       _currentStage = WebDeployStage.cloning;
     });
@@ -165,7 +229,7 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
     try {
       await for (final ev in buildService.streamDeploy(
         baseUrl: baseUrl,
-        deployId: handle.deployId,
+        deployId: deployId,
       )) {
         if (ev.isHeartbeat) continue;
         if (ev.isTerminal) {
@@ -175,10 +239,10 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
         _onStage(ev.stage);
       }
     } catch (e) {
-      terminal = await _safeResult(buildService, baseUrl, handle.deployId);
+      terminal = await _safeResult(buildService, baseUrl, deployId);
       if (terminal == null) return _fail('Lost the deploy connection.');
     }
-    terminal ??= await _safeResult(buildService, baseUrl, handle.deployId);
+    terminal ??= await _safeResult(buildService, baseUrl, deployId);
     if (terminal == null) return _fail('The deploy ended unexpectedly.');
     if (terminal.isError) return _failResult(terminal);
 
@@ -351,8 +415,44 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
               ],
             ),
           ),
+        if (_deployId != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                key: const ValueKey('web-run-in-background-button'),
+                icon: const Icon(Icons.cloud_sync_outlined, size: 18),
+                label: const Text('Run in background'),
+                onPressed: _runInBackground,
+              ),
+            ),
+          ),
       ],
     );
+  }
+
+  Future<void> _runInBackground() async {
+    final deployId = _deployId;
+    if (deployId == null) return;
+    final accountId = ref.read(activeAccountIdProvider);
+    if (accountId != null) {
+      await registerBackgroundJob(
+        ref,
+        accountId,
+        deployId,
+        'web_deploy',
+        widget.repo,
+        widget.gitProvider,
+        gitRef: widget.ref,
+        moduleDir: widget.moduleDir,
+      );
+    }
+    if (!mounted) return;
+    _close(const WebDeployOutcome(
+      success: false,
+      message: 'Running in background',
+    ));
   }
 
   Widget _stageIcon(String stage, ColorScheme scheme) {
@@ -395,6 +495,10 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
             style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
             overflow: TextOverflow.ellipsis,
           ),
+        if (result?.timingsMs != null && result!.timingsMs.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          TimingBreakdown(timingsMs: result.timingsMs),
+        ],
         const SizedBox(height: 16),
         Align(
           alignment: Alignment.centerRight,

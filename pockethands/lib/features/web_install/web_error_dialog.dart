@@ -16,8 +16,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../conversations/new_chat/new_chat_screen.dart';
-import '../ide_chats/continue_in_gocode.dart';
+import '../conversations/chat_screen.dart';
+import '../conversations/new_chat/new_chat_screen.dart' show NewChatHandoff;
+import '../conversations/new_chat/sandbox_warmup_controller.dart';
 import 'web_build_service.dart';
 
 /// Classified failure kinds that are GoCode infra / operator concerns
@@ -204,7 +205,7 @@ class WebBuildErrorDialog extends StatelessWidget {
           key: const ValueKey('web-send-to-ai-button'),
           onPressed: () => Navigator.of(context).pop(true),
           icon: const Icon(Icons.auto_fix_high),
-          label: const Text('Send to AI'),
+          label: const Text('Fix with AI'),
         ),
       ],
     );
@@ -239,13 +240,25 @@ void sendWebErrorToAi(
     moduleDir: moduleDir,
     result: result,
   );
-  ref.read(pendingIdeSeedProvider.notifier).state =
-      PendingIdeSeed(repoFullName: repo, seed: seed);
+  // G1: skip the launcher — go straight to ChatScreen.
+  final conversationId = generateConversationUuidV4();
+  ref
+      .read(sandboxWarmupControllerProvider(conversationId).notifier)
+      .warmUp(
+        conversationId: conversationId,
+        selectedRepository: repo,
+        gitProvider: gitProvider,
+        selectedBranch: gitRef,
+      );
   router.pushNamed(
-    NewChatScreen.routeName,
-    queryParameters: <String, String>{
-      'repo': repo,
-      'gitProvider': gitProvider,
-    },
+    ChatScreen.routeName,
+    pathParameters: {'id': conversationId},
+    extra: NewChatHandoff(
+      repository: repo,
+      gitProvider: gitProvider,
+      selectedBranch: gitRef,
+      initialMessage: seed,
+      localTitleHint: 'Fix deploy error',
+    ),
   );
 }

@@ -36,6 +36,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/connectivity/connectivity_controller.dart';
 import '../../core/server/server_config.dart';
+import '../../providers/branch_default_provider.dart';
 import '../settings/notify/notify_settings_screen.dart';
 import '../settings/notify/notify_settings_service.dart';
 import 'git_branches_service.dart';
@@ -125,8 +126,16 @@ class _ChatBranchChipState extends ConsumerState<ChatBranchChip> {
 
   String get _label {
     if (_loading) return '…';
+    // Priority: shared default → server-resolved branch → 'dev' (F2).
+    final repo = widget.repoFullName;
+    final prov = widget.gitProvider;
+    if (repo != null && repo.isNotEmpty && prov != null && prov.isNotEmpty) {
+      final repoKey = branchDefaultRepoKey(provider: prov, repoFullName: repo);
+      final saved = ref.watch(perProjectDefaultBranchProvider(repoKey));
+      if (saved != null && saved.isNotEmpty) return saved;
+    }
     final b = _branch?.trim();
-    return (b == null || b.isEmpty) ? 'current' : b;
+    return (b == null || b.isEmpty) ? 'dev' : b;
   }
 
   Future<void> _onTap() async {
@@ -179,6 +188,13 @@ class _ChatBranchChipState extends ConsumerState<ChatBranchChip> {
   Future<void> _persist(_BranchChoice choice) async {
     final clear = choice.clear || choice.branch.trim().isEmpty;
     final next = clear ? null : choice.branch.trim();
+    // Write shared default (F2) so other screens see the same selection.
+    final repo = widget.repoFullName;
+    final prov = widget.gitProvider;
+    if (repo != null && repo.isNotEmpty && prov != null && prov.isNotEmpty) {
+      final repoKey = branchDefaultRepoKey(provider: prov, repoFullName: repo);
+      ref.read(perProjectDefaultBranchProvider(repoKey).notifier).set(next);
+    }
     final diff = <String, dynamic>{
       'auto_push': <String, dynamic>{'default_branch': next},
     };
@@ -369,12 +385,24 @@ class _BranchPickerSheetState extends ConsumerState<_BranchPickerSheet> {
       _loading = true;
       _error = null;
     });
+    // The service now REQUIRES a non-empty repository + provider (F2). When this
+    // chat has no resolved repo yet, skip the call and degrade to the free-text
+    // field instead of throwing ArgumentError.
+    if (widget.repository.trim().isEmpty) {
+      if (!mounted) return;
+      setState(() {
+        _branches = const <String>[];
+        _loading = false;
+        _error = 'No repository for this chat yet — type a branch name.';
+      });
+      return;
+    }
     final service = ref.read(gitBranchesServiceProvider);
     final baseUrl = ref.read(serverConfigProvider).baseUrl;
     final result = await service.search(
       baseUrl: baseUrl,
       repository: widget.repository,
-      provider: widget.gitProvider,
+      provider: widget.gitProvider ?? 'github',
       query: _field.text,
     );
     if (!mounted) return;

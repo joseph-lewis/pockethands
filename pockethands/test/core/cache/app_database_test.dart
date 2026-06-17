@@ -19,8 +19,9 @@ void main() {
     await db.close();
   });
 
-  test('schema is at version 7 (D4.1 added ide_chat_cache)', () {
-    expect(db.schemaVersion, 7);
+  test('schema is at version 9 (v7 ide_chat_cache + v8 installed_targets + '
+      'v9 background_jobs)', () {
+    expect(db.schemaVersion, 9);
   });
 
   test('v6 offline_edit_repos table exists and round-trips a row', () async {

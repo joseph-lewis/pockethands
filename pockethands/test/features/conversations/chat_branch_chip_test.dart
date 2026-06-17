@@ -169,13 +169,15 @@ void main() {
         findsNothing);
   });
 
-  testWidgets('no branch override resolves to the "current" label',
+  testWidgets('no branch override resolves to the F2 fallback label "dev"',
       (tester) async {
+    // F2: with no shared default and no server-resolved branch, the chip falls
+    // back to the literal "dev" label (chat_branch_chip.dart `_label`).
     final notify = _FakeNotifyService()
       ..getResult = _settings(enabled: true, branch: null);
     await _pump(tester, notify: notify, branches: _FakeBranchesService());
 
-    expect(find.text('current'), findsOneWidget);
+    expect(find.text('dev'), findsOneWidget);
   });
 
   testWidgets(
@@ -228,7 +230,18 @@ void main() {
       ..getResult = _settings(enabled: true, branch: 'main');
     final branches = _FakeBranchesService()
       ..result = const GitBranchesOk(<String>['main', 'dev', 'release']);
-    await _pump(tester, notify: notify, branches: branches);
+    // F2: the branch service now REQUIRES a non-empty repository+provider, so a
+    // repo-less chip degrades to free-text. Supply a repo so the list renders.
+    await _pump(
+      tester,
+      notify: notify,
+      branches: branches,
+      chip: const ChatBranchChip(
+        conversationId: 'c1',
+        repoFullName: 'octo/app',
+        gitProvider: 'github',
+      ),
+    );
 
     await tester.tap(find.byKey(const ValueKey('chat-branch-chip')));
     await tester.pumpAndSettle();
@@ -292,7 +305,13 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('chat-branch-chip')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('chat-branch-option-dev')));
+    // F2: a repo-less chip can't list server branches (the service requires
+    // repository+provider), so the user types the branch and uses the
+    // free-text save row. This still drives the no-repo GLOBAL-default write.
+    await tester.enterText(
+        find.byKey(const ValueKey('chat-branch-search-field')), 'dev');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('chat-branch-freetext-save')));
     await tester.pumpAndSettle();
 
     expect(notify.globalPuts.single, <String, dynamic>{
@@ -373,7 +392,9 @@ void main() {
     expect(notify.globalPuts.single, <String, dynamic>{
       'auto_push': <String, dynamic>{'default_branch': null},
     });
-    expect(find.text('current'), findsOneWidget);
+    // F2: clearing the override falls back to the "dev" label (no shared
+    // default + no server-resolved branch ⇒ literal "dev").
+    expect(find.text('dev'), findsOneWidget);
   });
 
   testWidgets('branch search error shows free-text fallback; typed branch saves',

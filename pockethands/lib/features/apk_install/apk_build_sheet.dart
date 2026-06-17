@@ -21,7 +21,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/cache/cache_scope.dart';
 import '../../core/server/server_config.dart';
+import '../web_install/background_jobs_provider.dart';
 import 'apk_build_service.dart';
 import 'apk_installer.dart';
 
@@ -58,6 +60,7 @@ class ApkBuildSheet extends ConsumerStatefulWidget {
     required this.gitProvider,
     this.ref,
     this.moduleDir,
+    this.resumeBuildId,
   });
 
   final String repo;
@@ -67,6 +70,9 @@ class ApkBuildSheet extends ConsumerStatefulWidget {
   /// The chosen module dir (from the multi-app picker, or the detect default).
   final String? moduleDir;
 
+  /// Existing server build id when re-opening a background job from the app bar.
+  final String? resumeBuildId;
+
   /// Open the sheet and resolve with the [ApkInstallOutcome] (or `null` if the
   /// platform popped it without a result).
   static Future<ApkInstallOutcome?> show(
@@ -75,6 +81,7 @@ class ApkBuildSheet extends ConsumerStatefulWidget {
     required String gitProvider,
     String? ref,
     String? moduleDir,
+    String? resumeBuildId,
   }) {
     return showModalBottomSheet<ApkInstallOutcome>(
       context: context,
@@ -86,6 +93,7 @@ class ApkBuildSheet extends ConsumerStatefulWidget {
         gitProvider: gitProvider,
         ref: ref,
         moduleDir: moduleDir,
+        resumeBuildId: resumeBuildId,
       ),
     );
   }
@@ -96,6 +104,7 @@ class ApkBuildSheet extends ConsumerStatefulWidget {
 
 class _ApkBuildSheetState extends ConsumerState<ApkBuildSheet> {
   _Phase _phase = _Phase.preparing;
+  String? _buildId;
   String? _currentStage;
   final Set<String> _completedStages = <String>{};
   int _transferReceived = 0;
@@ -138,25 +147,30 @@ class _ApkBuildSheetState extends ConsumerState<ApkBuildSheet> {
     final installer = ref.read(apkInstallerProvider);
     final baseUrl = ref.read(serverConfigProvider).baseUrl;
 
-    // 1. start the build ----------------------------------------------------
+    // 1. start the build, or resume an existing background build -----------
     final String buildId;
-    try {
-      buildId = await buildService.startBuild(
-        baseUrl: baseUrl,
-        repo: widget.repo,
-        gitProvider: widget.gitProvider,
-        ref: widget.ref,
-        moduleDir: widget.moduleDir,
-      );
-    } on ApkBuildException catch (e) {
-      return _fail(
-        e.isInFlight
-            ? 'You already have a build running. Wait for it to finish.'
-            : e.message,
-      );
+    if (widget.resumeBuildId != null) {
+      buildId = widget.resumeBuildId!;
+    } else {
+      try {
+        buildId = await buildService.startBuild(
+          baseUrl: baseUrl,
+          repo: widget.repo,
+          gitProvider: widget.gitProvider,
+          ref: widget.ref,
+          moduleDir: widget.moduleDir,
+        );
+      } on ApkBuildException catch (e) {
+        return _fail(
+          e.isInFlight
+              ? 'You already have a build running. Wait for it to finish.'
+              : e.message,
+        );
+      }
     }
     if (!mounted) return;
     setState(() {
+      _buildId = buildId;
       _phase = _Phase.building;
       _currentStage = ApkBuildStage.cloning;
     });
@@ -416,8 +430,44 @@ class _ApkBuildSheetState extends ConsumerState<ApkBuildSheet> {
               ],
             ),
           ),
+        if (_buildId != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                key: const ValueKey('apk-run-in-background-button'),
+                icon: const Icon(Icons.cloud_sync_outlined, size: 18),
+                label: const Text('Run in background'),
+                onPressed: _runInBackground,
+              ),
+            ),
+          ),
       ],
     );
+  }
+
+  Future<void> _runInBackground() async {
+    final buildId = _buildId;
+    if (buildId == null) return;
+    final accountId = ref.read(activeAccountIdProvider);
+    if (accountId != null) {
+      await registerBackgroundJob(
+        ref,
+        accountId,
+        buildId,
+        'apk_build',
+        widget.repo,
+        widget.gitProvider,
+        gitRef: widget.ref,
+        moduleDir: widget.moduleDir,
+      );
+    }
+    if (!mounted) return;
+    _close(const ApkInstallOutcome(
+      success: false,
+      message: 'Running in background',
+    ));
   }
 
   Widget _stageIcon(String stage, ColorScheme scheme) {
