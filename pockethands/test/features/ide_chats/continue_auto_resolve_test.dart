@@ -1,20 +1,25 @@
-// D2.1 (PRD §3.1, §3.4): "Continue in GoCode" auto-resolves the repo and SKIPS
-// the picker when the synced chat already knows its repo
-// (canAutoResolveRepo == true AND repoLabel matches one of the user's repos).
+// UX 2026-06-17: "Continue in GoCode" AUTO-PROCEEDS. The synced chat captured
+// the git repo it ran against (repo_label + git_provider), so we resolve that
+// to one of the user's GoCode-visible repos and jump STRAIGHT into the live
+// ChatScreen (no "which project?" picker, no middle-man launcher page). The
+// transcript is pre-filled in the chat's composer (editable).
 //
-// Two paths are pinned here:
-//  (a) synced chat WITH a resolvable repo -> Continue does NOT show the picker;
-//      it navigates straight to NewChatScreen (the seeded new-chat flow).
-//  (b) synced chat whose repo can't be matched (label not among the user's
-//      repos) -> the picker STILL shows (graceful degrade) WITH a "From <repo>"
-//      hint so the user knows which repo it came from.
+// Paths pinned here:
+//  (a) synced chat with an EXACT owner/repo match -> no picker; navigates to
+//      the (stubbed) ChatScreen.
+//  (b) synced chat whose owner differs but the repo NAME uniquely matches one
+//      of the user's repos -> still auto-resolves (smart match), no picker.
+//  (c) synced chat whose repo can't be matched at all -> the picker STILL shows
+//      (graceful last-resort) with a "From <repo>" provenance hint.
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
-import 'package:pockethands/features/conversations/new_chat/new_chat_screen.dart';
+import 'package:pockethands/features/conversations/chat_screen.dart';
+import 'package:pockethands/features/conversations/composer_draft_store.dart';
+import 'package:pockethands/features/conversations/new_chat/new_app_conversation_service.dart';
 import 'package:pockethands/features/ide_chats/external_ide_chat_screen.dart';
 import 'package:pockethands/features/ide_chats/ide_chats_service.dart';
 import 'package:pockethands/features/projects/git_repositories_service.dart';
@@ -64,9 +69,12 @@ class _FakeIdeChatsService extends IdeChatsService {
   }
 }
 
-/// Repos service returning one repo per provider: `octo/<provider>-repo`.
+/// Repos service returning a configurable repo list per provider so we can pin
+/// the smart-match tiers (exact / case-insensitive / name-only).
 class _ReposService extends GitRepositoriesService {
-  _ReposService() : super(dio: Dio());
+  _ReposService(this._byProvider) : super(dio: Dio());
+
+  final Map<String, List<Repository>> _byProvider;
 
   @override
   Future<GitRepositoriesResult> search({
@@ -77,9 +85,23 @@ class _ReposService extends GitRepositoriesService {
     String? pageId,
     CancelToken? cancelToken,
   }) async {
-    return GitRepositoriesOk(<Repository>[
-      Repository(fullName: 'octo/$provider-repo', gitProvider: provider ?? ''),
-    ]);
+    return GitRepositoriesOk(_byProvider[provider] ?? const <Repository>[]);
+  }
+}
+
+/// Warmup hits this service — make it fail fast (non-retryable) so the
+/// fire-and-forget background warmup settles immediately and leaves no pending
+/// timers for `pumpAndSettle`.
+class _NoNetworkStartService extends NewAppConversationService {
+  _NoNetworkStartService() : super(dio: Dio());
+
+  @override
+  Future<StartConversationResult> start({
+    required String baseUrl,
+    required StartConversationRequest request,
+    CancelToken? cancelToken,
+  }) async {
+    return const StartConversationError('test: no network', retryable: false);
   }
 }
 
@@ -92,10 +114,12 @@ GoRouter _router(Widget ideChatScreen) {
         name: ExternalIdeChatScreen.routeName,
         builder: (c, s) => ideChatScreen,
       ),
+      // Stub ChatScreen so the direct-to-chat navigation resolves without
+      // building the real (network-dependent) chat screen.
       GoRoute(
-        path: '/new-chat',
-        name: NewChatScreen.routeName,
-        builder: (c, s) => const Scaffold(body: Text('new-chat-stub')),
+        path: '/conversations/:id',
+        name: ChatScreen.routeName,
+        builder: (c, s) => const Scaffold(body: Text('chat-stub')),
       ),
     ],
   );
@@ -104,13 +128,21 @@ GoRouter _router(Widget ideChatScreen) {
 Future<void> _pumpAndTapContinue(
   WidgetTester tester, {
   required _FakeIdeChatsService ideChats,
+  required Map<String, List<Repository>> reposByProvider,
   required List<LinkedProvider> linked,
 }) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         ideChatsServiceProvider.overrideWithValue(ideChats),
-        gitRepositoriesServiceProvider.overrideWithValue(_ReposService()),
+        gitRepositoriesServiceProvider
+            .overrideWithValue(_ReposService(reposByProvider)),
+        newAppConversationServiceProvider
+            .overrideWithValue(_NoNetworkStartService()),
+        // In-memory draft store so seeding the composer doesn't hit the
+        // shared_preferences platform channel (which has no handler in tests).
+        composerDraftStoreProvider
+            .overrideWithValue(InMemoryComposerDraftStore()),
         fakeLinkedProvidersOverride(linked),
       ],
       child: MaterialApp.router(
@@ -127,16 +159,21 @@ Future<void> _pumpAndTapContinue(
 
 void main() {
   testWidgets(
-    'resolvable synced chat -> Continue skips the picker, goes to new chat',
+    'exact owner/repo match -> Continue skips picker, goes straight to chat',
     (tester) async {
       await _pumpAndTapContinue(
         tester,
         ideChats: _FakeIdeChatsService(
-          repoLabel: 'octo/github-repo', // matches _ReposService output
+          repoLabel: 'octo/github-repo',
           gitProvider: 'github',
           synced: true,
-          branch: 'feature/x',
+          branch: 'main',
         ),
+        reposByProvider: {
+          'github': [
+            Repository(fullName: 'octo/github-repo', gitProvider: 'github'),
+          ],
+        },
         linked: const <LinkedProvider>[
           LinkedProvider(kind: 'github', username: 'octo'),
         ],
@@ -145,8 +182,37 @@ void main() {
       // The picker must NOT appear -- we auto-resolved.
       expect(find.byKey(const Key('ide_chat_continue_repo_list')), findsNothing);
       expect(find.text('Continue in which project?'), findsNothing);
-      // We navigated straight to the seeded new-chat flow.
-      expect(find.text('new-chat-stub'), findsOneWidget);
+      // We navigated straight to the live chat.
+      expect(find.text('chat-stub'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'owner differs but repo NAME uniquely matches -> still auto-resolves',
+    (tester) async {
+      await _pumpAndTapContinue(
+        tester,
+        ideChats: _FakeIdeChatsService(
+          // The synced chat ran against a different owner (org/SSO alias) but
+          // the repo name "pockethands" is unique among the user's repos.
+          repoLabel: 'some-org/pockethands',
+          gitProvider: 'github',
+          synced: true,
+          branch: 'main',
+        ),
+        reposByProvider: {
+          'github': [
+            Repository(fullName: 'joseph-lewis/pockethands', gitProvider: 'github'),
+            Repository(fullName: 'joseph-lewis/other-thing', gitProvider: 'github'),
+          ],
+        },
+        linked: const <LinkedProvider>[
+          LinkedProvider(kind: 'github', username: 'joseph-lewis'),
+        ],
+      );
+
+      expect(find.byKey(const Key('ide_chat_continue_repo_list')), findsNothing);
+      expect(find.text('chat-stub'), findsOneWidget);
     },
   );
 
@@ -160,12 +226,17 @@ void main() {
           gitProvider: 'github',
           synced: true,
         ),
+        reposByProvider: {
+          'github': [
+            Repository(fullName: 'octo/github-repo', gitProvider: 'github'),
+          ],
+        },
         linked: const <LinkedProvider>[
           LinkedProvider(kind: 'github', username: 'octo'),
         ],
       );
 
-      // Picker shows (graceful degrade) with the provenance hint.
+      // Picker shows (graceful last resort) with the provenance hint.
       expect(
           find.byKey(const Key('ide_chat_continue_repo_list')), findsOneWidget);
       expect(find.textContaining('From ghost/missing'), findsOneWidget);
@@ -173,25 +244,29 @@ void main() {
   );
 
   testWidgets(
-    'synced=false chat -> picker shows, no auto-resolve attempted',
+    'name match is AMBIGUOUS (two repos same name) -> falls back to picker',
     (tester) async {
       await _pumpAndTapContinue(
         tester,
         ideChats: _FakeIdeChatsService(
-          repoLabel: 'octo/github-repo',
+          repoLabel: 'some-org/app', // name "app" is NOT unique below
           gitProvider: 'github',
-          synced: false, // canAutoResolveRepo == false
+          synced: true,
         ),
+        reposByProvider: {
+          'github': [
+            Repository(fullName: 'owner-a/app', gitProvider: 'github'),
+            Repository(fullName: 'owner-b/app', gitProvider: 'github'),
+          ],
+        },
         linked: const <LinkedProvider>[
           LinkedProvider(kind: 'github', username: 'octo'),
         ],
       );
 
-      // Picker shows; since canAutoResolveRepo is false we never tried to match,
-      // so there is NO "From <repo>" hint.
+      // Ambiguous -> we must NOT silently pick the wrong one; show the picker.
       expect(
           find.byKey(const Key('ide_chat_continue_repo_list')), findsOneWidget);
-      expect(find.textContaining('From '), findsNothing);
     },
   );
 }

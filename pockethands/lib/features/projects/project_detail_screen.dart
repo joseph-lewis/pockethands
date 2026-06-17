@@ -34,7 +34,7 @@ import '../../core/server/server_config.dart';
 import '../apk_install/apk_build_sheet.dart';
 import '../apk_install/install_app_bar_action.dart';
 import '../conversations/chat_screen.dart';
-import '../conversations/new_chat/new_chat_screen.dart';
+import '../conversations/new_chat/open_fresh_chat.dart';
 import '../conversations/repo_identity.dart';
 import '../ide_chats/external_ide_chat_screen.dart';
 import '../ide_chats/ide_chats_service.dart';
@@ -193,13 +193,15 @@ class ProjectDetailScreen extends ConsumerWidget {
       floatingActionButton: FloatingActionButton.extended(
         key: const ValueKey('project-detail-new-chat-fab'),
         onPressed: () {
-          GoRouter.of(context).pushNamed(
-            NewChatScreen.routeName,
-            queryParameters: {
-              'repo': fullName,
-              'gitProvider': gitProvider,
-            },
-          );
+          // No middle-man "Start new chat" launcher — drop straight into the
+          // live ChatScreen (full composer: voice / photos / docs / send) with
+          // the sandbox warming in the background on the repo DEFAULT branch.
+          unawaited(openFreshChat(
+            ref: ref,
+            router: GoRouter.of(context),
+            fullName: fullName,
+            gitProvider: gitProvider,
+          ));
         },
         icon: const Icon(Icons.add),
         label: const Text('New chat'),

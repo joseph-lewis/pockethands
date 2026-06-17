@@ -4,6 +4,8 @@
 // computer"; there is NO composer — this is a continuity/view feature, not a
 // live chat (the PRD is explicit that true "resume" is out of scope).
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,11 +13,11 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/server/server_config.dart';
 import '../../services/push_notification_service.dart' show sourceLabelFor;
-import '../conversations/new_chat/new_chat_screen.dart';
+import '../conversations/new_chat/open_fresh_chat.dart';
 import '../projects/git_repositories_service.dart';
 import '../projects/repository.dart';
 import '../settings/linked_providers/linked_providers_controller.dart';
-import 'continue_in_gocode.dart';
+import 'continue_in_gocode.dart' show buildIdeSeedMessage;
 import 'ide_chats_list_screen.dart';
 import 'ide_chats_service.dart';
 
@@ -110,17 +112,19 @@ class _ExternalIdeChatScreenState extends ConsumerState<ExternalIdeChatScreen> {
     );
   }
 
-  /// Promote this read-only transcript into a live GoCode chat. Prompts the
-  /// user to pick a repo to run it against (the imported chat's `workspace_path`
-  /// is just a string from another machine — it has no repo the server can
-  /// clone), stages the transcript as a seed for [NewChatScreen] via
-  /// [pendingIdeSeedProvider], then navigates to the new-chat flow which boots a
-  /// real sandbox and lets the user edit/send. The new agent receives the full
-  /// transcript as its opening context, so it can pick up where they left off.
+  /// Promote this read-only transcript into a live GoCode chat. The synced chat
+  /// already captured the git repo it ran against, so we auto-resolve that to
+  /// one of the user's GoCode-visible repos and jump STRAIGHT into the live
+  /// [ChatScreen] (via [openFreshChat]) — no "which project?" picker, no
+  /// middle-man launcher page. The transcript is pre-filled in the (editable)
+  /// composer so the user can add voice / photos / docs and review before
+  /// sending; the agent then receives the full transcript as opening context so
+  /// it can pick up where they left off. Branch = the conversation's branch when
+  /// known, else the repo default ("main").
   ///
-  /// PRD §3.1 (D2.1): If the chat already knows its repo (canAutoResolveRepo
-  /// is true), attempts to auto-resolve it against the user's linked repos and
-  /// skips the picker. Falls back to the picker if resolution fails.
+  /// Only when the repo genuinely can't be matched to one the user can access
+  /// (private/no-access repo, a non-git folder, etc.) do we fall back to the
+  /// picker so they can choose a project explicitly.
   Future<void> _continueInGoCode(
     BuildContext context,
     IdeChatDetail detail,
@@ -129,105 +133,133 @@ class _ExternalIdeChatScreenState extends ConsumerState<ExternalIdeChatScreen> {
     // Capture the router BEFORE the await so we never touch a possibly-defunct
     // BuildContext across the async gap (analyzer-clean + correct).
     final router = GoRouter.of(context);
-    
-    Repository? repo;
-    String? hint;
-
-    // PRD §3.1 (D2.1): Try to auto-resolve if the chat knows its repo.
-    if (detail.canAutoResolveRepo && detail.repoLabel != null) {
-      repo = await _tryAutoResolveRepo(detail.repoLabel!, detail.gitProvider);
-      // If auto-resolution failed, prepare a hint for the picker.
-      if (repo == null) {
-        hint = 'From ${detail.repoLabel} — not in your GoCode repos; pick one to continue';
-      }
-    }
-
-    // If not auto-resolved, show the picker (existing behavior).
-    if (repo == null) {
-      repo = await _showRepoPicker(hint);
-      if (repo == null) return;
-    }
 
     final seed = buildIdeSeedMessage(
       sourceLabel: sourceLabel,
       messages: detail.messages,
       title: detail.title,
     );
-    // Stage the seed for the NewChatScreen for THIS repo (self-targeting
-    // one-shot — only the matching repo's NewChatScreen consumes it).
-    ref.read(pendingIdeSeedProvider.notifier).state =
-        PendingIdeSeed(repoFullName: repo.fullName, seed: seed);
 
-    router.pushNamed(
-      NewChatScreen.routeName,
-      queryParameters: {
-        'repo': repo.fullName,
-        'gitProvider': repo.gitProvider,
-        if (detail.branch != null && detail.branch!.isNotEmpty)
-          'branch': detail.branch!,
-      },
-    );
+    Repository? repo;
+
+    // UX 2026-06-17: AUTO-PROCEED. The synced chat already captured the git repo
+    // it was running against (repo_label + git_provider) at capture time, so try
+    // hard to resolve it to one of the user's GoCode-visible repos and skip the
+    // picker entirely. Only when it genuinely can't be matched (private repo the
+    // user can't see, a non-git folder, etc.) do we fall back to the picker.
+    if (detail.repoLabel != null && detail.repoLabel!.trim().isNotEmpty) {
+      repo = await _tryAutoResolveRepo(detail.repoLabel!, detail.gitProvider);
+    }
+
+    if (repo != null) {
+      // Auto-resolved — jump STRAIGHT into the live chat (no launcher page) with
+      // the transcript pre-filled in the (editable) composer so the user can add
+      // voice / photos / docs and review before sending. Branch: the branch the
+      // conversation was on when known, else the repo DEFAULT (null => "main").
+      unawaited(openFreshChat(
+        ref: ref,
+        router: router,
+        fullName: repo.fullName,
+        gitProvider: repo.gitProvider,
+        branch: detail.branch,
+        seedComposerText: seed,
+      ));
+      return;
+    }
+
+    // Genuinely couldn't match a repo the user can access — fall back to the
+    // picker so they can choose an existing project (or it'll be created on
+    // clone). Carry a "From <repo>" provenance hint.
+    final hint = (detail.repoLabel != null && detail.repoLabel!.trim().isNotEmpty)
+        ? 'From ${detail.repoLabel} — pick the project to continue in'
+        : null;
+    final picked = await _showRepoPicker(hint);
+    if (picked == null) return;
+
+    unawaited(openFreshChat(
+      ref: ref,
+      router: router,
+      fullName: picked.fullName,
+      gitProvider: picked.gitProvider,
+      branch: detail.branch,
+      seedComposerText: seed,
+    ));
   }
 
-  /// Try to auto-resolve a repo label + provider against the user's linked repos.
-  /// Returns the matching [Repository] if found, or null if no match.
-  /// Tries exact match first (owner/repo + provider), then searches by label.
-  Future<Repository?> _tryAutoResolveRepo(String repoLabel, String? gitProvider) async {
+  /// Try to auto-resolve a repo label + provider against the user's linked
+  /// repos. Returns the matching [Repository], or null if no confident match.
+  ///
+  /// Matching is intentionally SMART (UX 2026-06-17) so a synced chat almost
+  /// always auto-proceeds. We enumerate the user's full repo list (empty query
+  /// → the server's recent/cached repos, then all pages) rather than a text
+  /// search for the raw `owner/repo` string (which GitHub often fails to match
+  /// for org / collaborator repos), then match in this priority order:
+  ///   1. exact `owner/repo` (case-sensitive),
+  ///   2. exact `owner/repo` (case-insensitive),
+  ///   3. repo-NAME only (the part after `/`, case-insensitive) — handles the
+  ///      common case where the owner differs (fork / org rename / SSO alias)
+  ///      but it's clearly the same project, AND only when that name is
+  ///      UNAMBIGUOUS (exactly one repo with that name) so we never silently
+  ///      pick the wrong one.
+  Future<Repository?> _tryAutoResolveRepo(
+    String repoLabel,
+    String? gitProvider,
+  ) async {
     final baseUrl = ref.read(serverConfigProvider).baseUrl;
-    
-    // Determine which providers are linked. linkedProvidersControllerProvider is
-    // async — await its .future so we get the resolved list (reading it
-    // synchronously can catch it mid-load and yield an empty list, which would
-    // wrongly skip auto-resolution and fall back to the picker).
-    final linkedProviders = (await ref.read(linkedProvidersControllerProvider.future))
-        .map((p) => p.kind)
-        .toList();
 
+    // Linked providers — await .future so we get the resolved list (a sync read
+    // can catch it mid-load and yield an empty list, wrongly skipping resolve).
+    final linkedProviders =
+        (await ref.read(linkedProvidersControllerProvider.future))
+            .map((p) => p.kind)
+            .toList();
     if (linkedProviders.isEmpty) return null;
 
-    // If the chat specified a git provider, try that first.
-    if (gitProvider != null && linkedProviders.contains(gitProvider)) {
-      final result = await ref.read(
-        gitRepositoriesSearchProvider(
-          GitRepositoriesQuery(
-            baseUrl: baseUrl,
-            query: repoLabel,
-            provider: gitProvider,
-          ),
-        ).future,
-      );
-      final matching = _findRepoByLabel(result, repoLabel);
-      if (matching != null) return matching;
-    }
+    // Search the chat's own provider first (if linked), then the rest. Use an
+    // EMPTY query so we get the user's repo list (server recent/cached + paged)
+    // and match locally — far more reliable than a remote text search for the
+    // full `owner/repo` string. We call the SERVICE directly (not the cached
+    // `gitRepositoriesSearchProvider`) so resolution is deterministic and not
+    // gated by the connectivity/cache layer.
+    final ordered = <String>[
+      if (gitProvider != null && linkedProviders.contains(gitProvider))
+        gitProvider,
+      ...linkedProviders.where((p) => p != gitProvider),
+    ];
 
-    // Fall back to searching all linked providers.
-    for (final provider in linkedProviders) {
-      if (provider == gitProvider) continue; // Already tried
-      final result = await ref.read(
-        gitRepositoriesSearchProvider(
-          GitRepositoriesQuery(
-            baseUrl: baseUrl,
-            query: repoLabel,
-            provider: provider,
-          ),
-        ).future,
-      );
-      final matching = _findRepoByLabel(result, repoLabel);
-      if (matching != null) return matching;
+    final service = ref.read(gitRepositoriesServiceProvider);
+    final all = <Repository>[];
+    for (final provider in ordered) {
+      final result = await service.search(baseUrl: baseUrl, provider: provider);
+      if (result is GitRepositoriesOk) all.addAll(result.items);
     }
+    if (all.isEmpty) return null;
+
+    final wanted = repoLabel.trim();
+    final wantedLower = wanted.toLowerCase();
+
+    // 1. Exact (case-sensitive).
+    for (final r in all) {
+      if (r.fullName == wanted) return r;
+    }
+    // 2. Exact (case-insensitive).
+    for (final r in all) {
+      if (r.fullName.toLowerCase() == wantedLower) return r;
+    }
+    // 3. Repo-name-only, but ONLY when unambiguous.
+    final wantedName = wanted.contains('/')
+        ? wanted.split('/').last.toLowerCase()
+        : wantedLower;
+    final nameMatches = all
+        .where((r) =>
+            (r.fullName.contains('/')
+                ? r.fullName.split('/').last.toLowerCase()
+                : r.fullName.toLowerCase()) ==
+            wantedName)
+        .toList();
+    if (nameMatches.length == 1) return nameMatches.first;
 
     return null;
-  }
-
-  /// Find a repository by label (owner/repo) in a list result.
-  Repository? _findRepoByLabel(GitRepositoriesResult result, String repoLabel) {
-    if (result is! GitRepositoriesOk) return null;
-    // Exact match: fullName == repoLabel
-    try {
-      return result.items.firstWhere((r) => r.fullName == repoLabel);
-    } catch (e) {
-      return null;
-    }
   }
 
   /// Show the manual repo picker bottom sheet. The [mounted] check sits
