@@ -635,6 +635,25 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
       state = state.copyWith(bootstrapping: false);
       return;
     }
+    // D2.2 reopen-fix: re-establish the per-conversation local-model selection
+    // from the persisted `local_conversations.modelId`. Without this, reopening
+    // a local chat from the recents list leaves [selectedModelProfileProvider]
+    // null, so the NEXT send would route through [resolveChatLane] to the SERVER
+    // lane instead of on-device — i.e. an existing local chat silently stops
+    // being local after a reopen. The selection survives in drift (only local
+    // choices persist, per [persistLocalModelId]); we lift it back into the
+    // session provider so the local lane "resumes exactly like it was left".
+    final localId = LocalChatRepository.ensureLocalId(conversationId);
+    final convRow = await _ref
+        .read(localConversationsDaoProvider)
+        .getById(scope, localId);
+    final restored = localProfileFromPersistedModelId(convRow?.modelId);
+    if (!_disposed &&
+        restored != null &&
+        _ref.read(selectedModelProfileProvider(conversationId)) == null) {
+      _ref.read(selectedModelProfileProvider(conversationId).notifier).state =
+          restored;
+    }
     final rows = await _ref
         .read(localChatRepositoryProvider)
         .hydrate(scope, conversationId);

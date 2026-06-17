@@ -142,6 +142,26 @@ final localHomeConversationsProvider =
 final selectedModelProfileProvider =
     StateProvider.family<LlmProfile?, String>((ref, conversationId) => null);
 
+/// Build the [LlmProfile] that re-selects an on-device model from a persisted
+/// `local_conversations.modelId`, or `null` when there's nothing to restore.
+///
+/// Used by the chat screen's local-chat hydrate-on-reopen path: a reopened
+/// local chat must re-establish [selectedModelProfileProvider] from its stored
+/// model id, otherwise the next send routes to the SERVER lane (the in-session
+/// selection is gone). Pure so it's unit-testable without booting the screen.
+/// Returns `null` for a null/blank id (a chat that never picked a local model
+/// stays on the server lane, byte-for-byte unchanged).
+LlmProfile? localProfileFromPersistedModelId(String? modelId) {
+  final id = modelId?.trim();
+  if (id == null || id.isEmpty) return null;
+  return LlmProfile(
+    name: id,
+    model: id,
+    kind: ProfileKind.local,
+    localModelId: id,
+  );
+}
+
 /// Persist the selected local model id to `local_conversations.modelId` for
 /// [conversationId]. Idempotent — safe to call on every local-model switch.
 ///
