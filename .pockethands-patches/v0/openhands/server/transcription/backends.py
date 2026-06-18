@@ -50,8 +50,42 @@ class TranscriptionBackend(ABC):
         ...
 
 
+# Groq's (and OpenAI's) Whisper endpoint decides the audio container by the
+# *filename extension* of the multipart part — NOT by the Content-Type. A part
+# named ``clip`` with no extension is rejected with HTTP 400 "file must be one
+# of the following types: [flac mp3 mp4 mpeg mpga m4a ogg opus wav webm]", which
+# the router then surfaces as a 502 "Transcription backend unavailable". So we
+# MUST give the part a name whose extension is in that allow-list. We derive the
+# extension from the incoming MIME (the Flutter recorder sends ``audio/aac`` for
+# its AAC-in-MP4/``.m4a`` clips, ``audio/ogg; codecs=opus`` on Android, etc.).
+#
+# Mapping notes:
+#   - ``audio/aac`` → ``.m4a``  (the recorder's container is MP4/M4A; raw "aac"
+#     is NOT in Groq's allow-list, but ``m4a`` is and decodes the same bytes).
+#   - opus/ogg → ``.ogg`` ; wav → ``.wav`` ; mp3/mpeg → ``.mp3`` ; webm → ``.webm``;
+#     mp4/m4a → ``.m4a`` ; flac → ``.flac``.
+#   - Unknown/missing MIME falls back to ``.m4a`` (the iOS-default container the
+#     recorder produces), so a malformed header never breaks an otherwise-valid
+#     upload.
+def _extension_for(mime: str | None) -> str:
+    m = (mime or '').lower()
+    if 'opus' in m or 'ogg' in m:
+        return 'ogg'
+    if 'wav' in m:
+        return 'wav'
+    if 'flac' in m:
+        return 'flac'
+    if 'webm' in m:
+        return 'webm'
+    if 'mp3' in m or 'mpeg' in m or 'mpga' in m:
+        return 'mp3'
+    # aac / mp4 / m4a / unknown → the recorder's default MP4/M4A container.
+    return 'm4a'
+
+
 def _multipart_files(audio: bytes, mime: str | None) -> dict:
-    return {'file': ('clip', audio, mime or 'application/octet-stream')}
+    filename = f'clip.{_extension_for(mime)}'
+    return {'file': (filename, audio, mime or 'application/octet-stream')}
 
 
 async def _post_openai_compatible(

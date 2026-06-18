@@ -131,6 +131,67 @@ class LocalChatRepository {
     }
   }
 
+  /// Append a user ask + model answer as ONE atomic unit (drift transaction), so
+  /// a failure persisting the assistant turn can never leave the user turn
+  /// half-written — which would let a UI retry append the same user message
+  /// twice (Sentinel locm1412). Both events get sequential `seq`s starting at
+  /// [userSeq]; the conversation `updatedAt` is bumped once. [conversationId] is
+  /// normalized to a `local:` id.
+  Future<void> appendUserAndAssistantTurn({
+    required String accountId,
+    required String conversationId,
+    required int userSeq,
+    required String userContent,
+    required String assistantContent,
+  }) async {
+    final localId = ensureLocalId(conversationId);
+    final now = _now();
+    // Distinct, stable event ids per turn. eventId is part of the PK, so the two
+    // turns MUST differ (otherwise the assistant turn would overwrite the user
+    // turn via insertOnConflictUpdate). Derived from the ms-epoch [userSeq] +
+    // role so a retry of the SAME logical turn is idempotent rather than a
+    // duplicate (Sentinel locm1412).
+    await _events.attachedDatabase.transaction(() async {
+      await _events.upsert(
+        LocalEventsCompanion.insert(
+          accountId: accountId,
+          conversationId: localId,
+          eventId: 'u$userSeq',
+          seq: userSeq,
+          role: 'user',
+          content: userContent,
+          createdAt: Value(now),
+        ),
+      );
+      await _events.upsert(
+        LocalEventsCompanion.insert(
+          accountId: accountId,
+          conversationId: localId,
+          eventId: 'a${userSeq + 1}',
+          seq: userSeq + 1,
+          role: 'assistant',
+          content: assistantContent,
+          createdAt: Value(now),
+        ),
+      );
+      final conv = await _conversations.getById(accountId, localId);
+      if (conv != null) {
+        await _conversations.upsert(
+          LocalConversationsCompanion.insert(
+            accountId: accountId,
+            id: localId,
+            repoKey: Value(conv.repoKey),
+            title: Value(conv.title),
+            modelId: Value(conv.modelId),
+            rawJson: Value(conv.rawJson),
+            createdAt: Value(conv.createdAt),
+            updatedAt: Value(now),
+          ),
+        );
+      }
+    });
+  }
+
   /// The local chat list for [accountId], most-recently-updated first.
   Future<List<LocalConversation>> listConversations(String accountId) =>
       _conversations.getForAccount(accountId);

@@ -101,6 +101,56 @@ void main() {
       expect(conv.updatedAt.isAfter(conv.createdAt), isTrue);
     });
 
+    test('appendUserAndAssistantTurn persists BOTH turns atomically + distinct',
+        () async {
+      // 2026-06-18 local-lane fix: the chat screen persists a user ask + model
+      // answer via one atomic call. Prove both land with DISTINCT event ids (so
+      // the assistant turn can't overwrite the user turn via the shared PK) and
+      // hydrate in seq order.
+      final id = await repo.startConversation(
+        accountId: accountA,
+        id: 'pair',
+        title: 'Pair',
+        modelId: 'gemma-3-4b-it',
+      );
+      final seq = DateTime.utc(2026, 1, 1).millisecondsSinceEpoch;
+      await repo.appendUserAndAssistantTurn(
+        accountId: accountA,
+        conversationId: id,
+        userSeq: seq,
+        userContent: 'this is a test',
+        assistantContent: 'on-device reply',
+      );
+
+      final transcript = await repo.hydrate(accountA, id);
+      expect(transcript.length, 2);
+      expect(transcript.map((e) => e.eventId).toSet().length, 2,
+          reason: 'user + assistant must have distinct event ids');
+      expect(transcript.first.role, 'user');
+      expect(transcript.first.content, 'this is a test');
+      expect(transcript.last.role, 'assistant');
+      expect(transcript.last.content, 'on-device reply');
+    });
+
+    test('appendUserAndAssistantTurn retry of same turn is idempotent', () async {
+      // Re-running the SAME logical turn (same userSeq) must NOT duplicate rows —
+      // the derived event ids collide on the PK so the second call upserts in
+      // place rather than appending a third/fourth row (Sentinel locm1412).
+      final id = await repo.startConversation(accountId: accountA, id: 'retry');
+      final seq = 1700000000000;
+      for (var i = 0; i < 2; i++) {
+        await repo.appendUserAndAssistantTurn(
+          accountId: accountA,
+          conversationId: id,
+          userSeq: seq,
+          userContent: 'q',
+          assistantContent: 'a',
+        );
+      }
+      final transcript = await repo.hydrate(accountA, id);
+      expect(transcript.length, 2, reason: 'no duplicate turns after retry');
+    });
+
     test('listConversations is most-recently-updated first', () async {
       await repo.startConversation(accountId: accountA, id: 'old');
       await repo.startConversation(accountId: accountA, id: 'new');

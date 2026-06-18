@@ -36,14 +36,24 @@ class LlamaCppInferenceEngine implements LocalInferenceEngine {
     this.modelPath,
     bool localModelEnabled = false,
     int contextTokens = 2048,
+    int maxOutputTokens = _defaultMaxOutputTokens,
     ModelToolSupport modelToolSupport = ModelToolSupport.weak,
     bool Function()? isSupportedPlatform,
     FCllama? Function()? bindingFactory,
   })  : _localModelEnabled = localModelEnabled,
         _contextTokens = contextTokens,
+        _maxOutputTokens = maxOutputTokens,
         _modelToolSupport = modelToolSupport,
         _isSupportedPlatform = isSupportedPlatform ?? _defaultPlatformSupported,
         _bindingFactory = bindingFactory ?? FCllama.instance;
+
+  /// Default hard cap on tokens generated per turn. Passing `nPredict: -1`
+  /// (unlimited) to llama.cpp lets a chatty/looping small model generate until
+  /// it exhausts the context — on a multi-GB 4B model that reads as a hang on
+  /// phone hardware. A bounded budget keeps a single answer responsive; the
+  /// model can still be asked a follow-up for more. 512 tokens ≈ a few solid
+  /// paragraphs, which is plenty for the read-only ASK lane.
+  static const int _defaultMaxOutputTokens = 512;
 
   /// The on-device GGUF this engine generates with. `null` until a local model
   /// is selected; [generateReply] requires it to be set (an engine bound to a
@@ -52,6 +62,7 @@ class LlamaCppInferenceEngine implements LocalInferenceEngine {
 
   final bool _localModelEnabled;
   final int _contextTokens;
+  final int _maxOutputTokens;
   final ModelToolSupport _modelToolSupport;
   final bool Function() _isSupportedPlatform;
   final FCllama? Function() _bindingFactory;
@@ -130,7 +141,9 @@ class LlamaCppInferenceEngine implements LocalInferenceEngine {
     final res = await binding.completion(
       contextId,
       prompt: prompt,
-      nPredict: -1,
+      // Bounded generation — NEVER -1 (unlimited). See [_defaultMaxOutputTokens]:
+      // an unbounded budget on a small/looping model reads as a hang on-device.
+      nPredict: _maxOutputTokens,
     );
 
     // T-L5b1 delivers the load + plain-text generation plumbing. Mapping the
@@ -141,8 +154,9 @@ class LlamaCppInferenceEngine implements LocalInferenceEngine {
     return EngineReply.answer(_textOf(res));
   }
 
-  /// Release the cached native context (call when the bound chat closes).
-  /// Idempotent and host-safe (no-op until a context was actually loaded).
+  /// Release the cached native context (call when the bound chat closes, or in
+  /// the per-turn `finally` in chat_screen). Idempotent and host-safe (no-op
+  /// until a context was actually loaded).
   Future<void> dispose() async {
     final contextId = _contextId;
     if (contextId == null) return;

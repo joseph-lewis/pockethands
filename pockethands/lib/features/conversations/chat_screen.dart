@@ -55,9 +55,14 @@ import '../../core/connectivity/connectivity_controller.dart';
 import 'package:path_provider/path_provider.dart';
 import '../local_models/chat_routing.dart';
 import '../local_models/local_ask_agent.dart';
+import '../local_models/llama_cpp_inference_engine.dart'
+    show LlamaCppInferenceEngine;
+import '../local_models/local_inference_engine.dart'
+    show LocalEngineUnavailable, LocalInferenceEngine;
 import '../local_models/local_chat_providers.dart';
 import '../local_models/local_chat_repository.dart';
 import '../local_models/local_model_enabled_provider.dart';
+import '../local_models/offline_files_policy.dart' show OfflineFilesPolicy;
 import '../local_models/model_manager_service.dart';
 import '../local_models/read_only_tools.dart';
 import 'profiles_service.dart';
@@ -672,6 +677,12 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
       bootstrapping: false,
     );
   }
+
+  /// Public re-hydrate hook for the local lane: re-reads the on-device
+  /// transcript from drift after a local turn is persisted (see
+  /// `_ChatScreenState._sendLocalTurn`). Distinct from [refresh], which polls
+  /// the SERVER — a local chat has no server transcript.
+  Future<void> reloadLocal() => _hydrateLocal();
 
   /// Map a stored local-chat role string (`user`/`assistant`/`tool`/…) onto a
   /// [MessageRole] for rendering. Unknown roles (e.g. `tool` traces) fall
@@ -2402,6 +2413,119 @@ class _RalphDraftingBubble extends StatelessWidget {
   }
 }
 
+/// A controlled local-lane failure carrying a user-facing [message]. Used so
+/// `_sendLocalTurn` can short-circuit (e.g. empty/cap-stopped answer) through
+/// the same SnackBar+restore failure path as engine/timeout errors.
+class _LocalTurnException implements Exception {
+  const _LocalTurnException(this.message);
+  final String message;
+  @override
+  String toString() => 'LocalTurnException: $message';
+}
+
+/// Inline "On-device model is replying…" indicator shown above the composer
+/// while a local-lane ASK turn is generating (2026-06-18 UX ask). Mirrors the
+/// [_RalphDraftingBubble] treatment but with an animated three-dot "typing"
+/// pulse so a slower on-device answer never looks frozen. Removed the instant
+/// the answer is persisted (or the turn fails / times out).
+class _LocalThinkingBubble extends StatelessWidget {
+  const _LocalThinkingBubble();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      liveRegion: true,
+      label: 'On-device model is replying',
+      child: Padding(
+      key: const ValueKey('local-thinking-bubble'),
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text('🟢 ', style: TextStyle(color: scheme.onSurfaceVariant)),
+              const _TypingDots(),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  'On-device model is replying…',
+                  style: TextStyle(color: scheme.onSurfaceVariant),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      ),
+    );
+  }
+}
+
+/// A small three-dot "typing" animation (each dot fades in/out on a staggered
+/// loop). Pure-Flutter, no package; self-contained so it can be reused by any
+/// "the assistant is composing a reply" affordance.
+class _TypingDots extends StatefulWidget {
+  const _TypingDots();
+
+  @override
+  State<_TypingDots> createState() => _TypingDotsState();
+}
+
+class _TypingDotsState extends State<_TypingDots>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1200),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.onSurfaceVariant;
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: List<Widget>.generate(3, (i) {
+            // Stagger each dot by 1/3 of the cycle, fading 0.3 → 1.0 → 0.3.
+            final phase = (_controller.value - i * 0.2) % 1.0;
+            final t = phase < 0.5 ? phase * 2 : (1 - phase) * 2;
+            final opacity = 0.3 + 0.7 * t.clamp(0.0, 1.0);
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 1.5),
+              child: Opacity(
+                opacity: opacity,
+                child: Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: color,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+            );
+          }),
+        );
+      },
+    );
+  }
+}
+
 /// Per-conversation soft bias toward plain chat (PRD §3.4). Set to `true` once
 /// the user taps "Just chat" on an [AutopilotSuggestionChip] for a conversation;
 /// while set, the router downgrades a borderline `autopilotSuggest` verdict to a
@@ -2449,6 +2573,13 @@ class _ComposerState extends ConsumerState<Composer> {
   /// True while a Ralph-mode `synthesize` round-trip is in flight. Drives the
   /// inline "Drafting a plan…" bubble above the composer (PRD §3.2 step 2).
   bool _drafting = false;
+
+  /// True while an on-device (local-lane) ASK turn is generating. Drives the
+  /// inline "On-device model is replying…" typing indicator above the composer
+  /// so a local answer (which can take a few seconds to load + generate) never
+  /// looks frozen. Cleared when the answer is persisted, the turn errors, or it
+  /// hits the wall-clock cap.
+  bool _localThinking = false;
 
   /// True while the Stage-2 auto-routing classifier round-trip is in flight
   /// (PRD §3.1 / R3). Drives the subtle send-affordance spinner so a send that
@@ -2597,7 +2728,21 @@ class _ComposerState extends ConsumerState<Composer> {
     }
   }
 
+  /// Hard ceiling for one on-device ASK turn (engine load + generation). The
+  /// agent itself caps iterations/elapsed, but that check only fires BETWEEN
+  /// engine round-trips — it can't interrupt a single native `completion()`
+  /// that wedges (e.g. a big model still mmap-loading). This outer timeout
+  /// guarantees the UI never hangs forever: we surface a friendly error and
+  /// restore the composer instead of leaving the message greyed indefinitely.
+  static const Duration _localTurnTimeout = Duration(seconds: 90);
+
   /// D3.1: Run a local-lane turn via [LocalAskAgent] and persist both turns.
+  ///
+  /// UX (2026-06-18): shows the user's message at full opacity immediately,
+  /// drives the inline "On-device model is replying…" typing indicator while
+  /// the engine generates, bounds the whole turn with [_localTurnTimeout], and
+  /// surfaces any failure as a SnackBar + restored composer text instead of a
+  /// silent forever-grey bubble.
   Future<void> _sendLocalTurn(String text, LlmProfile profile) async {
     if (!mounted) return;
     final accountId = ref.read(cacheScopeProvider);
@@ -2607,67 +2752,185 @@ class _ComposerState extends ConsumerState<Composer> {
     if (modelId == null) return; // no local model id — bail
     final conversationId = widget.conversationId;
 
-    // Resolve repoKey from the conversation's persisted metadata.
-    final repo = ref.read(localChatRepositoryProvider);
-    final localId = LocalChatRepository.ensureLocalId(conversationId);
-    final dao = ref.read(localConversationsDaoProvider);
-    final conv = await dao.getById(accountId, localId);
-    final repoKey = conv?.repoKey ?? conversationId;
+    final chatNotifier = ref.read(
+      chatEventsControllerProvider(conversationId).notifier,
+    );
 
-    // Build the offline root path (must exist before ReadOnlyToolRegistry ctor).
-    final appSupport = await getApplicationSupportDirectory();
-    final rootPath = '${appSupport.path}/offline/$accountId/$repoKey';
-    await Directory(rootPath).create(recursive: true);
+    // Optimistically show the user's message + clear the composer NOW, so the
+    // local lane feels as instant as the server lane (the user bubble is added
+    // before we touch the engine). We DON'T arm the optimistic-timeout/Failed
+    // affordance here — the local lane reconciles via the drift re-hydrate
+    // below, not a server echo.
+    final optimisticId = chatNotifier.addOptimisticUserMessage(text);
+    _textController.clear();
+    ref
+        .read(composerControllerProvider(conversationId).notifier)
+        .updateText('');
+    unawaited(ref.read(composerDraftStoreProvider).clear(_draftKey));
+    setState(() => _localThinking = true);
 
-    // Construct the engine host-safely (returns unavailable off device) via the
-    // injectable builder so tests can supply a scripted engine — the default
-    // builder yields the real native-backed LlamaCppInferenceEngine.
-    final manager = await ref.read(modelManagerServiceProvider.future);
+    // Tracks whether BOTH turns were durably persisted, so a later UI-only
+    // failure (e.g. reloadLocal throwing) is NOT misreported as a failed LLM
+    // turn and the user's text is NOT restored (which would let a retry append
+    // the same user turn twice). Sentinel s7ad/cx2q.
+    var persisted = false;
+    // Engine handle hoisted so the `finally` can always release the native
+    // llama.cpp context — `Future.timeout` does NOT cancel the in-flight native
+    // completion, so without dispose() a timed-out turn would leak a multi-GB
+    // context. Sentinel m175/iztw.
+    LocalInferenceEngine? engine;
+
+    try {
+      // Resolve repoKey from the conversation's persisted metadata.
+      final repo = ref.read(localChatRepositoryProvider);
+      final localId = LocalChatRepository.ensureLocalId(conversationId);
+      final dao = ref.read(localConversationsDaoProvider);
+      final conv = await dao.getById(accountId, localId);
+      final repoKey = conv?.repoKey ?? conversationId;
+
+      // Build the offline root path via the SAME canonical policy the offline
+      // file writer uses (OfflineFilesPolicy.offlineRootPath), which sanitizes
+      // both segments into one safe path each — so the reader's root always
+      // matches the writer's, and a malformed repoKey can't `..`-escape the
+      // per-account base (Sentinel pmmd3muy).
+      final appSupport = await getApplicationSupportDirectory();
+      final rootPath = OfflineFilesPolicy.offlineRootPath(
+        appSupportPath: appSupport.path,
+        accountId: accountId,
+        repoKey: repoKey,
+      );
+      await Directory(rootPath).create(recursive: true);
+
+      // Construct the engine host-safely (returns unavailable off device) via
+      // the injectable builder so tests can supply a scripted engine — the
+      // default builder yields the real native-backed LlamaCppInferenceEngine.
+      final manager = await ref.read(modelManagerServiceProvider.future);
+      if (!mounted) {
+        // The composer unmounted mid-turn. The controller can outlive the
+        // widget, so reconcile its state here rather than leaving a stuck
+        // optimistic bubble + thinking flag (Sentinel prb4). `finally` still
+        // disposes the (not-yet-built) engine harmlessly.
+        chatNotifier.removeOptimistic(optimisticId);
+        return;
+      }
+      final buildEngine = ref.read(localInferenceEngineBuilderProvider);
+      engine = buildEngine(
+        modelPath: manager.ggufFileFor(modelId).path,
+      );
+
+      // Run the agent under a hard wall-clock cap (see [_localTurnTimeout]).
+      final tools = ReadOnlyToolRegistry(rootPath);
+      final agent = LocalAskAgent(engine: engine, tools: tools);
+      final result =
+          await agent.ask(repoKey, text).timeout(_localTurnTimeout);
+
+      final answer = result.answer.trim();
+      if (answer.isEmpty) {
+        // A cap (iteration / time budget) stopped the loop before an answer, or
+        // the model returned nothing usable. Tell the user instead of silently
+        // persisting a blank assistant turn.
+        throw const _LocalTurnException(
+          'The on-device model didn\'t return an answer. Try a shorter '
+          'question or a smaller model.',
+        );
+      }
+
+      // Ensure the local conversation row exists before appending turns (D3.3).
+      // For a NEW local chat the row is absent; startConversation is an
+      // idempotent upsert that creates it (preserving createdAt on reopen).
+      await repo.startConversation(
+        accountId: accountId,
+        id: conversationId,
+        repoKey: repoKey,
+        modelId: modelId,
+      );
+
+      // Persist user + assistant turns ATOMICALLY (single drift transaction) so
+      // a failure can never leave the user turn half-written — which would let a
+      // retry append the same user message twice (Sentinel locm1412). Only after
+      // it completes is [persisted] set, so any throw takes the error path with
+      // nothing half-written.
+      final userSeq = DateTime.now().millisecondsSinceEpoch;
+      await repo.appendUserAndAssistantTurn(
+        accountId: accountId,
+        conversationId: conversationId,
+        userSeq: userSeq,
+        userContent: text,
+        assistantContent: answer,
+      );
+      persisted = true;
+    } on TimeoutException {
+      _failLocalTurn(
+        chatNotifier,
+        optimisticId,
+        text,
+        'The on-device model took too long to respond. It may be too large '
+        'for this device — try a smaller model.',
+      );
+    } on LocalEngineUnavailable catch (e) {
+      _failLocalTurn(chatNotifier, optimisticId, text, e.message);
+    } on _LocalTurnException catch (e) {
+      _failLocalTurn(chatNotifier, optimisticId, text, e.message);
+    } catch (e) {
+      _failLocalTurn(
+        chatNotifier,
+        optimisticId,
+        text,
+        'On-device reply failed: $e',
+      );
+    } finally {
+      // Always release the native context, even on timeout (the abandoned
+      // native completion can't be cancelled, but freeing the context stops it
+      // accumulating across sends). Only the concrete native engine holds a
+      // context worth freeing; scripted/unavailable engines are no-ops. Swallow
+      // dispose errors — cleanup must never mask the turn's real outcome.
+      if (engine is LlamaCppInferenceEngine) {
+        try {
+          await engine.dispose();
+        } catch (_) {}
+      }
+    }
+
+    if (!persisted) return; // a catch branch already handled the failure UX.
     if (!mounted) return;
-    final buildEngine = ref.read(localInferenceEngineBuilderProvider);
-    final engine = buildEngine(
-      modelPath: manager.ggufFileFor(modelId).path,
-    );
+    // Success: drop the optimistic bubble and re-hydrate from drift so the
+    // persisted user + assistant turns render (the local lane's source of
+    // truth). reloadLocal lives OUTSIDE the try so a UI-refresh failure here is
+    // never misreported as a failed LLM turn (Sentinel cx2q).
+    chatNotifier.removeOptimistic(optimisticId);
+    setState(() => _localThinking = false);
+    try {
+      await chatNotifier.reloadLocal();
+    } catch (_) {
+      // The turn IS persisted; a transient reload failure self-heals on the
+      // next hydrate (e.g. reopening the chat). Don't restore composer text.
+    }
+  }
 
-    // Run the agent.
-    final tools = ReadOnlyToolRegistry(rootPath);
-    final agent = LocalAskAgent(engine: engine, tools: tools);
-    final result = await agent.ask(repoKey, text);
-
-    // Ensure the local conversation row exists before appending turns (D3.3).
-    // For a NEW local chat the row is absent, so appendTurn would persist
-    // events with no parent metadata (missing repoKey/modelId, invisible in the
-    // chat list). startConversation is an idempotent upsert: it creates the row
-    // for a new chat and preserves createdAt for an existing one.
-    await repo.startConversation(
-      accountId: accountId,
-      id: conversationId,
-      repoKey: repoKey,
-      modelId: modelId,
-    );
-
-    // Persist user and assistant turns.
-    final now = DateTime.now();
-    final userSeq = now.millisecondsSinceEpoch;
-    // The repository mints UUIDs internally via its _uuid field.
-    await repo.appendTurn(
-      accountId: accountId,
-      conversationId: conversationId,
-      eventId: '',  // The repository will mint a UUID.
-      seq: userSeq,
-      role: 'user',
-      content: text,
-    );
-    await repo.appendTurn(
-      accountId: accountId,
-      conversationId: conversationId,
-      eventId: '',  // The repository will mint a UUID.
-      seq: userSeq + 1,
-      role: 'assistant',
-      content: result.answer,
-    );
-
-    if (mounted) setState(() {});
+  /// Shared local-lane failure path: clear the thinking state, remove the
+  /// optimistic bubble, restore the user's text into the composer (so nothing
+  /// is lost), and surface a SnackBar.
+  void _failLocalTurn(
+    ChatEventsController chatNotifier,
+    String optimisticId,
+    String text,
+    String message,
+  ) {
+    // ALWAYS reconcile the controller first — it can outlive the widget, so the
+    // optimistic bubble must be removed even when the composer has unmounted
+    // mid-generation (Sentinel rpczl041). Only the widget-bound UX
+    // (setState/composer/SnackBar) is gated on `mounted`.
+    chatNotifier.removeOptimistic(optimisticId);
+    if (!mounted) return;
+    setState(() => _localThinking = false);
+    // Restore the composer text so the user can retry/edit.
+    _textController.text = text;
+    ref
+        .read(composerControllerProvider(widget.conversationId).notifier)
+        .updateText(text);
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   /// Runs the §3 hybrid auto-router for [message] and returns the resolved
@@ -3326,6 +3589,8 @@ class _ComposerState extends ConsumerState<Composer> {
             // PRD §3.2 step 2 — inline "Drafting a plan…" indicator while a
             // Ralph-mode synthesize round-trip is in flight.
             if (_drafting) const _RalphDraftingBubble(),
+            // 2026-06-18: on-device (local-lane) reply-in-progress indicator.
+            if (_localThinking) const _LocalThinkingBubble(),
             // PRD §3.4 — inline suggestion chip for the borderline auto-route
             // (`autopilotSuggest`). Held above the composer until the user taps
             // "Run on Autopilot" or "Just chat".
