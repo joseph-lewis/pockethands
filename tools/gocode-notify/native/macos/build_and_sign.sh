@@ -83,6 +83,16 @@ if [ -f "$ASSETS_DIR/gocode-icon.png" ]; then
     || echo "    (icon conversion skipped — app is name-branded only)"
 fi
 
+# Brand notification sound: UNNotificationSound(named:) resolves a file from the
+# app bundle's Contents/Resources. Ship the SAME chime the phone push uses so the
+# computer banner sounds identical. The file is `gocodechime.caf` (PCM Int16) and
+# the helper references it by base name WITHOUT the extension (an Apple
+# requirement). Best-effort: if missing, the helper falls back to the default.
+if [ -f "$ASSETS_DIR/gocodechime.caf" ]; then
+  cp "$ASSETS_DIR/gocodechime.caf" "$APP_BUNDLE/Contents/Resources/gocodechime.caf" \
+    || echo "    (brand sound copy skipped — banner uses the default sound)"
+fi
+
 # ── 3. Developer-ID-sign with the Hardened Runtime ───────────────────────────
 if [ "${SKIP_SIGN:-0}" = "1" ]; then
   echo "==> SKIP_SIGN=1 — leaving the bundle UNSIGNED (smoke build only)."

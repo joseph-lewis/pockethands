@@ -8,6 +8,10 @@
 		<data>
 		GbhU1RfeSzs8A7x841vrx8S9NpM=
 		</data>
+		<key>Resources/gocodechime.caf</key>
+		<data>
+		SDZ8imBpH6RxFu4bY6v7z/lR3AE=
+		</data>
 	</dict>
 	<key>files2</key>
 	<dict>
@@ -16,6 +20,13 @@
 			<key>hash2</key>
 			<data>
 			80/V6KfdsY5g+nVZNtqimRwukW+CXDnk+bV0NlYa75w=
+			</data>
+		</dict>
+		<key>Resources/gocodechime.caf</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			l6vi4c8XtFvpGbej45ku/0CP9/B2vPF7hNoUSCQ1kPQ=
 			</data>
 		</dict>
 	</dict>

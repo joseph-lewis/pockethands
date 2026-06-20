@@ -219,7 +219,28 @@ case "notify":
     let content = UNMutableNotificationContent()
     content.title = title
     content.body = body
-    if wantSound { content.sound = .default }
+    if wantSound {
+        // Prefer the BRAND sound (the same chime the phone push uses) so the
+        // computer banner sounds identical to the phone. The file ships in the
+        // bundle's Contents/Resources as `gocodechime.caf`; UNNotificationSound
+        // resolves a bundled sound BY NAME WITHOUT THE EXTENSION (an Apple
+        // requirement — passing "name.caf" fails to resolve and silently falls
+        // back to the default). We verify the file is present first and fall
+        // back to the system default if it's missing (older bundle / copy fail)
+        // so the banner is never silent.
+        //
+        // NOTE: the resource is named `gocodechime` (not `gocode_notify`)
+        // deliberately — macOS caches a FAILED sound-name lookup, so after any
+        // build where the sound didn't resolve, the OS will keep playing default
+        // for that name until reboot. A fresh resource name sidesteps the stale
+        // negative cache.
+        let brandSoundBase = "gocodechime"
+        if Bundle.main.url(forResource: brandSoundBase, withExtension: "caf") != nil {
+            content.sound = UNNotificationSound(named: UNNotificationSoundName(brandSoundBase))
+        } else {
+            content.sound = .default
+        }
+    }
     // Carry the optional click target so a click re-opens the IDE/project.
     var userInfo: [String: Any] = [:]
     if let clickApp = flags["click-app"], !clickApp.isEmpty { userInfo["clickApp"] = clickApp }
