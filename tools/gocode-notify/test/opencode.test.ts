@@ -20,6 +20,7 @@ import {
   OPENCODE_RUNTIME_NAME,
   OPENCODE_MCP_ENTRY,
   OPENCODE_STOP_COMMAND,
+  OPENCODE_ASK_COMMAND,
   MCP_SERVER_NAME,
 } from "../src/opencode.js";
 import { defaultConfigWriter, setup } from "../src/setup.js";
@@ -400,6 +401,83 @@ test("generated plugin loads as a module and its handler tolerates every event w
     { type: "session.status", properties: {} }, // missing status → no fire
     null, // defensive: a null event must not crash the handler
     {}, // defensive: an event with no type
+  ];
+  for (const event of nonFiringEvents) {
+    await assert.doesNotReject(async () => plugin.event({ event }));
+  }
+});
+
+// ── QUESTION detection: permission.asked / permission.updated → awaiting_input ──
+//
+// OpenCode (unlike Cursor) genuinely exposes a "the agent needs the user" signal
+// via permission events. The plugin must map those to a `awaiting_input` ping so
+// a real question surfaces as a QUESTION, not a misleading `finished`.
+
+test("OPENCODE_ASK_COMMAND fires the QUESTION kind via npx @latest, fire-and-forget", () => {
+  assert.match(OPENCODE_ASK_COMMAND, /--kind awaiting_input/, "fires the question kind");
+  assert.match(OPENCODE_ASK_COMMAND, /--source opencode/);
+  assert.match(OPENCODE_ASK_COMMAND, /Agent needs you/, "uses the standard question title");
+  assert.match(
+    OPENCODE_ASK_COMMAND,
+    /^npx -y @trygocode\/notify@latest send --kind awaiting_input --source opencode/,
+    "question command must call the CLI via npx @latest, not a bare binary",
+  );
+  assert.match(OPENCODE_ASK_COMMAND, /\|\| true/, "question command is fire-and-forget");
+  assert.ok(
+    !/(^|\s)gocode-notify\s/.test(OPENCODE_ASK_COMMAND),
+    "question command must not invoke a bare gocode-notify binary",
+  );
+  // Distinct dedupe-key so the question ping never collides with the idle ping.
+  assert.match(OPENCODE_ASK_COMMAND, /--dedupe-key opencode-permission/);
+});
+
+test("generated plugin fires the ASK command ONLY on permission.asked (the asking edge)", async () => {
+  const home = await tempHome();
+  const pluginFile = await opencodePluginPath(undefined, home);
+  await writeOpenCodeConfig(opencodeRuntime, home);
+  const plugin = await fs.readFile(pluginFile, "utf8");
+  // It must FIRE on permission.asked (the moment the agent raises a request).
+  assert.match(plugin, /event\.type === "permission\.asked"/, "plugin fires on permission.asked");
+  // It must NOT fire on permission.updated / permission.replied — those also fire
+  // AFTER the user answers and would re-ping a resolved question (Sentinel finding
+  // trca5kuh: false post-answer 'Agent needs you'). We assert there is no
+  // event-type CHECK for them (the names may still appear in explanatory comments).
+  assert.ok(
+    !/event\.type\s*===\s*["']permission\.updated["']/.test(plugin),
+    "plugin must NOT have an event-type check for permission.updated (fires after the user answers)",
+  );
+  assert.ok(
+    !/event\.type\s*===\s*["']permission\.replied["']/.test(plugin),
+    "plugin must NOT have an event-type check for permission.replied (post-answer)",
+  );
+  // The command is embedded via JSON.stringify (it contains quotes around the
+  // title), so the verbatim string is the JSON-encoded form.
+  assert.ok(
+    plugin.includes(JSON.stringify(OPENCODE_ASK_COMMAND)),
+    "plugin shells out to the awaiting_input question command",
+  );
+  // Question events use a SEPARATE per-session debounce so a permission request
+  // is not suppressed by a recent end-of-turn ping (different event class).
+  assert.match(plugin, /lastAskedAt/, "plugin tracks question events separately from idle");
+});
+
+test("generated plugin handler tolerates NON-firing permission events without throwing", async () => {
+  const home = await tempHome();
+  const pluginFile = await opencodePluginPath(undefined, home);
+  await writeOpenCodeConfig(opencodeRuntime, home);
+  const url = `${pathToFileURL(pluginFile).href}?t=${Date.now()}-${Math.random()}`;
+  const mod: any = await import(url);
+  const plugin = await mod.GocodeNotify();
+  // We deliberately drive ONLY events the handler does NOT fire on, so the test
+  // never spawns a live `npx … send` notification. `permission.updated` /
+  // `permission.replied` / `permission.created` are NOT in our fire set (only
+  // `permission.asked` is); the FIRING path is proven by the string-level
+  // assertions above (command + debounce wiring), matching how the end-of-turn
+  // firing decision is covered by opencodeStatusIsIdle rather than a live spawn.
+  const nonFiringEvents = [
+    { type: "permission.updated", properties: { sessionID: "p0" } },
+    { type: "permission.replied", properties: { sessionID: "p1" } },
+    { type: "permission.created", properties: { sessionID: "p2" } },
   ];
   for (const event of nonFiringEvents) {
     await assert.doesNotReject(async () => plugin.event({ event }));

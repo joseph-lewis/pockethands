@@ -195,12 +195,67 @@ test("doctor: cursor-stop check fails when hooks.json absent", async () => {
   assert.equal(check.fixCmd, "gocode-notify setup");
 });
 
-test("doctor: cursor-stop check passes when hook is present", async () => {
+test("doctor: cursor-stop check passes when hook is present (top-level stop schema)", async () => {
   const home = await tempHome();
   await writeCursorStopHook(home);
   const report = await gatherDoctor({ home, fetchImpl: okFetch(), pathEnv: "" });
   const check = report.checks.find((c) => c.key === "hook:cursor-stop")!;
   assert.equal(check.ok, true);
+  assert.equal(check.fixCmd, undefined);
+});
+
+test("doctor: cursor-stop check passes with the REAL nested { hooks: { stop } } schema", async () => {
+  // Regression for the 2026-06-20 false-negative: Cursor's actual hooks.json
+  // nests events under a top-level `hooks` key, but the doctor used to read
+  // `cursorHooks.stop` at the top level → reported "hook not found" even when
+  // the hook was correctly installed. This writes the real nested shape.
+  const home = await tempHome();
+  const cursorDir = path.join(home, ".cursor");
+  await fs.mkdir(cursorDir, { recursive: true });
+  const hooks = {
+    version: 1,
+    hooks: {
+      stop: [
+        { command: "./hooks/goal-stop.sh", loop_limit: 100 },
+        {
+          command:
+            "npx -y @trygocode/notify@latest on-stop --source cursor --dedupe-key cursor-stop || true",
+        },
+      ],
+    },
+  };
+  await fs.writeFile(path.join(cursorDir, "hooks.json"), JSON.stringify(hooks));
+
+  const report = await gatherDoctor({ home, fetchImpl: okFetch(), pathEnv: "" });
+  const check = report.checks.find((c) => c.key === "hook:cursor-stop")!;
+  assert.equal(check.ok, true, "nested hooks.stop schema must be detected");
+  assert.equal(check.fixCmd, undefined);
+});
+
+test("doctor: cursor-stop check passes with a MIXED config (top-level stop + nested hooks)", async () => {
+  // Mixed config: a nested `hooks` object exists for OTHER events, but the
+  // notify stop hook lives at the top-level `stop`. The detector must scan
+  // BOTH locations so this isn't a false negative.
+  const home = await tempHome();
+  const cursorDir = path.join(home, ".cursor");
+  await fs.mkdir(cursorDir, { recursive: true });
+  const hooks = {
+    version: 1,
+    hooks: {
+      sessionStart: [{ command: "./hooks/goal-session-start.sh" }],
+    },
+    stop: [
+      {
+        command:
+          "npx -y @trygocode/notify@latest on-stop --source cursor --dedupe-key cursor-stop || true",
+      },
+    ],
+  };
+  await fs.writeFile(path.join(cursorDir, "hooks.json"), JSON.stringify(hooks));
+
+  const report = await gatherDoctor({ home, fetchImpl: okFetch(), pathEnv: "" });
+  const check = report.checks.find((c) => c.key === "hook:cursor-stop")!;
+  assert.equal(check.ok, true, "top-level stop must be detected even with a nested hooks object");
   assert.equal(check.fixCmd, undefined);
 });
 

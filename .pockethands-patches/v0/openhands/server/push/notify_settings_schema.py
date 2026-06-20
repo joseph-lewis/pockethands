@@ -103,6 +103,14 @@ def default_settings() -> dict[str, Any]:
             "command": None,
             "max_diff_bytes": 61440,
         },
+        # Branded native desktop banners on the dev machine (GOCODE_NOTIFY_DESKTOP
+        # PRD §3). ON by default: installing the CLI opts the computer into local
+        # banners, controlled by the SAME server-synced blob as the phone push so
+        # a toggle on the app or terminal flips it everywhere.
+        "desktop": {
+            "enabled": True,
+            "sound": True,
+        },
     }
 
 
@@ -226,6 +234,19 @@ def _validate_commit_message(value: Any) -> dict[str, Any]:
     return out
 
 
+def _validate_desktop(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise NotifySettingsError(f"desktop must be an object, got {type(value).__name__}")
+    allowed = ("enabled", "sound")
+    _reject_unknown(value, allowed, "desktop")
+    out: dict[str, Any] = {}
+    if "enabled" in value:
+        out["enabled"] = _check_bool(value["enabled"], "desktop.enabled")
+    if "sound" in value:
+        out["sound"] = _check_bool(value["sound"], "desktop.sound")
+    return out
+
+
 # Top-level key → validator. ``version`` is validated inline (must equal the
 # supported version when supplied) because it is a scalar, not a sub-object.
 _TOP_VALIDATORS = {
@@ -233,6 +254,7 @@ _TOP_VALIDATORS = {
     "quiet_hours": _validate_quiet_hours,
     "auto_push": _validate_auto_push,
     "commit_message": _validate_commit_message,
+    "desktop": _validate_desktop,
 }
 _TOP_KEYS = ("version", "min_duration_seconds") + tuple(_TOP_VALIDATORS)
 

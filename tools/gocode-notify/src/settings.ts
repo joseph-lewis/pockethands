@@ -55,6 +55,20 @@ export interface CommitMessageSettings {
   max_diff_bytes?: number;
 }
 
+/**
+ * Branded native desktop-notification prefs (GOCODE_NOTIFY_DESKTOP PRD §3).
+ * ON by default: when the package is installed it should ping the computer too,
+ * controlled by the SAME server-synced settings as the phone push so a toggle on
+ * the app or the terminal flips it everywhere. `enabled:false` silences the
+ * local banner without touching the phone push.
+ */
+export interface DesktopSettings {
+  /** Master switch for local desktop banners. ON by default (PRD §3). */
+  enabled?: boolean;
+  /** Play the system notification sound with the banner. ON by default. */
+  sound?: boolean;
+}
+
 /** The full Notify settings blob (PRD §3.4). Every field optional → partial-friendly. */
 export interface NotifySettings {
   version?: number;
@@ -64,6 +78,7 @@ export interface NotifySettings {
   quiet_hours?: QuietHoursSettings;
   auto_push?: AutoPushSettings;
   commit_message?: CommitMessageSettings;
+  desktop?: DesktopSettings;
   [key: string]: unknown;
 }
 
@@ -99,6 +114,12 @@ export const DEFAULT_NOTIFY_SETTINGS: NotifySettings = {
     mode: "auto",
     command: null,
     max_diff_bytes: 61440,
+  },
+  // Branded desktop banners ON by default (PRD §3): installing the package opts
+  // you into computer notifications; flip `desktop.enabled false` to silence.
+  desktop: {
+    enabled: true,
+    sound: true,
   },
 };
 
@@ -145,6 +166,9 @@ export const KEY_SPECS: Readonly<Record<string, KeySpec>> = {
   "commit_message.mode": { kind: "enum", enumValues: ["auto", "ai", "deterministic"] },
   "commit_message.command": { kind: "string_or_null" },
   "commit_message.max_diff_bytes": { kind: "int_pos" },
+  // Branded desktop banners (GOCODE_NOTIFY_DESKTOP PRD §3) — ON by default.
+  "desktop.enabled": { kind: "boolean" },
+  "desktop.sound": { kind: "boolean" },
 };
 
 /** Sorted list of every valid `config set` key — for help text + error messages. */

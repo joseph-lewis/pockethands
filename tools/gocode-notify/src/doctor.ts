@@ -244,15 +244,35 @@ export async function gatherDoctor(opts: DoctorOptions = {}): Promise<DoctorRepo
   // ── 3c. Cursor stop hook ───────────────────────────────────────────────
   const cursorHooksPath = path.join(home, ".cursor", "hooks.json");
   const cursorHooks = await readJsonFile(cursorHooksPath);
-  // Pass the stop array directly (not wrapped in an object) so extractCommands
-  // can find the {command: ...} entries inside it.
-  const cursorStopValue =
-    cursorHooks &&
-    typeof cursorHooks === "object" &&
-    "stop" in (cursorHooks as object)
-      ? (cursorHooks as Record<string, unknown>).stop
+  // Cursor's hooks.json nests the events under a top-level `hooks` key:
+  //   { "version": 1, "hooks": { "stop": [ { "command": ... } ] } }
+  // Older/loose configs put `stop` at the top level. Scan `stop` from BOTH
+  // locations (combining their commands) so the doctor doesn't false-negative
+  // on the real nested schema — that bug made it report "hook not found" even
+  // when the hook was correctly installed (2026-06-20) — AND so a mixed config
+  // carrying a top-level `stop` is still detected even when a nested `hooks`
+  // object exists for other events.
+  const cursorRoot =
+    cursorHooks && typeof cursorHooks === "object"
+      ? (cursorHooks as Record<string, unknown>)
       : null;
-  const cursorStopEntries = flattenHookCommands(cursorStopValue);
+  const cursorNestedHooks =
+    cursorRoot &&
+    "hooks" in cursorRoot &&
+    cursorRoot.hooks &&
+    typeof cursorRoot.hooks === "object"
+      ? (cursorRoot.hooks as Record<string, unknown>)
+      : null;
+  const cursorStopEntries = [
+    // Nested `hooks.stop` (current Cursor schema).
+    ...(cursorNestedHooks && "stop" in cursorNestedHooks
+      ? flattenHookCommands(cursorNestedHooks.stop)
+      : []),
+    // Top-level `stop` (older/loose schema).
+    ...(cursorRoot && "stop" in cursorRoot
+      ? flattenHookCommands(cursorRoot.stop)
+      : []),
+  ];
   const cursorStopInstalled = cursorStopEntries.some((c) => c.includes(CURSOR_HOOK_TOKEN));
 
   checks.push({

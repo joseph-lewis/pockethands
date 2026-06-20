@@ -8,14 +8,20 @@
 //                           "command": ["npx","-y","@trygocode/notify","mcp"],
 //                           "enabled": true }
 //      `command` is a single ARRAY (binary + args), plus `type` + `enabled`.
-//   2. WRITE a `session.idle` plugin to `<config-dir>/plugin/gocode-notify.js`.
-//      OpenCode has NO stop-hook command array; instead a plugin subscribes to
-//      the `session.idle` event (the OpenCode equivalent of Cursor `stop` /
-//      Claude `Stop`) and fires the SHARED `on-stop` dispatcher:
-//        gocode-notify on-stop --source opencode --dedupe-key opencode-idle || true
-//      The child is detached + unref'd and errors are swallowed (`|| true`), so a
-//      notification/push failure can never block the session — exactly one ping
-//      per idle, in lockstep with Claude/Cursor (same `on-stop` dispatcher).
+//   2. WRITE an event plugin to `<config-dir>/plugin/gocode-notify.js` that
+//      subscribes to TWO event classes:
+//        a) END-OF-TURN — `session.idle` (legacy) + `session.status` (modern),
+//           the OpenCode equivalent of Cursor `stop` / Claude `Stop`. Fires the
+//           SHARED `on-stop` dispatcher → a `finished` ping.
+//        b) QUESTION — `permission.asked` (the "asking now" edge), the OpenCode
+//           equivalent of Claude's `Notification` hook. Fires a plain
+//           `awaiting_input` ping ("Agent needs you") so a real question shows as
+//           a QUESTION, not a misleading `finished`. (Cursor has NO such event;
+//           OpenCode genuinely exposes it via permission events. We do NOT listen
+//           to permission.updated/replied — those also fire after the user
+//           answers and would re-ping a resolved question.)
+//      Each child is detached + unref'd and errors are swallowed (`|| true`), so a
+//      notification/push failure can never block the session.
 //
 // The on-demand rule/skill (Claude SKILL.md / Cursor rule) is SKIPPED for
 // OpenCode: OpenCode has no auto-loaded standalone per-file rule mechanism (the
@@ -82,6 +88,23 @@ export const OPENCODE_MCP_ENTRY = {
 // `@latest` makes the hook always fetch the newest publish so users self-update.
 export const OPENCODE_STOP_COMMAND =
   "npx -y @trygocode/notify@latest on-stop --source opencode --dedupe-key opencode-idle || true";
+
+/**
+ * The shell command the plugin fires when OpenCode raises a PERMISSION request —
+ * the OpenCode equivalent of "the agent needs the user" (Claude's `Notification`
+ * hook / the Cursor AskQuestion hook). Unlike Cursor, OpenCode genuinely exposes
+ * this signal: the `permission.asked` event fires the instant the agent pauses to
+ * ask the user to approve/answer something. We map it to a plain `awaiting_input`
+ * ping ("Agent needs you") — the SAME kind Claude Code fires — so a real question
+ * surfaces as a QUESTION notification, not a misleading `finished`. (We listen to
+ * `permission.asked` ONLY, never `permission.updated`/`permission.replied`, which
+ * also fire AFTER the user answers and would re-ping a resolved question.)
+ *
+ * Ends in `|| true` so a failed push can never block the session; carries a
+ * distinct `--dedupe-key` so it coalesces with itself but not with the idle ping.
+ */
+export const OPENCODE_ASK_COMMAND =
+  'npx -y @trygocode/notify@latest send --kind awaiting_input --source opencode --title "Agent needs you" --dedupe-key opencode-permission || true';
 
 /**
  * Substrings that together identify our plugin file as OURS. Used to keep
@@ -173,13 +196,15 @@ import { spawn } from "node:child_process";
 // Per-session last-fire timestamps so idle+status for the SAME turn coalesce.
 const lastFiredAt = new Map();
 const DEDUPE_MS = 4000;
+// Separate per-session debounce for permission/question events so a rapid burst
+// of permission.asked events for one prompt coalesces into a single ping, while
+// staying INDEPENDENT of the end-of-turn debounce (a question must not be
+// suppressed by a recent finished ping — different event class).
+const lastAskedAt = new Map();
 
-function fire() {
+function fire(command) {
   try {
-    const child = spawn(
-      ${JSON.stringify(OPENCODE_STOP_COMMAND)},
-      { shell: true, detached: true, stdio: "ignore" },
-    );
+    const child = spawn(command, { shell: true, detached: true, stdio: "ignore" });
     child.unref();
   } catch {
     // never block the session on a notification failure
@@ -211,13 +236,39 @@ function maybeFire(sessionID) {
   const prev = lastFiredAt.get(key) ?? 0;
   if (now - prev < DEDUPE_MS) return; // coalesce idle+status for one turn
   lastFiredAt.set(key, now);
-  fire();
+  fire(${JSON.stringify(OPENCODE_STOP_COMMAND)});
+}
+
+// The agent paused to ask the user (permission.asked). Fire an "Agent needs
+// you" question ping. Debounced separately from the end-of-turn ping so a burst
+// of asks for one prompt coalesces into one.
+function maybeAsk(sessionID) {
+  const key = sessionID || "_";
+  const now = Date.now();
+  const prev = lastAskedAt.get(key) ?? 0;
+  if (now - prev < DEDUPE_MS) return;
+  lastAskedAt.set(key, now);
+  fire(${JSON.stringify(OPENCODE_ASK_COMMAND)});
 }
 
 export const GocodeNotify = async () => ({
   event: async ({ event }) => {
     if (!event) return;
     const props = event.properties ?? {};
+    // QUESTION signal — the agent is waiting on the user (OpenCode's real
+    // "needs you" event; Cursor has no equivalent). Fired BEFORE the idle/status
+    // checks so a permission request is never misread as a plain end-of-turn.
+    //
+    // We listen ONLY to \`permission.asked\` — the moment the agent RAISES a
+    // request. We deliberately do NOT listen to \`permission.updated\` /
+    // \`permission.replied\`: those are state transitions that ALSO fire AFTER the
+    // user answers, which would re-emit "Agent needs you" once the question is
+    // already resolved — exactly the false-notification class this fix exists to
+    // avoid. \`permission.asked\` is the unambiguous "asking now" edge.
+    if (event.type === "permission.asked") {
+      maybeAsk(props.sessionID);
+      return;
+    }
     if (event.type === "session.idle") {
       maybeFire(props.sessionID);
       return;
@@ -372,7 +423,7 @@ export async function writeOpenCodeConfig(
       runtime: name,
       written,
       skipped: false,
-      detail: "merged mcp.gocode-notify entry; wrote session.idle plugin (rule skipped — OpenCode has no standalone rule file)",
+      detail: "merged mcp.gocode-notify entry; wrote end-of-turn + permission(question) plugin (rule skipped — OpenCode has no standalone rule file)",
     };
   } catch (err) {
     return {

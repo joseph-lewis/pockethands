@@ -67,6 +67,34 @@ def test_default_settings_matches_schema_shape():
         "command": None,
         "max_diff_bytes": 61440,
     }
+    # Branded desktop banners ON by default (GOCODE_NOTIFY_DESKTOP PRD §3).
+    assert d["desktop"] == {
+        "enabled": True,
+        "sound": True,
+    }
+
+
+def test_desktop_partial_diff_validates():
+    out = validate_settings({"desktop": {"enabled": False}})
+    assert out == {"desktop": {"enabled": False}}
+
+
+def test_desktop_rejects_unknown_nested_key():
+    import pytest
+
+    from openhands.server.push.notify_settings_schema import NotifySettingsError
+
+    with pytest.raises(NotifySettingsError):
+        validate_settings({"desktop": {"bogus": True}})
+
+
+def test_desktop_rejects_non_bool():
+    import pytest
+
+    from openhands.server.push.notify_settings_schema import NotifySettingsError
+
+    with pytest.raises(NotifySettingsError):
+        validate_settings({"desktop": {"enabled": "yes"}})
 
 
 def test_default_settings_returns_fresh_copy_each_call():
@@ -338,6 +366,7 @@ def test_canonicalize_fills_full_blob_from_partial():
         "quiet_hours",
         "auto_push",
         "commit_message",
+        "desktop",
     }
     assert out["auto_push"]["enabled"] is True
     assert out["auto_push"]["remote"] == "origin"  # default carried through

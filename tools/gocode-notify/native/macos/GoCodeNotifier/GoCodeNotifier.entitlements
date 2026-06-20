@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Developer ID (outside the Mac App Store) helpers are NOT sandboxed: the
+       helper shells out to `/usr/bin/open` to focus the user's IDE on a banner
+       click, which the App Sandbox would block. We do enable the Hardened Runtime
+       at sign time (a notarization prerequisite) without restrictive entitlements,
+       since this tiny helper neither injects code nor needs special exceptions. -->
+  <key>com.apple.security.app-sandbox</key>
+  <false/>
+</dict>
+</plist>

@@ -230,10 +230,21 @@ test("cmdSend flushes the queued outbox on a later successful send", async (t) =
   assert.equal(exit, 0);
   assert.deepEqual(await listOutbox(home), [], "backlog flushed once the server is reachable");
 
-  // Requests observed: the failed loop_halted, the new finished, the flushed loop_halted.
-  assert.equal(srv.requests.length, 3);
+  // Requests observed (with transient-failure retry, 2026-06-20):
+  //   • the first loop_halted send retries to maxAttempts (3 × 500) before it
+  //     gives up and queues — so 3 `loop_halted` hits, not 1.
+  //   • then the new `finished` send succeeds first try (1 hit).
+  //   • then the queued `loop_halted` is flushed, succeeding first try (1 hit).
+  // → 5 total, in this order.
+  assert.equal(srv.requests.length, 5);
   const kinds = srv.requests.map((r) => JSON.parse(r.body).kind);
-  assert.deepEqual(kinds, ["loop_halted", "finished", "loop_halted"]);
+  assert.deepEqual(kinds, [
+    "loop_halted",
+    "loop_halted",
+    "loop_halted",
+    "finished",
+    "loop_halted",
+  ]);
 });
 
 test("cmdSend honors --server over the credentials server", async (t) => {

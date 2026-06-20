@@ -86,8 +86,27 @@ export interface SendResult {
   error?: string;
 }
 
-/** Default request timeout (PRD §4.4: 5s hard cap). */
-export const DEFAULT_TIMEOUT_MS = 5000;
+/**
+ * Default PER-ATTEMPT request timeout. Bumped 5s → 12s (2026-06-20): a cold
+ * self-hosted OpenHands server reached over Tailscale routinely takes 5-8s to
+ * answer its first request after idle, so the old 5s cap silently dropped real
+ * `finished` / `awaiting_input` pushes (observed in `notify.log`:
+ * "timeout after 5000ms"). 12s comfortably clears a cold-start round-trip while
+ * still being a hard cap so a wedged server can never hang a hook's turn.
+ */
+export const DEFAULT_TIMEOUT_MS = 12000;
+
+/**
+ * How many times to ATTEMPT a send before giving up (1 = no retry). A single
+ * cold-start timeout or transient network blip used to mean the user got no
+ * notification at all; we now retry transient failures (timeout / network /
+ * 5xx) with a short backoff so a slow-but-reachable server still delivers.
+ * A 4xx (auth / bad request) is permanent and is NOT retried.
+ */
+export const DEFAULT_MAX_ATTEMPTS = 3;
+
+/** Backoff (ms) applied BEFORE attempt N (index 0 = before the 2nd attempt). */
+export const RETRY_BACKOFF_MS: readonly number[] = [500, 1500];
 
 /** Rotate `notify.log` once it grows past this (keeps one `.1` backup). */
 export const MAX_LOG_BYTES = 256 * 1024;
@@ -101,8 +120,19 @@ export interface SendOptions extends PathOpts {
   server?: string;
   /** Injectable fetch (defaults to the global). Lets tests stub the network. */
   fetchImpl?: typeof fetch;
-  /** Timeout override in ms (defaults to {@link DEFAULT_TIMEOUT_MS}). */
+  /** Per-attempt timeout override in ms (defaults to {@link DEFAULT_TIMEOUT_MS}). */
   timeoutMs?: number;
+  /**
+   * Max send attempts before giving up (defaults to {@link DEFAULT_MAX_ATTEMPTS}).
+   * `1` disables retry. Only transient failures (timeout / network / 5xx) are
+   * retried; a 4xx is permanent and stops immediately.
+   */
+  maxAttempts?: number;
+  /**
+   * Injectable sleep (ms) for the inter-attempt backoff. Defaults to a real
+   * `setTimeout`-based delay; tests pass a no-op so the retry path is fast.
+   */
+  sleepImpl?: (ms: number) => Promise<void>;
   /** Timestamp source for log lines (defaults to ISO now). Eases test asserts. */
   timestamp?: () => string;
 }
@@ -165,13 +195,44 @@ async function failure(reason: string, opts: SendOptions, extra: Partial<SendRes
   return { ok: false, error: reason, ...extra };
 }
 
+/** Real backoff sleep (cancellable-free; the caller never aborts a backoff). */
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /**
- * Send one push to `/notify/send`. Resolves (never rejects) to a
- * {@link SendResult}; callers may treat ANY result as "exit 0".
+ * Outcome of ONE send attempt, distinguishing PERMANENT failures (4xx — stop
+ * retrying) from TRANSIENT ones (timeout / network / 5xx — worth a retry).
+ */
+interface AttemptOutcome {
+  result: SendResult;
+  /** True when this failure is worth retrying (timeout / network / 5xx). */
+  retriable: boolean;
+}
+
+/**
+ * Send one push to `/notify/send`, retrying transient failures with a short
+ * backoff. Resolves (never rejects) to a {@link SendResult}; callers may treat
+ * ANY result as "exit 0".
+ *
+ * Retry policy (2026-06-20): a single cold-start timeout or transient network
+ * blip used to drop the user's notification entirely. We now attempt up to
+ * {@link DEFAULT_MAX_ATTEMPTS} times, backing off per {@link RETRY_BACKOFF_MS}
+ * between attempts. A 4xx (auth / bad-request) is PERMANENT and stops the loop
+ * immediately — retrying it would just burn the hook's time budget. Every
+ * attempt's failure is logged so `notify.log` shows the full retry trail.
  */
 export async function send(payload: SendPayload, opts: SendOptions = {}): Promise<SendResult> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
+  // Coerce defensively: a NaN (e.g. a failed CLI numeric parse) must not make
+  // `Math.max(1, NaN) === NaN` skip the loop and then throw on `last!.result`.
+  const rawAttempts = opts.maxAttempts;
+  const maxAttempts =
+    typeof rawAttempts === "number" && Number.isFinite(rawAttempts)
+      ? Math.max(1, Math.floor(rawAttempts))
+      : DEFAULT_MAX_ATTEMPTS;
+  const sleep = opts.sleepImpl ?? defaultSleep;
 
   let creds;
   try {
@@ -185,40 +246,81 @@ export async function send(payload: SendPayload, opts: SendOptions = {}): Promis
 
   const server = normalizeServer(opts.server ?? creds.server ?? builtinDefaultServer());
   const url = `${server}/api/v1/notify/send`;
+  const apiKey = creds.api_key;
+  const body = JSON.stringify(buildBody(payload));
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetchImpl(url, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${creds.api_key}`,
-      },
-      body: JSON.stringify(buildBody(payload)),
-      signal: controller.signal,
-    });
-
-    if (!res.ok) {
-      return failure(`server responded ${res.status} for kind=${payload.kind}`, opts, {
-        status: res.status,
-      });
-    }
-
-    let sent: number | undefined;
+  /** One attempt — resolves to an {@link AttemptOutcome}, never throws. */
+  const attempt = async (): Promise<AttemptOutcome> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const json = (await res.json()) as { sent?: unknown };
-      if (typeof json?.sent === "number") sent = json.sent;
-    } catch {
-      // A 2xx with an unparseable body still counts as delivered.
+      const res = await fetchImpl(url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${apiKey}`,
+        },
+        body,
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        // 5xx is transient (server hiccup / cold start) → retriable.
+        // 4xx is permanent (auth / bad request) → do not retry.
+        const retriable = res.status >= 500;
+        return {
+          result: { ok: false, status: res.status, error: `server responded ${res.status} for kind=${payload.kind}` },
+          retriable,
+        };
+      }
+
+      let sent: number | undefined;
+      try {
+        const json = (await res.json()) as { sent?: unknown };
+        if (typeof json?.sent === "number") sent = json.sent;
+      } catch {
+        // A 2xx with an unparseable body still counts as delivered.
+      }
+      return { result: { ok: true, status: res.status, sent }, retriable: false };
+    } catch (err) {
+      // Timeout (aborted) and network errors are both transient → retriable.
+      const reason = controller.signal.aborted
+        ? `timeout after ${timeoutMs}ms for kind=${payload.kind}`
+        : `request failed: ${errMessage(err)}`;
+      return { result: { ok: false, error: reason }, retriable: true };
+    } finally {
+      clearTimeout(timer);
     }
-    return { ok: true, status: res.status, sent };
-  } catch (err) {
-    const reason = controller.signal.aborted
-      ? `timeout after ${timeoutMs}ms for kind=${payload.kind}`
-      : `request failed: ${errMessage(err)}`;
-    return failure(reason, opts);
-  } finally {
-    clearTimeout(timer);
+  };
+
+  let last: AttemptOutcome | undefined;
+  for (let i = 0; i < maxAttempts; i++) {
+    if (i > 0) {
+      // Backoff before this retry. Clamp to the last defined step for any
+      // attempt count beyond the table so a larger `maxAttempts` still works.
+      const backoff = RETRY_BACKOFF_MS[Math.min(i - 1, RETRY_BACKOFF_MS.length - 1)] ?? 0;
+      await sleep(backoff);
+    }
+    last = await attempt();
+    if (last.result.ok) {
+      // Note the recovery in the log when an earlier attempt had failed, so a
+      // "it worked on retry 2" story is visible in notify.log.
+      if (i > 0) {
+        await appendLog(`SEND OK on attempt ${i + 1}/${maxAttempts} for kind=${payload.kind}`, opts);
+      }
+      return last.result;
+    }
+    // Log every failed attempt so the retry trail is diagnosable.
+    const willRetry = last.retriable && i < maxAttempts - 1;
+    await appendLog(
+      `SEND FAIL (attempt ${i + 1}/${maxAttempts}${willRetry ? ", will retry" : ""}): ${last.result.error}`,
+      opts,
+    );
+    // Permanent failure (4xx) — stop immediately, retrying can't help.
+    if (!last.retriable) break;
   }
+
+  // All attempts exhausted (or a permanent failure). `last` is always set here
+  // because the loop runs at least once (maxAttempts >= 1).
+  return last!.result;
 }

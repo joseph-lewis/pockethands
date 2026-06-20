@@ -2,11 +2,15 @@
 // Cursor. It does three things, all idempotently and without clobbering the
 // user's existing config:
 //
-//   1. MERGE a fire-and-forget `stop` hook into `~/.cursor/hooks.json`:
-//        stop → "finished" (the agent completed a turn).
-//      The command shells out to `gocode-notify send … || true` so a failed push
+//   1. MERGE two fire-and-forget hooks into `~/.cursor/hooks.json`:
+//        stop                       → "finished"       (the agent completed a turn)
+//        postToolUse(AskQuestion)   → "awaiting_input" (the agent asked a question)
+//      The commands shell out to `gocode-notify … || true` so a failed push
 //      NEVER blocks the agent's turn (PRD §4.4, §5.4). The file's `version` is
-//      preserved (or set to 1 when creating it fresh).
+//      preserved (or set to 1 when creating it fresh). The postToolUse question
+//      hook is DORMANT until Cursor fixes their AskQuestion tool-hook-skip bug
+//      (forum 152230/161836) — installing it now means it auto-activates with no
+//      new install once upstream lands. See CURSOR_ASK_QUESTION_COMMAND.
 //   2. MERGE an `mcpServers` entry into `~/.cursor/mcp.json` pointing at
 //      `npx -y @trygocode/notify mcp`.
 //   3. WRITE the on-demand rule to `~/.cursor/rules/gocode-notify.md` (the
@@ -69,6 +73,52 @@ export const MCP_SERVER_ENTRY = {
 // the `@trygocode/notify` substring, which `@latest` preserves.)
 export const CURSOR_STOP_COMMAND =
   "npx -y @trygocode/notify@latest on-stop --source cursor --dedupe-key cursor-stop || true";
+
+/**
+ * The Cursor `postToolUse` question hook (T-CUR3) — the ONLY available signal for
+ * "the Cursor agent asked the user a question and is now waiting." It fires a
+ * plain `awaiting_input` ping ("Agent needs you"), the SAME kind Claude Code's
+ * dedicated `Notification` hook fires, so a real question surfaces as a QUESTION
+ * notification on the phone/desktop instead of a misleading `finished`.
+ *
+ * ⚠️ DORMANT-BY-NECESSITY (2026-06-18): Cursor has a CONFIRMED-OPEN upstream bug
+ * where the `AskQuestion` / `AskUserQuestion` tool fires ZERO hooks — `preToolUse`
+ * and `postToolUse` are documented to fire "for all tools" but are skipped for
+ * this one tool specifically (Cursor staff confirmed, no workaround; forum
+ * threads 152230 + 161836). So today this hook will simply never fire, and the
+ * `stop`-hook `finished` fallback remains the user's notification. The moment
+ * Cursor ships their fix this hook AUTO-ACTIVATES with NO new install — every
+ * user already running `@trygocode/notify@latest` gets correct question
+ * detection for free. We install it now so we're ahead of the fix.
+ *
+ * Cursor question detection has no other path: Cursor exposes NO `Notification`
+ * event (docs: `Notification | - | No`), and the `stop` hook's
+ * `status: completed|aborted|error` cannot distinguish "asked a question" from
+ * "finished the work." This dormant tool hook is the best available approximation
+ * and becomes a real signal once upstream lands.
+ *
+ * Ends in `|| true` so a failed push NEVER blocks the turn; carries a distinct
+ * `--dedupe-key` so it coalesces with itself but not with the `stop` ping.
+ */
+export const CURSOR_ASK_QUESTION_COMMAND =
+  'npx -y @trygocode/notify@latest send --kind awaiting_input --source cursor --title "Agent needs you" --dedupe-key cursor-ask-question || true';
+
+/**
+ * Tool names that mean "the agent is asking the user a question." Used as the
+ * `postToolUse` matcher (a regex alternation). Cursor maps Claude Code tool
+ * names to Cursor names, and the question tool has shipped under several names
+ * across versions/runtimes (`AskQuestion` in the IDE, `AskUserQuestion` in some
+ * builds, `ask_question` in the CLI). We match ALL of them so the hook works the
+ * instant Cursor wires any of them to `postToolUse`.
+ */
+export const CURSOR_ASK_QUESTION_TOOLS = [
+  "AskQuestion",
+  "AskUserQuestion",
+  "ask_question",
+] as const;
+
+/** The `matcher` regex string written into the `postToolUse` entry. */
+export const CURSOR_ASK_QUESTION_MATCHER = `^(${CURSOR_ASK_QUESTION_TOOLS.join("|")})$`;
 
 /**
  * Substrings that together identify a `stop` hook entry as OURS. Used for
@@ -164,11 +214,37 @@ async function writeJsonFile(file: string, value: unknown): Promise<void> {
   await fs.writeFile(file, JSON.stringify(value, null, 2) + "\n");
 }
 
+/** True when a command string is one of ours (BOTH a name token AND the source). */
+function isOurCommand(cmd: string): boolean {
+  return cmd.includes(HOOK_SOURCE_TOKEN) && HOOK_NAME_TOKENS.some((t) => cmd.includes(t));
+}
+
 /** True when a single `stop` hook entry (`{ command }`) is one we wrote. */
 function isOurStopHook(h: unknown): boolean {
   if (!isRecord(h) || typeof h.command !== "string") return false;
-  const cmd = h.command;
-  return cmd.includes(HOOK_SOURCE_TOKEN) && HOOK_NAME_TOKENS.some((t) => cmd.includes(t));
+  return isOurCommand(h.command);
+}
+
+/**
+ * True when a `postToolUse` group (`{ matcher?, hooks: [{ command }] }`) is one
+ * we wrote — its `hooks` array contains a command carrying OUR markers. Cursor's
+ * tool-hook shape nests commands one level deeper than the flat `stop` array, so
+ * we look inside `hooks[].command`.
+ */
+function isOurToolHookGroup(g: unknown): boolean {
+  if (!isRecord(g) || !Array.isArray(g.hooks)) return false;
+  return (g.hooks as unknown[]).some(
+    (h) => isRecord(h) && typeof h.command === "string" && isOurCommand(h.command),
+  );
+}
+
+/**
+ * Strip OUR groups out of a `postToolUse` array. Returns the cleaned array plus
+ * whether anything of ours was removed. Never mutates the input.
+ */
+function stripOurToolHooks(entries: unknown[]): { entries: unknown[]; removed: boolean } {
+  const kept = entries.filter((g) => !isOurToolHookGroup(g));
+  return { entries: kept, removed: kept.length !== entries.length };
 }
 
 /**
@@ -194,6 +270,30 @@ function mergeStopHook(config: Record<string, unknown>): void {
   const preserved = stripOurStopHooks(existing).entries;
   preserved.push({ command: CURSOR_STOP_COMMAND });
   hooks.stop = preserved;
+  config.hooks = hooks;
+}
+
+/**
+ * Merge our `postToolUse` AskQuestion hook into the hooks config (T-CUR3),
+ * preserving the user's own `postToolUse` groups. Strips any prior copy of OUR
+ * group (idempotent / version-safe) then appends a single fresh group scoped to
+ * the question tools via {@link CURSOR_ASK_QUESTION_MATCHER}. Mutates `config` in
+ * place. Cursor's tool-hook shape is `{ matcher, hooks: [{ type, command }] }`.
+ *
+ * This hook is dormant until Cursor fixes the AskQuestion tool-hook-skip bug (see
+ * {@link CURSOR_ASK_QUESTION_COMMAND}) — installing it now means it auto-activates
+ * with no new install once upstream lands.
+ */
+function mergeAskQuestionHook(config: Record<string, unknown>): void {
+  if (typeof config.version !== "number") config.version = 1;
+  const hooks = isRecord(config.hooks) ? config.hooks : {};
+  const existing = Array.isArray(hooks.postToolUse) ? (hooks.postToolUse as unknown[]) : [];
+  const preserved = stripOurToolHooks(existing).entries;
+  preserved.push({
+    matcher: CURSOR_ASK_QUESTION_MATCHER,
+    hooks: [{ type: "command", command: CURSOR_ASK_QUESTION_COMMAND }],
+  });
+  hooks.postToolUse = preserved;
   config.hooks = hooks;
 }
 
@@ -224,6 +324,7 @@ export async function writeCursorConfig(
     const hooksPath = cursorHooksPath(opts);
     const hooksConfig = (await readJsonObject(hooksPath)) ?? {};
     mergeStopHook(hooksConfig);
+    mergeAskQuestionHook(hooksConfig);
     await writeJsonFile(hooksPath, hooksConfig);
     written.push(hooksPath);
 
@@ -242,7 +343,11 @@ export async function writeCursorConfig(
       runtime: name,
       written,
       skipped: false,
-      detail: "merged stop hook + MCP entry; wrote rule",
+      detail:
+        "merged stop + postToolUse(AskQuestion) hooks + MCP entry; wrote rule. " +
+        "NOTE: the AskQuestion question hook is DORMANT — Cursor currently fires no " +
+        "hooks for the AskQuestion tool (upstream bug), so question notifications " +
+        "fall back to 'finished' until Cursor ships their fix (auto-activates then).",
     };
   } catch (err) {
     return {
@@ -276,6 +381,14 @@ export async function uninstallCursorConfig(opts?: PathOpts): Promise<UninstallR
           changed = true;
           if (kept.length > 0) hooks.stop = kept;
           else delete hooks.stop;
+        }
+      }
+      if (Array.isArray(hooks.postToolUse)) {
+        const { entries: kept, removed: r } = stripOurToolHooks(hooks.postToolUse as unknown[]);
+        if (r) {
+          changed = true;
+          if (kept.length > 0) hooks.postToolUse = kept;
+          else delete hooks.postToolUse;
         }
       }
       if (Object.keys(hooks).length === 0) delete hooksConfig.hooks;

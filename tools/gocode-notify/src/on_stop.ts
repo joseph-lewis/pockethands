@@ -40,6 +40,13 @@ import { appendLog, send, type SendPayload, type SendResult, type NotifyKind } f
 import { checkDedupLock, type DedupDecision } from "./dedup_lock.js";
 import type { NotifySettings } from "./settings.js";
 import type { PathOpts } from "./creds.js";
+import {
+  notifyDesktop,
+  type DesktopPayload,
+  type DesktopResult,
+  type ClickTarget,
+} from "./desktop_notify.js";
+import { decorateTitle, decorateBody } from "./notify_copy.js";
 
 /** Which branch the dispatcher took for this turn. */
 export type OnStopMode =
@@ -59,6 +66,8 @@ export interface OnStopResult {
   push?: PushResult;
   /** The plain-send result, when `mode === "send"`. */
   send?: SendResult;
+  /** The branded desktop banner result, when one was fired (PRD §3). */
+  desktop?: DesktopResult;
   /** The repo identity used for resolution + the `project` label. */
   repo?: RepoIdentity;
   /** Human-readable note — also written to the log. */
@@ -83,6 +92,12 @@ export type SendFn = (payload: SendPayload) => Promise<SendResult>;
 export type DedupCheckFn = (
   opts: Parameters<typeof checkDedupLock>[0],
 ) => Promise<DedupDecision>;
+
+/** The `notifyDesktop` shape this dispatcher depends on (stubbed in tests). */
+export type DesktopFn = (
+  payload: DesktopPayload,
+  opts: Parameters<typeof notifyDesktop>[1],
+) => Promise<DesktopResult>;
 
 /** Options for {@link onStop}. All side-effecting deps are injectable for tests. */
 export interface OnStopOptions extends PathOpts {
@@ -140,6 +155,8 @@ export interface OnStopOptions extends PathOpts {
   sendImpl?: SendFn;
   /** Client cross-source dedup check. Defaults to {@link checkDedupLock}. */
   dedupCheck?: DedupCheckFn;
+  /** Branded desktop banner. Defaults to {@link notifyDesktop}. */
+  notifyDesktopImpl?: DesktopFn;
   /** Best-effort logger. Defaults to appending to `~/.gocode/notify.log`. */
   log?: (line: string) => void | Promise<void>;
 }
@@ -238,6 +255,78 @@ export function shouldSuppressAbortedStop(
   status: CursorStopStatus | undefined,
 ): boolean {
   return source === "cursor" && status === "aborted";
+}
+
+/**
+ * Human-readable label for a notification kind, used in the desktop banner body
+ * (PRD §3). Mirrors the phone notification's tone so the computer banner reads
+ * the same. Falls back to the raw kind for any future/unknown value.
+ */
+export function kindLabel(kind: NotifyKind): string {
+  switch (kind) {
+    case "finished":
+      return "Finished";
+    case "error":
+      return "Error";
+    case "awaiting_input":
+      return "Needs your input";
+    case "loop_completed":
+      return "Autopilot finished";
+    case "loop_halted":
+      return "Autopilot halted — needs you";
+    case "ralph_waiting":
+      return "Autopilot waiting";
+    default:
+      return String(kind);
+  }
+}
+
+/**
+ * Map a notification `source` (the IDE that raised the turn) to the macOS app
+ * name `open -a <app>` should launch, and the Windows process name. Returns
+ * undefined for non-IDE / unknown sources so the banner is display-only rather
+ * than opening the wrong thing. We intentionally cover ONLY the editors that run
+ * a stop hook (Cursor / Claude Code / OpenCode) — Autopilot/Ralph/Homer loops
+ * have no local IDE window to focus, and `manual`/webhook sources aren't IDEs.
+ */
+export function ideAppNameFor(source: string | undefined): string | undefined {
+  if (!source) return undefined;
+  switch (source.trim().toLowerCase()) {
+    case "cursor":
+      return "Cursor";
+    case "claude":
+    case "claude_code":
+      // Claude Code is a CLI inside a terminal/VS Code; "Visual Studio Code" is
+      // the closest reliable window to focus when it runs inside VS Code. When
+      // it runs in a bare terminal there is no stable app to open, so callers
+      // fall back gracefully (the click just no-ops rather than mis-opening).
+      return "Visual Studio Code";
+    case "opencode":
+      return "Visual Studio Code";
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Build the best-effort click target for the desktop banner (PRD §3.6): clicking
+ * the banner opens the IDE window for the project at `cwd`. Returns undefined
+ * when we can't name an IDE for `source` (then the banner is display-only — a
+ * graceful no-click, never a dead/mis-routed click). The `cwd` is the project
+ * directory the agent ran in, so `open -a <ide> <cwd>` focuses (or opens) that
+ * IDE on the right project window. `ideChatId` is carried for future use (deep
+ * link to the exact chat) but not required to open the window.
+ */
+export function clickTarget(
+  source: string | undefined,
+  cwd: string,
+  _ideChatId?: string,
+): ClickTarget | undefined {
+  const app = ideAppNameFor(source);
+  if (!app) return undefined;
+  const projectPath = cwd && cwd.trim() !== "" ? cwd : undefined;
+  if (!projectPath) return undefined;
+  return { app, projectPath };
 }
 
 /** Slice the merged settings down to what the push flow consumes. */
@@ -623,6 +712,56 @@ export async function onStop(opts: OnStopOptions = {}): Promise<OnStopResult> {
         timestamp: opts.timestamp,
       }));
 
+  const desktopImpl: DesktopFn = opts.notifyDesktopImpl ?? notifyDesktop;
+
+  /**
+   * Fire a branded local desktop banner for this turn (PRD §3) when
+   * `settings.desktop.enabled` is true. Best-effort + total: never throws, and
+   * the result is purely informational (the phone push is the source of truth).
+   * Gated on the SAME server-synced settings as the phone push so a toggle on
+   * the app or terminal flips the computer banner too. Returns undefined when
+   * desktop is disabled (so the result field is omitted).
+   */
+  const fireDesktop = async (
+    settings: NotifySettings,
+    banner: DesktopPayload,
+    source?: string,
+    ideChatId?: string,
+  ): Promise<DesktopResult | undefined> => {
+    if (settings.desktop?.enabled === false) return undefined;
+    if (opts.dryRun) {
+      await logLine(`dry-run: would show desktop banner "${banner.title ?? ""}"`);
+      return undefined;
+    }
+    try {
+      const res = await desktopImpl(
+        {
+          ...banner,
+          sound: settings.desktop?.sound !== false,
+          // Best-effort click target (PRD §3.6): clicking the banner opens the
+          // IDE window for THIS project (the agent's cwd), the same IDE that
+          // raised the turn. Omitted when we can't name the IDE or the path —
+          // then the banner is display-only (graceful, never a dead click).
+          click: clickTarget(source, cwd, ideChatId),
+        },
+        {
+          home: opts.home,
+          timeoutMs: opts.timeoutMs,
+          timestamp: opts.timestamp,
+        },
+      );
+      await logLine(`desktop banner → ${res.ok ? "shown" : "failed"} (${res.platform})`);
+      return res;
+    } catch (err) {
+      // desktop banner must never block the turn — but leave a breadcrumb so a
+      // throwing (injected/future) impl is diagnosable from the notify log.
+      await logLine(
+        `desktop banner threw — ignored: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return undefined;
+    }
+  };
+
   try {
     // ── Step 0: Autopilot-owns-turn gate (T-N7 / PRD §3.2). ──
     // When an Autopilot loop has marked that it owns this turn, it sends its OWN
@@ -701,7 +840,31 @@ export async function onStop(opts: OnStopOptions = {}): Promise<OnStopResult> {
         home: opts.home,
       });
       await logLine(`auto-push path → ${push.outcome} (source: ${source}, settings: ${resolved.source})`);
-      return { mode: "push", settingsSource: resolved.source, push, repo, detail: push.detail };
+      // Branded desktop banner mirroring the push notification (PRD §3). Only
+      // fire when the push flow actually notified the phone (i.e. it pushed,
+      // hit a conflict, or was rejected) — not on no-op outcomes (disabled /
+      // not-a-repo / clean-tree / protected-skip) where the phone got nothing.
+      let desktop: DesktopResult | undefined;
+      if (push.notified === true) {
+        const project = projectLabel(repo, cwd);
+        const isError = push.outcome === "conflict-aborted" || push.outcome === "push-rejected";
+        const pushKind: NotifyKind = isError ? "error" : "finished";
+        // Decorate WORD-FOR-WORD like the phone push (PRD §3): the auto-push
+        // path leaves `title` to the server default per kind, and folds the
+        // project into title + body exactly as `dispatcher._decorated_*` does.
+        const rawBody =
+          push.detail || (isError ? "Auto-push needs you" : `Pushed to ${push.branch ?? "branch"}`);
+        desktop = await fireDesktop(
+          settings,
+          {
+            title: decorateTitle({ kind: pushKind, source, project }),
+            body: decorateBody({ kind: pushKind, body: rawBody, project }),
+            kind: pushKind,
+          },
+          source,
+        );
+      }
+      return { mode: "push", settingsSource: resolved.source, push, desktop, repo, detail: push.detail };
     }
 
     // ── Step 3b: auto-push off → the plain notification (legacy flow). ──
@@ -758,9 +921,27 @@ export async function onStop(opts: OnStopOptions = {}): Promise<OnStopResult> {
     // Name WHICH chat finished in the body (best-effort; omitted if unreadable).
     const chatTitle = await chatTitleFromHookStdin(opts.hookStdin);
     if (chatTitle) payload.chat = chatTitle;
-    const sent = await sendImpl(payload);
+    // Fire the phone push and the branded desktop banner in parallel (PRD §3):
+    // the computer gets told the same instant the phone does, and a slow banner
+    // never delays the phone send. The banner reuses the SAME project label,
+    // kind, and (when present) chat title that the phone notification carries.
+    // Decorate the banner WORD-FOR-WORD like the phone push (PRD §3): same
+    // emoji + source label + project folded into the title, and the per-kind
+    // default body with project (+ chat title) folded in — exactly what the
+    // server's `_decorated_title`/`_decorated_body` produce for this push. The
+    // CLI omits an explicit title (like the phone send) so the per-kind default
+    // ("Agent finished" / …) flows through identically on both surfaces.
+    const desktopBanner: DesktopPayload = {
+      title: decorateTitle({ kind: sendKind, source, project }),
+      body: decorateBody({ kind: sendKind, project, chat: chatTitle }),
+      kind: sendKind,
+    };
+    const [sent, desktop] = await Promise.all([
+      sendImpl(payload),
+      fireDesktop(settings, desktopBanner, source, ideChatId),
+    ]);
     await logLine(`send path → ${sendKind} ${sent.ok ? "delivered" : "failed"} (source: ${source}, settings: ${resolved.source})`);
-    return { mode: "send", settingsSource: resolved.source, send: sent, repo };
+    return { mode: "send", settingsSource: resolved.source, send: sent, desktop, repo };
   } catch (err) {
     // Defence in depth: the dispatcher must never throw. Degrade to a logged
     // no-op so the hook's turn is never blocked (PRD §0.5).

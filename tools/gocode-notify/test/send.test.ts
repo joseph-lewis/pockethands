@@ -140,14 +140,23 @@ test("send is non-blocking on 5xx: resolves ok:false and logs the failure", asyn
   t.after(() => srv.close());
   await pair(home, srv.url);
 
-  const result = await send({ kind: "error" }, home);
+  // 5xx is transient → retried up to maxAttempts. Use a no-op sleep so the
+  // backoff doesn't slow the test, and assert all 3 attempts were made.
+  const result = await send(
+    { kind: "error" },
+    { ...home, sleepImpl: async () => {} },
+  );
   assert.equal(result.ok, false);
   assert.equal(result.status, 500);
   assert.match(result.error ?? "", /500/);
 
-  // Failure was recorded to ~/.gocode/notify.log
+  // The server should have been hit once per attempt (default 3).
+  assert.equal(srv.requests.length, 3, "5xx should be retried to maxAttempts");
+
+  // Every failed attempt is recorded to ~/.gocode/notify.log with its index.
   const log = await fs.readFile(notifyLogPath(home), "utf8");
-  assert.match(log, /SEND FAIL: server responded 500 for kind=error/);
+  assert.match(log, /SEND FAIL \(attempt 1\/3, will retry\): server responded 500 for kind=error/);
+  assert.match(log, /SEND FAIL \(attempt 3\/3\): server responded 500 for kind=error/);
 });
 
 test("send is non-blocking on a network/timeout error (server never responds)", async (t) => {
@@ -159,12 +168,88 @@ test("send is non-blocking on a network/timeout error (server never responds)", 
   t.after(() => srv.close());
   await pair(home, srv.url);
 
-  const result = await send({ kind: "finished" }, { ...home, timeoutMs: 100 });
+  // A timeout is transient → retried. No-op sleep keeps the test fast despite
+  // the (default 3) attempts.
+  const result = await send(
+    { kind: "finished" },
+    { ...home, timeoutMs: 100, sleepImpl: async () => {} },
+  );
   assert.equal(result.ok, false);
   assert.match(result.error ?? "", /timeout after 100ms/);
 
+  // Each timed-out attempt is logged with its index (the retry trail).
   const log = await fs.readFile(notifyLogPath(home), "utf8");
-  assert.match(log, /SEND FAIL: timeout/);
+  assert.match(log, /SEND FAIL \(attempt 1\/3, will retry\): timeout after 100ms/);
+  assert.match(log, /SEND FAIL \(attempt 3\/3\): timeout after 100ms/);
+});
+
+test("send retries a transient failure and SUCCEEDS on a later attempt", async (t) => {
+  const home = await tempHome();
+  let hits = 0;
+  // Fail (500) on the first two requests, then succeed on the third.
+  const srv = await mockServer((_req, res) => {
+    hits += 1;
+    if (hits < 3) {
+      res.writeHead(500);
+      res.end("cold start");
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ok: true, sent: 4 }));
+  });
+  t.after(() => srv.close());
+  await pair(home, srv.url);
+
+  const result = await send(
+    { kind: "finished" },
+    { ...home, sleepImpl: async () => {} },
+  );
+  assert.equal(result.ok, true, "should recover on the 3rd attempt");
+  assert.equal(result.sent, 4);
+  assert.equal(srv.requests.length, 3);
+
+  // The recovery is recorded so a "worked on retry" story is visible in the log.
+  const log = await fs.readFile(notifyLogPath(home), "utf8");
+  assert.match(log, /SEND OK on attempt 3\/3 for kind=finished/);
+});
+
+test("send does NOT retry a permanent 4xx (auth/bad-request)", async (t) => {
+  const home = await tempHome();
+  const srv = await mockServer((_req, res) => {
+    res.writeHead(401);
+    res.end("unauthorized");
+  });
+  t.after(() => srv.close());
+  await pair(home, srv.url);
+
+  const result = await send(
+    { kind: "finished" },
+    { ...home, sleepImpl: async () => {} },
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 401);
+  // A 4xx is permanent → exactly ONE request, no retry.
+  assert.equal(srv.requests.length, 1, "4xx must not be retried");
+});
+
+test("send treats a NaN maxAttempts as the default (never skips the loop / crashes)", async (t) => {
+  const home = await tempHome();
+  const srv = await mockServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ok: true, sent: 1 }));
+  });
+  t.after(() => srv.close());
+  await pair(home, srv.url);
+
+  // A failed CLI numeric parse can hand us NaN. `Math.max(1, NaN)` is NaN,
+  // which would skip the loop entirely and throw on `last!.result`. Guard it.
+  const result = await send(
+    { kind: "finished" },
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    { ...home, maxAttempts: Number.NaN as unknown as number, sleepImpl: async () => {} },
+  );
+  assert.equal(result.ok, true, "NaN maxAttempts must fall back to a real attempt");
+  assert.equal(srv.requests.length, 1);
 });
 
 test("send fails cleanly (ok:false) when no credentials are paired", async () => {

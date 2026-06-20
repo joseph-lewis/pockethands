@@ -16,6 +16,12 @@ import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+// Hard-disable real OS desktop banners for this test process (node --test runs
+// each file in its own process, so this only affects on_stop tests, not the
+// desktop_notify unit tests which inject their own runner). Without this, the
+// onStop tests that DON'T inject a notifyDesktopImpl would raise real banners
+// (desktop defaults ON). Set BEFORE importing the module under test.
+process.env.GOCODE_NOTIFY_NO_DESKTOP = "1";
 import {
   onStop,
   projectLabel,
@@ -872,4 +878,146 @@ test("readStdinIfPipe: returns empty string when stream.isTTY is true", async ()
   ) as unknown as NodeJS.ReadableStream;
   const result = await readStdinIfPipe(fakeStream);
   assert.equal(result, "");
+});
+
+// ── branded desktop banner wiring (GOCODE_NOTIFY_DESKTOP PRD §3) ──────────────────
+
+import type { DesktopPayload, DesktopResult } from "../src/desktop_notify.js";
+
+/** A notifyDesktop stub that records what banner it was asked to show. */
+function recordingDesktop(): {
+  impl: (p: DesktopPayload, o: unknown) => Promise<DesktopResult>;
+  calls: DesktopPayload[];
+} {
+  const calls: DesktopPayload[] = [];
+  const impl = async (p: DesktopPayload): Promise<DesktopResult> => {
+    calls.push(p);
+    return { ok: true, platform: "darwin" };
+  };
+  return { impl, calls };
+}
+
+test("desktop banner fires alongside the phone send (auto-push off)", async () => {
+  const sendCalls: SendPayload[] = [];
+  const { impl, calls } = recordingDesktop();
+  const res = await onStop({
+    source: "cursor",
+    resolveSettings: stubResolve({
+      auto_push: { enabled: false },
+      desktop: { enabled: true, sound: true },
+    }),
+    deriveRepo: async () => REPO,
+    dedupCheck: async () => "send",
+    sendImpl: async (p) => {
+      sendCalls.push(p);
+      return { ok: true };
+    },
+    notifyDesktopImpl: impl,
+  });
+  assert.equal(res.mode, "send");
+  assert.equal(sendCalls.length, 1, "phone push still fires");
+  assert.equal(calls.length, 1, "desktop banner fires once");
+  assert.equal(res.desktop?.ok, true);
+  // WORD-FOR-WORD match with the phone push (PRD §3): emoji + source label +
+  // project, em-dash, then the per-kind default title — exactly what the
+  // server's `_decorated_title` renders for this `finished` push from Cursor.
+  assert.equal(calls[0].title, "✅ Cursor · repo — Agent finished");
+  // Body folds the project into the per-kind default body, like the phone.
+  assert.equal(calls[0].body, "repo · Your coding run finished — tap to review.");
+  // Best-effort click target: clicking opens the Cursor window for this project.
+  assert.equal(calls[0].click?.app, "Cursor");
+  assert.ok(calls[0].click?.projectPath, "click target carries the project path");
+});
+
+test("desktop banner is suppressed when desktop.enabled is false", async () => {
+  const sendCalls: SendPayload[] = [];
+  const { impl, calls } = recordingDesktop();
+  const res = await onStop({
+    source: "cursor",
+    resolveSettings: stubResolve({
+      auto_push: { enabled: false },
+      desktop: { enabled: false },
+    }),
+    deriveRepo: async () => REPO,
+    dedupCheck: async () => "send",
+    sendImpl: async (p) => {
+      sendCalls.push(p);
+      return { ok: true };
+    },
+    notifyDesktopImpl: impl,
+  });
+  assert.equal(res.mode, "send");
+  assert.equal(sendCalls.length, 1, "phone push unaffected by desktop toggle");
+  assert.equal(calls.length, 0, "desktop banner suppressed");
+  assert.equal(res.desktop, undefined);
+});
+
+test("desktop banner fires on the auto-push path when the push notified", async () => {
+  const { impl, calls } = recordingDesktop();
+  const res = await onStop({
+    source: "cursor",
+    resolveSettings: stubResolve({
+      auto_push: { enabled: true },
+      desktop: { enabled: true },
+    }),
+    deriveRepo: async () => REPO,
+    pushImpl: async () => ({
+      outcome: "pushed",
+      branch: "dev",
+      sha: "abc1234",
+      notified: true,
+      detail: "feat: x — dev @ abc1234",
+    }),
+    sendImpl: async () => ({ ok: true }),
+    notifyDesktopImpl: impl,
+  });
+  assert.equal(res.mode, "push");
+  assert.equal(calls.length, 1, "desktop banner mirrors the push notification");
+  // WORD-FOR-WORD match with the phone push: the auto-push `finished` banner
+  // reads identically to what the server renders (emoji + source + project).
+  assert.equal(calls[0].title, "✅ Cursor · repo — Agent finished");
+  // Body folds the project in front of the push detail, like the phone.
+  assert.equal(calls[0].body, "repo · feat: x — dev @ abc1234");
+  assert.equal(calls[0].click?.app, "Cursor", "click opens the Cursor window");
+  assert.equal(res.desktop?.ok, true);
+});
+
+test("desktop banner does NOT fire on a no-op push (clean tree → phone got nothing)", async () => {
+  const { impl, calls } = recordingDesktop();
+  const res = await onStop({
+    source: "cursor",
+    resolveSettings: stubResolve({ auto_push: { enabled: true }, desktop: { enabled: true } }),
+    deriveRepo: async () => REPO,
+    pushImpl: async () => ({ outcome: "clean-tree", branch: "dev", notified: false }),
+    sendImpl: async () => ({ ok: true }),
+    notifyDesktopImpl: impl,
+  });
+  assert.equal(res.mode, "push");
+  assert.equal(calls.length, 0, "no banner when the push was a no-op");
+});
+
+test("--dry-run skips the desktop banner", async () => {
+  const { impl, calls } = recordingDesktop();
+  const res = await onStop({
+    source: "cursor",
+    dryRun: true,
+    resolveSettings: stubResolve({ auto_push: { enabled: false }, desktop: { enabled: true } }),
+    deriveRepo: async () => REPO,
+    notifyDesktopImpl: impl,
+  });
+  assert.equal(res.mode, "dry-run-send");
+  assert.equal(calls.length, 0, "dry-run shows no real banner");
+});
+
+test("desktop default-ON: a settings blob with no desktop key still fires the banner", async () => {
+  const { impl, calls } = recordingDesktop();
+  await onStop({
+    source: "cursor",
+    resolveSettings: stubResolve({ auto_push: { enabled: false } }), // no desktop key
+    deriveRepo: async () => REPO,
+    dedupCheck: async () => "send",
+    sendImpl: async () => ({ ok: true }),
+    notifyDesktopImpl: impl,
+  });
+  assert.equal(calls.length, 1, "desktop is ON by default when the key is absent");
 });

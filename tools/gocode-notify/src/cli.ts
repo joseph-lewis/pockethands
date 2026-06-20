@@ -27,6 +27,7 @@ import { setup, type SetupOptions } from "./setup.js";
 import { uninstall, type UninstallOptions } from "./uninstall.js";
 import { cmdConfig } from "./config.js";
 import { onStop, type OnStopOptions } from "./on_stop.js";
+import { notifyDesktop, requestDesktopPermission } from "./desktop_notify.js";
 import { gatherDoctor, formatDoctor } from "./doctor.js";
 
 /** Subcommands the finished CLI will expose (see PRD §4.1). */
@@ -37,6 +38,7 @@ export const COMMANDS = [
   "setup",
   "status",
   "doctor",
+  "permissions",
   "mcp",
   "uninstall",
   "config",
@@ -99,10 +101,11 @@ export function printHelp(): void {
       "Commands:",
       "  login      Pair this machine with your GoCode account",
       "  send       Send a single push notification",
-      "  test       Send a canned test push",
+      "  test       Send a canned test push (add --desktop for a local banner)",
       "  setup      Pair + detect runtimes + write configs",
       "  status     Report credentials / server / detected runtimes",
       "  doctor     Self-diagnostic checklist with exact fix commands",
+      "  permissions  Request macOS desktop-notification permission (opens Settings)",
       "  mcp        Run as an MCP server over stdio",
       "  uninstall  Remove entries this tool added",
       "  config     Get/set Notify settings (get | set <key> <value> | pull)",
@@ -345,6 +348,33 @@ export async function cmdTest(args: readonly string[], deps: SendCommandDeps = {
   const flags = parseFlags(args);
   const agent = isAgentDriven(flags);
   const sink = deps.sink ?? stdoutSink;
+
+  // `--desktop`: fire a BRANDED local desktop banner so the user can verify the
+  // computer-notification path (and its GoCode branding) works during install,
+  // independent of the phone push (GOCODE_NOTIFY_DESKTOP PRD §3). Unlike the
+  // fire-and-forget hook path, this interactive probe reports the real outcome
+  // and exits non-zero on failure so the human/agent sees it.
+  if (flagBool(flags, "desktop")) {
+    const desk = await notifyDesktop(
+      {
+        title: "GoCode test",
+        body: "If you can read this banner, GoCode desktop notifications work.",
+        kind: "finished",
+        sound: true,
+      },
+      { home: deps.home, timeoutMs: deps.timeoutMs, timestamp: deps.timestamp },
+    );
+    if (desk.ok) {
+      if (agent) sink({ step: "test-desktop", ok: true, detail: `desktop banner shown (${desk.platform})` });
+      else console.log(`✓ Desktop banner shown (${desk.platform}). Look for the GoCode notification on your screen.`);
+      return 0;
+    }
+    const detail = `desktop banner not shown (${desk.error ?? "unknown"})`;
+    if (agent) sink({ step: "test-desktop", ok: false, detail });
+    else console.error(`gocode-notify test --desktop: ${detail}.`);
+    return 1;
+  }
+
   const server = await resolveServerUrl(flagString(flags, "server"), deps);
   const sendOpts: SendOptions = {
     home: deps.home,
@@ -368,6 +398,52 @@ export async function cmdTest(args: readonly string[], deps: SendCommandDeps = {
   if (agent) sink({ step: "test", ok: false, detail });
   else console.error(`gocode-notify test: ${detail}.`);
   return 1;
+}
+
+/**
+ * Handle `gocode-notify permissions` (alias `perms`). Makes the OS
+ * notification-permission UI appear so the user grants GoCode desktop banners
+ * with a click instead of hunting through Settings.
+ *
+ * On macOS this now pops the REAL native Allow/Deny modal via the Developer-ID-
+ * signed helper bundled in the package (see {@link requestDesktopPermission}); if
+ * the signed helper is unavailable or you previously denied, it falls back to
+ * registering the branded bundle, opening System Settings → Notifications, and
+ * firing a priming banner. Always exits 0 — best-effort convenience, never a gate.
+ */
+export async function cmdPermissions(args: readonly string[], deps: SendCommandDeps = {}): Promise<number> {
+  const flags = parseFlags(args);
+  const agent = isAgentDriven(flags);
+  const sink = deps.sink ?? stdoutSink;
+
+  const res = await requestDesktopPermission({
+    home: deps.home,
+    timeoutMs: deps.timeoutMs,
+    timestamp: deps.timestamp,
+  });
+
+  if (agent) {
+    // `ok` reflects whether the NOTIFICATION path actually worked (the priming
+    // banner fired) — NOT merely that we opened Settings. On macOS, opening
+    // Settings is only a partial remediation; reporting ok:true off it alone
+    // would be false-success telemetry for automation consuming the sink.
+    sink({
+      step: "permissions",
+      ok: res.primed,
+      detail: res.message,
+    });
+  } else {
+    console.log(`🔔 ${res.message}`);
+    if (res.platform === "darwin" && !res.primed) {
+      // Only show the Settings-hunt hint when we did NOT manage a real grant
+      // (e.g. previously denied, or the signed helper wasn't available).
+      console.log(
+        "   (If no dialog appeared, enable “Allow Notifications” for GoCode in\n" +
+          "    System Settings → Notifications — it’s now one tap away.)",
+      );
+    }
+  }
+  return 0;
 }
 
 /**
@@ -497,6 +573,33 @@ export async function cmdSetup(args: readonly string[], deps: SetupCommandDeps =
       console.log(`  ${step.ok ? "✓" : "✗"} ${step.step}: ${step.detail}`);
     }
   }
+
+  // On macOS, proactively trigger the notification-permission flow so the user
+  // doesn't have to hunt for the GoCode toggle: register the branded bundle,
+  // open System Settings → Notifications, and fire a priming banner. Skipped in
+  // agent-driven mode (no human to grant it) and when setup didn't succeed.
+  // Best-effort — never flips the setup exit code (a permission nudge failing
+  // must not make `setup` report failure).
+  if (!agent && result.ok && process.platform === "darwin") {
+    try {
+      const perm = await requestDesktopPermission({
+        home: deps.home,
+        timeoutMs: deps.timeoutMs,
+      });
+      console.log("");
+      console.log(`  🔔 Desktop notifications: ${perm.message}`);
+    } catch (err) {
+      // Never let a permission nudge fail the setup — but DO leave a breadcrumb
+      // so an unexpected throw here isn't completely invisible to the user.
+      console.log("");
+      console.log(
+        `  🔔 Desktop notifications: couldn't run the permission nudge (${
+          err instanceof Error ? err.message : String(err)
+        }). Run \`gocode-notify permissions\` manually.`,
+      );
+    }
+  }
+
   return result.ok ? 0 : 1;
 }
 
@@ -785,6 +888,7 @@ export async function runAsync(argv: readonly string[]): Promise<number> {
   if (cmd === "test") return cmdTest(argv.slice(1));
   if (cmd === "status") return cmdStatus(argv.slice(1));
   if (cmd === "doctor") return cmdDoctor(argv.slice(1));
+  if (cmd === "permissions" || cmd === "perms") return cmdPermissions(argv.slice(1));
   if (cmd === "setup") return cmdSetup(argv.slice(1));
   if (cmd === "mcp") return cmdMcp(argv.slice(1));
   if (cmd === "uninstall") return cmdUninstall(argv.slice(1));

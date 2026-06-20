@@ -1,12 +1,14 @@
 # @trygocode/notify
 
-Free phone notifications for any coding agent — **Cursor, Claude Code, OpenCode,
-or any Ralph/Homer loop** — delivered to your phone via the
-[GoCode](https://oh.jeltechsolutions.com) app + FCM.
+Free phone **and branded desktop** notifications for any coding agent — **Cursor,
+Claude Code, OpenCode, or any Ralph/Homer loop** — delivered to your phone via the
+[GoCode](https://oh.jeltechsolutions.com) app + FCM, and to your computer as a
+native **"GoCode"** banner.
 
-You get an automatic push when your agent **finishes a turn**, **goes idle
+You get an automatic notification when your agent **finishes a turn**, **goes idle
 waiting for you**, **errors out**, or when an overnight **loop completes / halts**
-— so you can walk away and let your phone tell you when it needs you.
+— on your phone AND on the computer you're working on (on by default) — so you can
+walk away and let either device tell you when it needs you.
 
 ## Contents
 
@@ -126,20 +128,42 @@ The installed rule/skill tells the agent **not** to call the MCP tool for
 done/idle/error pings — those are owned by the deterministic hook (A), so you
 never get double-pinged.
 
-> **Cursor `stop.status` → kind mapping (since 0.3.0).** Cursor's `stop` hook
-> carries a `status` field in its stdin JSON. The `on-stop` dispatcher maps it
-> to the right notification kind automatically:
+> **Cursor `stop.status` → kind mapping (since 0.3.0; `aborted` corrected 0.4.0).**
+> Cursor's `stop` hook carries a `status` field in its stdin JSON. The `on-stop`
+> dispatcher maps it to the right notification kind automatically:
 >
 > | Cursor `stop.status` | Notification kind | Meaning |
 > |---|---|---|
 > | `completed` | `finished` | Agent turned cleanly (default — same as before 0.3.0) |
-> | `aborted` | `awaiting_input` | Agent yielded back to you — may need your input |
+> | `aborted` | _(suppressed — no notification)_ | You pressed **Stop** to interrupt the turn — a manual stop sends nothing |
 > | `error` | `error` | Agent hit an error |
 > | absent / unrecognised | `finished` | Back-compatible fallback |
 >
 > Before 0.3.0, Cursor only ever sent `finished` regardless of what the agent
 > did. The status mapping requires no hook re-installation — run
 > `gocode-notify setup --force` once to apply the updated hook command.
+
+> **Question detection — "Agent needs you" (since 0.5.0).** When the agent
+> **pauses to ask you a question** (as opposed to finishing its work), the
+> package fires an `awaiting_input` ping titled **"Agent needs you"** instead of
+> a misleading `finished`. The available signal differs per runtime:
+>
+> | Runtime | Question signal | Status |
+> |---|---|---|
+> | **Claude Code** | dedicated `Notification` hook → `awaiting_input` | ✅ Live — questions show as questions |
+> | **OpenCode** | `permission.asked` plugin event → `awaiting_input` | ✅ Live — OpenCode genuinely exposes a "needs you" signal |
+> | **Cursor** | `postToolUse` hook scoped to the `AskQuestion` tool → `awaiting_input` | ⏳ Installed but **dormant** — see note |
+>
+> **Cursor caveat:** Cursor currently exposes **no** "agent needs input" event
+> (its docs list `Notification` as unsupported), and there is a
+> [confirmed-open Cursor bug](https://forum.cursor.com/t/askquestion-tool-does-not-trigger-cursor-hooks/152230)
+> where the `AskQuestion` tool fires **zero** hooks. So a Cursor question is
+> indistinguishable from a completion at the only signal we get (the `stop`
+> hook), and you'll receive `finished` until Cursor ships their fix. We install
+> the `postToolUse(AskQuestion)` hook **now** so that the moment Cursor fixes
+> the bug, question detection **auto-activates with no new install** for everyone
+> already running `@trygocode/notify@latest`. Run `gocode-notify setup --force`
+> once to wire it in.
 
 > **OpenCode's hook (A)** is a small `session.idle` plugin written to
 > `~/.config/opencode/plugin/gocode-notify.js`; on each `session.idle` event it
@@ -156,6 +180,69 @@ never get double-pinged.
 > Existing installs upgrade their hook automatically on the next
 > `setup`/`setup --force`. `send` and `test` remain callable on their own for
 > scripts and power users.
+
+## Desktop notifications (branded, on by default)
+
+GoCode Notify also raises a **real, branded "GoCode" banner on the computer you're
+working on** — the same instant your phone gets pinged — so you're told whether
+you're at your desk or away. It's **ON by default** once the package is installed
+and is controlled by the **same server-synced settings** as the phone push, so a
+toggle in the app or the terminal flips the computer banner everywhere.
+
+**Word-for-word identical to the phone.** The banner reads exactly the same as the
+push you'd get on your phone — same status emoji, IDE/source label, project, and
+per-kind copy (e.g. `✅ Cursor · openhandapp — Agent finished`). The wording is a
+faithful mirror of the server's notification decoration and the Flutter client's,
+pinned by a cross-check test (`notify_copy.test.ts`) so the three surfaces can't
+drift.
+
+**Click to open your IDE (macOS).** Clicking the banner opens the **IDE window for
+that project** — the same editor that raised the turn (Cursor / VS Code), focused
+on the project you were working in. This is best-effort: when the IDE/project
+can't be named the banner is simply display-only (never a dead or mis-routed
+click). It opens the project *window*, not a specific past chat — IDEs don't
+expose reliable per-chat deep links.
+
+| OS | How it's shown | Branded as |
+|---|---|---|
+| **macOS** | A one-time `osacompile`d `GoCode.app` helper under `~/.gocode/desktop/` raises the banner via the system | **"GoCode"** + the GoCode icon |
+| **Windows** | A WinRT `ToastGeneric` toast bound to a one-time Start-Menu shortcut carrying the `GoCode.Notify` AppUserModelID | **"GoCode"** |
+| **Linux** | `notify-send -a GoCode -i <icon>` | **"GoCode"** + icon |
+
+**Zero new dependencies.** It uses only tools that ship with the OS (`osacompile`/
+`osascript`/`sips` on macOS, PowerShell + WinRT on Windows, `notify-send` on Linux)
+— so the **one-line install does not change at all**. The first banner builds a tiny
+branded helper once and caches it; every banner after that just fires it.
+
+### Control it
+
+From the **GoCode app** (Settings → **GoCode Notify** → *Desktop notifications*),
+or from the terminal:
+
+```bash
+gocode-notify config set desktop.enabled false   # silence the computer banner
+gocode-notify config set desktop.sound   false   # keep the banner, drop the sound
+```
+
+The phone push is unaffected — `desktop.*` only governs the local banner.
+
+### Try it right now
+
+```bash
+# Fire a branded test banner on THIS computer (independent of the phone push):
+gocode-notify test --desktop
+```
+
+You should see a **"GoCode"** notification appear on your screen. On a headless
+box / CI / SSH session where a banner makes no sense, set
+`GOCODE_NOTIFY_NO_DESKTOP=1` to hard-disable local banners for that machine.
+
+> **macOS branding note.** A bare `osascript` banner is attributed to "Script
+> Editor". To brand it "GoCode", the package compiles a minimal AppleScript app
+> bundle (`~/.gocode/desktop/GoCode.app`) once with `osacompile` (ships with
+> every Mac — no Xcode/Swift) and drops the GoCode icon into it via `sips`. If
+> that one-time setup ever fails, the banner still fires (unbranded) rather than
+> blocking your turn.
 
 ## Hand off to your server — `launch` / `autopilot`
 
@@ -344,6 +431,8 @@ Valid keys (mirror of the canonical schema):
 | `commit_message.mode` | `auto` \| `ai` \| `deterministic` | Commit-message strategy |
 | `commit_message.command` | string \| null | Explicit local summariser command |
 | `commit_message.max_diff_bytes` | int > 0 | Diff byte cap fed to the summariser (default 61440) |
+| `desktop.enabled` | bool | Branded desktop banner on this computer (**ON by default**) |
+| `desktop.sound` | bool | Play a sound with the desktop banner (default true) |
 
 ```bash
 # Examples
@@ -440,6 +529,89 @@ npm publish, real-device E2E), see
 
 ## Changelog
 
+### 0.6.0
+
+- **Real native macOS "Allow Notifications" dialog (signed helper).** GoCode now
+  ships a tiny **Developer-ID-signed** macOS app bundle (`GoCodeNotifier.app`,
+  Team `88DC7KFY7M`) inside the package. On macOS, `gocode-notify permissions`
+  (and the post-`setup` nudge) now pop the **real system Allow/Don't-Allow
+  permission modal** — the thing a plain `npx`/`osascript` helper can't do —
+  instead of only opening System Settings and asking you to hunt for the toggle.
+  Once allowed, desktop banners post as a **first-class, authorized** app
+  (proper attribution + a real click-to-open-your-IDE action).
+  - **How it ships:** the bundle is **pre-signed at build time** by the
+    maintainer (`native/macos/build_and_sign.sh`) and committed to `assets/`, so
+    end-users need **no Xcode, no Developer ID, no compile step** — the one-line
+    install is unchanged. The signature survives the npm pack/extract round-trip.
+  - **Two macOS rules it honors (both required for the dialog to appear):** the
+    helper is copied to a **stable** location (`~/.gocode/desktop/`) — never
+    `/tmp` — and is always launched via **LaunchServices** (`open`), never by
+    exec'ing the inner binary (direct-exec auto-denies and the denial sticks).
+  - **Hot-path stays fast:** fire-and-forget banners read a cached auth status
+    (`~/.gocode/desktop/.auth-status`), so a notification never does a slow live
+    permission round-trip. The signed banner is used only once you've granted;
+    otherwise it transparently falls back to the legacy applet banner.
+  - **Own identity:** the signed helper uses bundle id `com.gocode.notify.helper`
+    (distinct from the legacy applet's `com.gocode.notify.desktop`) so it owns
+    its own row in System Settings → Notifications.
+  - **Linux/Windows unchanged.** This is a macOS-only enhancement; other
+    platforms keep their existing branded-banner paths.
+
+### 0.5.0
+
+- **Question detection across ALL IDEs — "Agent needs you" vs "finished".** When
+  the agent **pauses to ask you a question**, you now get an `awaiting_input`
+  ("Agent needs you") notification instead of a misleading `finished`, on every
+  supported runtime that exposes a question signal:
+  - **Claude Code** — already wired (`Notification` hook); unchanged.
+  - **OpenCode** — NEW: the plugin now listens to `permission.asked` (the moment
+    the agent raises a request) and fires `awaiting_input`. OpenCode genuinely
+    exposes a "the agent needs the user" signal via permission events. (We listen
+    to `permission.asked` only, not `permission.updated`/`replied`, which also
+    fire after the user answers.)
+  - **Cursor** — NEW (dormant): installs a `postToolUse` hook scoped to the
+    `AskQuestion` / `AskUserQuestion` tool. Cursor has a
+    [confirmed-open bug](https://forum.cursor.com/t/askquestion-tool-does-not-trigger-cursor-hooks/152230)
+    where that tool fires zero hooks, and Cursor exposes no `Notification` event,
+    so the hook is dormant today — but it **auto-activates with no new install**
+    the moment Cursor ships their fix. Until then, Cursor keeps its `finished`
+    fallback.
+- **Corrected the documented Cursor `aborted` mapping.** The README table
+  previously (incorrectly) showed `aborted → awaiting_input`; the actual
+  behaviour (since the 0.4.0 fix) is that a manual **Stop** press (`aborted`)
+  sends **no notification at all**. A user force-stop is now clearly
+  distinguished from a genuine IDE question.
+- Run `gocode-notify setup --force` once to wire the new hooks into Cursor +
+  OpenCode.
+
+### 0.4.0
+
+- **New: branded desktop notifications (on by default).** Every event that pings
+  your phone now also raises a native, **GoCode-branded** banner on the computer
+  you're working on — macOS (a one-time `osacompile`d `GoCode.app` helper +
+  `sips` icon), Windows (a WinRT `ToastGeneric` toast bound to a one-time
+  Start-Menu shortcut with the `GoCode.Notify` AppUserModelID), and Linux
+  (`notify-send -a GoCode`). **Zero new dependencies** — OS-native tools only,
+  so the one-line install is unchanged. Controlled by the same server-synced
+  settings as the phone push via the new `desktop.enabled` / `desktop.sound`
+  keys (both default ON); toggle from the app or `gocode-notify config set
+  desktop.enabled false`. Try it with `gocode-notify test --desktop`. Hard-
+  disable per machine with `GOCODE_NOTIFY_NO_DESKTOP=1` (headless / CI / SSH).
+  Best-effort + non-blocking: a failed banner never blocks or fails your turn.
+- **Word-for-word match with the phone push.** The desktop banner now reads
+  EXACTLY like the phone notification — same status emoji + IDE/source label +
+  project + per-kind title/body (e.g. `✅ Cursor · openhandapp — Agent
+  finished`). New `src/notify_copy.ts` mirrors the server's `_decorated_title` /
+  `_decorated_body` + `_DEFAULT_TITLES` / `_DEFAULT_BODIES` and the Flutter
+  client's `decorateNotificationTitle` / `sourceLabelFor`, pinned by a
+  cross-check test so the CLI/server/app surfaces can't drift.
+- **Click to open the IDE window for the project (macOS).** Clicking the banner
+  opens the IDE that raised the turn (Cursor / VS Code) focused on the project
+  directory. Implemented zero-dependency: the branded AppleScript applet handles
+  the click re-run (documented macOS behaviour) and `open -a <ide> <project>`.
+  Best-effort — display-only when the IDE/project can't be named. Opens the
+  project *window*, not a specific chat (IDEs lack reliable per-chat deep links).
+
 ### 0.3.0
 
 - **New: Cursor `stop.status` → kind mapping (T-CUR1/T-CUR4).** The `on-stop`
@@ -510,6 +682,9 @@ Zero runtime dependencies beyond the MCP SDK (Node built-in `fetch`/`fs`/
 | `src/setup.ts` | Installer orchestration (pair → detect → write configs) |
 | `src/claude.ts` / `src/cursor.ts` / `src/opencode.ts` | Per-client config writers (hooks + MCP + rule/skill); hooks call the `on-stop` dispatcher. OpenCode uses a `session.idle` plugin instead of a hooks file |
 | `src/send.ts` / `src/login.ts` / `src/mcp.ts` | Core send, pairing, and MCP server (incl. `gocode_launch_autopilot`) |
+| `src/desktop_notify.ts` | Branded native desktop banners (macOS `GoCode.app` / Windows WinRT toast / Linux `notify-send`); zero-dep, best-effort; macOS click-through opens the IDE window |
+| `src/notify_copy.ts` | Banner wording mirror — reproduces the server/Flutter title/body decoration so the desktop banner reads word-for-word like the phone |
+| `assets/gocode-icon.{png,ico}` | Bundled GoCode icon used to brand desktop banners |
 | `src/launch.ts` | Shared `launch()` core behind the `launch`/`autopilot` command + the MCP tool |
 | `src/push.ts` | Auto-push flow behind the `on-stop` dispatcher — git add/commit/push, FF-only |
 | `src/commit_message.ts` | AI commit-message resolution chain + deterministic fallback |

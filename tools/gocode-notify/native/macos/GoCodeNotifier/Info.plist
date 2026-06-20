@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- CFBundleIdentifier MUST stay stable across rebuilds: macOS keys the user's
+       notification-authorization grant off it, so changing it would forget the
+       Allow. This is DISTINCT from the legacy applet's `com.gocode.notify.desktop`
+       on purpose: the signed helper owns its own identity in System Settings →
+       Notifications so a poisoned/denied state on the old shared id can't block
+       the signed app's grant. Mirrors HELPER_BUNDLE_ID in mac_helper.ts. -->
+  <key>CFBundleIdentifier</key>
+  <string>com.gocode.notify.helper</string>
+  <key>CFBundleName</key>
+  <string>GoCode</string>
+  <key>CFBundleDisplayName</key>
+  <string>GoCode</string>
+  <key>CFBundleExecutable</key>
+  <string>GoCodeNotifier</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleShortVersionString</key>
+  <string>1.0.0</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <!-- LSUIElement: a faceless background helper — no Dock icon, no menu bar. -->
+  <key>LSUIElement</key>
+  <true/>
+  <key>LSMinimumSystemVersion</key>
+  <string>11.0</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>NSHumanReadableCopyright</key>
+  <string>© BIGSMS Pty Ltd</string>
+</dict>
+</plist>
