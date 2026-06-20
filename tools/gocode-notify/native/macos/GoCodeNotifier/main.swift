@@ -147,7 +147,15 @@ final class Delegate: NSObject, UNUserNotificationCenterDelegate {
 // MARK: - main
 
 let argv = Array(CommandLine.arguments.dropFirst())
-let command = argv.first ?? "status"
+// A click on a delivered banner RELAUNCHES this app bundle with NO arguments
+// (LaunchServices re-opens the .app so it can deliver the click to our
+// `didReceive` delegate). We must NOT treat that as the default `status` command
+// — `status` exits in milliseconds, BEFORE `didReceive` ever fires, so the click
+// would do nothing (exactly the "clicking does nothing" bug). So: no args ⇒ the
+// special internal `await-click` mode, which keeps the run loop alive briefly so
+// the delegate can handle the click (open the IDE/project) and then exits. An
+// EXPLICIT `status` call (which always passes the word "status") is unaffected.
+let command = argv.first ?? "await-click"
 let flags = parseArgs(Array(argv.dropFirst()))
 
 // A hard wall-clock cap so a wedged authorization callback can never hang a hook.
@@ -311,6 +319,20 @@ case "notify":
                 }
             }
         }
+    }
+
+case "await-click":
+    // Click-relaunch path: we were re-opened (no args) so macOS can deliver a
+    // banner click to our `didReceive` delegate, which opens the IDE/project and
+    // terminates. We just keep the run loop alive long enough for that callback
+    // to arrive. If NO click is pending (e.g. the app was opened directly from
+    // Finder), the short backstop below exits cleanly so we never linger. This
+    // window is deliberately small: `didReceive` fires near-immediately on a
+    // real click. (Kept well under any caller timeout; this path has no caller.)
+    DispatchQueue.global().asyncAfter(deadline: .now() + 3.0) {
+        // No click arrived within the window → nothing to do; exit silently with
+        // a parseable line (consumed by no one on this path).
+        finish(["ok": true, "status": "no_click"], code: 0)
     }
 
 default:
