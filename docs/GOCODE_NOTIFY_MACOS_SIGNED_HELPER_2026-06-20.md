@@ -154,6 +154,50 @@ Two things matter for a banner to actually POP (not just land in history):
   validation passes. Notarization is an optional `NOTARIZE=1` path in the build
   script for a future hardening pass.
 
+## Phone ↔ Computer sync & turning notifications off
+
+Desktop banners cover the **same events** as the phone push, with **word-for-word
+identical copy** (a test-pinned port of the server's `_decorated_title` + the
+Flutter client in `notify_copy.ts`, enforced by `notify_copy.test.ts`):
+
+| Event | Title | Emoji |
+|---|---|---|
+| Agent asks a question (`awaiting_input`) | "Agent needs you" | ❓ |
+| Agent finished (`finished`) | "Agent finished" | ✅ |
+| Agent hit an error (`error`) | "Agent hit an error" | ❌ |
+| Autopilot/Ralph waiting (`ralph_waiting`) | needs you | ❓ |
+| Autopilot halted (`loop_halted`) | "Autopilot halted — needs you" | ⚠️ |
+| Autopilot finished (`loop_completed`) | "Autopilot finished" | ✅ |
+
+**Two independent ways to turn the COMPUTER banner off:**
+
+1. **Server-synced GoCode setting** (`settings.desktop.enabled`) — flip it from the
+   phone app, the in-app settings, or the terminal, and it silences the computer
+   banner **without** touching the phone push. `on_stop.ts` reads the SAME
+   server-synced `NotifySettings` the phone push uses, so a toggle anywhere
+   propagates everywhere. The server schema (`notify_settings_schema.py`,
+   `desktop.enabled` / `desktop.sound`) was deployed in image `e3d9abf-patches-v80`
+   (2026-06-20). `desktop.sound:false` keeps the banner but drops the sound.
+2. **OS-level** — System Settings → Notifications → **GoCode** → toggle
+   "Allow Notifications" off (or set the alert style to None). This is the
+   standard macOS per-app control and is fully independent of the phone.
+
+The phone toggle and the computer's macOS toggle are independent device-level
+controls; the GoCode `desktop.enabled` setting is the cross-device switch.
+
+## Verified live (2026-06-20, macOS 26.4)
+
+- Native "GoCode would like to send notifications" Allow dialog popped; after
+  Allow, a branded top-right banner appeared **with sound** — NO Mac restart
+  needed. A fresh `npx @trygocode/notify` install gets the same signed bundle.
+- `@trygocode/notify@0.6.0` published to npm; the Developer-ID signature was
+  verified intact on a fresh download from the registry (TeamID 88DC7KFY7M).
+- Earlier "banner only in history / needs restart" symptoms were artifacts of dev
+  testing (repeated re-signing with different identities → ad-hoc test sigs), NOT
+  something a real one-time install hits. The `defaults export com.apple.ncprefs`
+  "0 entries" signal was a STALE on-disk cache on macOS 26.4 and is unreliable —
+  the only ground truth is whether a banner visibly pops.
+
 ## Dependencies / Side Effects
 
 - If you edit `main.swift`, you MUST re-run `native/macos/build_and_sign.sh` and
