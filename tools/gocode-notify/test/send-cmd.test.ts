@@ -1,6 +1,16 @@
 // Tests for the `gocode-notify send` CLI command (cmdSend): kind-enum
 // validation, flag→payload mapping, the PRD §4.4 non-blocking contract
 // (always exit 0 on a valid send), and offline-outbox enqueue/flush wiring.
+//
+// Hard-disable the desktop banner for THIS test process: `cmdSend` now fires a
+// branded desktop banner in parallel with the phone push (so questions/errors
+// pop on the computer too), and that path resolves settings (an extra fetch) +
+// would raise a real OS banner. Setting this BEFORE importing the module under
+// test makes `fireSendDesktop` a true no-op, so these tests assert ONLY the
+// phone-send contract (request count, payload, outbox). The desktop path has its
+// own dedicated tests. `node --test` runs each file in its own process, so this
+// only affects this file.
+process.env.GOCODE_NOTIFY_NO_DESKTOP = "1";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";

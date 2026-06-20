@@ -107,8 +107,20 @@ export async function deriveRepoIdentity(
   const normalized = normalizeRemoteUrl(url);
 
   if (!normalized) {
-    const base = path.basename(path.resolve(cwd)) || "repo";
-    return { repo_key: `local:${base}`, repo_label: base, synced: false };
+    // `path.basename("/")` is "" (the hook can run with cwd = filesystem root,
+    // e.g. when the IDE spawns it detached without a project cwd). Keep a STABLE
+    // dedup key in that case (`local:repo`) but DON'T surface the meaningless
+    // literal "repo" as the user-facing label — leave `repo_label` EMPTY so the
+    // display layer (`projectLabel`) falls through to its smarter cwd-walk /
+    // omits the project rather than showing "GoCode · repo". (Previously this
+    // hard-coded `|| "repo"` for BOTH the key and the label, which is the cause
+    // of the "repo" project name users saw on root-cwd hook runs.)
+    const base = path.basename(path.resolve(cwd));
+    return {
+      repo_key: `local:${base || "repo"}`,
+      repo_label: base,
+      synced: false,
+    };
   }
 
   return {
