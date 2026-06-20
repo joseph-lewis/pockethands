@@ -153,6 +153,13 @@ let flags = parseArgs(Array(argv.dropFirst()))
 // A hard wall-clock cap so a wedged authorization callback can never hang a hook.
 let timeoutSec = Double(flags["timeout"] ?? "") ?? 20.0
 
+/// Slack after `UNUserNotificationCenter.add()`'s completion before the `notify`
+/// path exits, so `usernoted` finishes taking ownership of the request (XPC
+/// handoff) for BACKGROUND delivery. NOT a wait for on-screen render — `add()`
+/// already completed on enqueue. Empirically reliable on macOS 11–26; bump this
+/// if a future OS needs more handoff slack. Kept well under `timeoutSec`.
+let kPostAddExitDelaySec: Double = 0.15
+
 // UNUserNotificationCenter REQUIRES a bundled app context. We are launched as the
 // app bundle's executable, so `UNUserNotificationCenter.current()` is valid. We
 // still create an NSApplication so the run loop + notification delivery work.
@@ -227,7 +234,12 @@ case "notify":
     // ok:true/posted there would be a lie (and the Node hot path keys its
     // signed-vs-applet choice off a cached "authorized", so a stale-authorized
     // cache after the user revokes permission must be reported honestly).
-    center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in
+    // We request FULL authorization ([.alert,.sound,.badge]) — NOT `.provisional`
+    // — so on macOS the resulting status is `.authorized` or `.denied`, never
+    // `.provisional` (which is a quiet-delivery state that would NOT pop a
+    // banner). We still accept `.provisional` defensively below in case a future
+    // option set or OS path yields it, but we never opt into it here.
+    center.requestAuthorization(options: [.alert, .sound, .badge]) { _, authError in
         center.getNotificationSettings { settings in
             // `.ephemeral` is iOS-only (unavailable on macOS), so we don't list
             // it here — `.authorized` / `.provisional` are the macOS "can post"
@@ -236,12 +248,17 @@ case "notify":
                 || settings.authorizationStatus == .provisional
             if !authed {
                 // Not allowed to present — report the real status so the caller
-                // can fall back to the applet and refresh its cache.
-                finish([
+                // can fall back to the applet and refresh its cache. Surface the
+                // underlying requestAuthorization error (if any) in `detail` so a
+                // permission/signing/handoff failure is diagnosable from the JSON
+                // result rather than collapsing to a bare "not authorized".
+                var fields: [String: Any] = [
                     "ok": false,
                     "status": statusString(settings.authorizationStatus),
-                    "detail": "not authorized to post notifications",
-                ])
+                    "detail": authError?.localizedDescription ?? "not authorized to post notifications",
+                ]
+                if authError != nil { fields["authError"] = authError!.localizedDescription }
+                finish(fields)
             }
             // CRITICAL (2026-06-20): for a "show me a banner" helper we want
             // BACKGROUND delivery — post, then EXIT quickly so the system applies
@@ -260,10 +277,15 @@ case "notify":
                 if let error = error {
                     finish(["ok": false, "status": "add_failed", "detail": error.localizedDescription])
                 }
-                // ~150ms is enough for usernoted to take ownership of the request
+                // Give `usernoted` a brief moment to take ownership of the request
                 // before we exit; the banner is then shown by the system after
-                // we're gone (background delivery). Well under the hard timeout.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                // we're gone (background delivery). This is intentionally small
+                // (well under the hard timeout) — `add()`'s completion already
+                // fires on successful enqueue, so this is just slack for the XPC
+                // handoff, not a wait for on-screen render. Empirically reliable
+                // on macOS 11–26; tune via this named constant if a future OS
+                // needs more slack.
+                DispatchQueue.main.asyncAfter(deadline: .now() + kPostAddExitDelaySec) {
                     finish(["ok": true, "status": "posted", "id": reqId])
                 }
             }

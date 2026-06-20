@@ -529,6 +529,17 @@ npm publish, real-device E2E), see
 
 ## Changelog
 
+### 0.6.1
+
+- **Banner now reliably POPS top-right (not just history).** The signed helper
+  posts the notification then exits ~150ms later so macOS does BACKGROUND
+  delivery (the system shows the banner per the user's settings). The previous
+  attempt to force foreground delivery via `willPresent` suppressed the banner to
+  Notification Center history — verified fixed live on macOS 26.4.
+- Surface the underlying `requestAuthorization` error in the helper's JSON result
+  (`detail`/`authError`) instead of collapsing to a bare "not authorized".
+- Extract the post-`add()` exit delay to a documented named constant.
+
 ### 0.6.0
 
 - **Real native macOS "Allow Notifications" dialog (signed helper).** GoCode now
