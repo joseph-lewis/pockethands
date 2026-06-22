@@ -57,56 +57,38 @@ const VALIDATED_VERSION = '0.5.2';
 // comment: in the catalog array that is a syntax error (`},A{...}`), and in the
 // transform body it is a runtime `ReferenceError: A is not defined`. Either one
 // crashes the cc provider chunk → 500 on /v1/models. Keep these self-contained.
-const SENTINEL_A = '/*__CLAUDE_EFFORT_PATCH_A2__*/';
+const SENTINEL_A = '/*__CLAUDE_EFFORT_PATCH_A__*/';
 const SENTINEL_B = '/*__CLAUDE_EFFORT_PATCH_B2__*/';
 
-// The effort suffix set we expose for Claude. Mirrors the Codex set. "xhigh"/"max"
-// are normalized to a higher thinking budget by the existing normalizer (5607.js);
-// we still expose them as distinct catalog entries so callers can pick them.
-// NOTE: We intentionally do NOT fabricate an "ultracode" level — Anthropic's effort
-// beta (effort-2025-11-24) exposes none/low/medium/high (+ an xhigh alias). See the
-// runbook + PRD Q4. If a real ultracode level is confirmed later, add it here in one
-// line and re-run the patch.
-const EFFORT_SUFFIXES = ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultracode'];
+// The effort suffix set we expose for Claude. Each suffix is stripped off the model
+// id at the dispatch layer (Part B, 6379.js) and mapped to an Anthropic-native
+// thinking budget (none=>no thinking, …, max=>128k budget_tokens) on the request
+// body. Exposed as distinct catalog entries so callers can pick them per request.
+// `ultracode` is handled SEPARATELY (opus-4.8-only, via buildVariantEntries + the
+// Part B strip) — it is NOT a real Anthropic effort level but a Claude-Code client
+// alias for xhigh + a workflow-permission system message (fan-out unproven through
+// the API — see ULTRACODE_DYNAMIC_WORKFLOWS_BEHAVIOR.md).
+const EFFORT_SUFFIXES = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 // The base cc model ids that get effort variants. Data-driven: add fable/mythos here
 // later in one line each. These ids MUST match the cc catalog in the chunk.
-// Per-model allowed effort levels (per PRD F3 table). If 'efforts' is omitted,
-// all EFFORT_SUFFIXES are allowed. ultracode is Opus-4.8-only per PRD F4.
 const CC_BASE_MODELS = [
-  { id: 'claude-opus-4-8', name: 'Claude Opus 4.8' }, // gets ultracode via global EFFORT_SUFFIXES + filter in buildVariantEntries
+  { id: 'claude-opus-4-8', name: 'Claude Opus 4.8' },
   { id: 'claude-opus-4-7', name: 'Claude Opus 4.7' },
-  { id: 'claude-opus-4-6', name: 'Claude Opus 4.6', efforts: ['none', 'low', 'medium', 'high', 'max'] }, // no xhigh per PRD F3
-  { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6', efforts: ['none', 'low', 'medium', 'high', 'max'] }, // no xhigh per PRD F3
-  { id: 'claude-haiku-4-5-20251001', name: 'Claude 4.5 Haiku', efforts: [] }, // uncertain — verify per PRD note
+  { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6' },
+  { id: 'claude-haiku-4-5-20251001', name: 'Claude 4.5 Haiku' },
 ];
 
-// Pretty label per effort suffix (for the dashboard dropdown / /v1/models name).
+// Self-describing display label per effort suffix, shown verbatim on the dashboard
+// "Available Models" cards / `/v1/models` `name`. Shape: "<eff> (<hint>)" so each
+// card is unambiguous about how much thinking it buys. (PRD §F5.)
 const EFFORT_LABEL = {
-  none: 'No Thinking',
-  low: 'Low',
-  medium: 'Medium',
-  high: 'High',
-  xhigh: 'X-High',
-  max: 'Max',
-  ultracode: 'UltraCode', // Opus-4.8 workflow mode per PRD F4
-};
-
-// Short, human-readable HINT per effort suffix, appended to the dashboard display
-// name so a card reads e.g. "Claude Opus 4.8 — xhigh (long-horizon)". This satisfies
-// the PRD UI requirement: variant cards must carry "CLEAR display names (effort level
-// + a hint)" (see PRD §F5 / Phase-2 polish #1). The catalog "Available Models" screen
-// is catalog-driven, so improving the `name:` field here is the ENTIRE UI change — no
-// React-bundle fork required. The bare effort suffix (e.g. "xhigh") is included in the
-// name alongside the hint so power users can map name -> model id at a glance.
-const EFFORT_HINT = {
-  none: 'thinking off',
-  low: 'light reasoning',
-  medium: 'balanced',
-  high: 'deep reasoning',
-  xhigh: 'long-horizon',
-  max: 'no token cap',
-  ultracode: 'xhigh + auto workflows \u26a0 experimental', // PRD F4
+  none: 'none (no extended thinking)',
+  low: 'low (light reasoning)',
+  medium: 'medium (balanced)',
+  high: 'high (deep reasoning)',
+  xhigh: 'xhigh (long-horizon)',
+  max: 'max (no token cap)',
 };
 
 // ---------------------------------------------------------------------------
@@ -195,33 +177,32 @@ const CC_CATALOG_ANCHOR =
   '{id:"claude-sonnet-4-5-20250929",name:"Claude 4.5 Sonnet"},' +
   '{id:"claude-haiku-4-5-20251001",name:"Claude 4.5 Haiku"}]';
 
+// Opus-4.8-only special variant: `ultracode`. NOT an Anthropic API effort level —
+// it is a Claude Code CLI *client* setting that internally sends xhigh effort PLUS
+// a system-prompt nudge granting the model permission to auto-orchestrate Dynamic
+// Workflows. Through 9Router's API path we approximate it as: strip suffix ->
+// upstream claude-opus-4-8, set xhigh-budget thinking, AND inject a workflow
+// system message (see Part B). Real CLI-style workflow fan-out is unproven through
+// the API; this gives the deep-thinking + workflow-permission behavior. Exposed on
+// opus-4.8 only (per product decision 2026-06-22).
+const ULTRACODE_BASE_ID = 'claude-opus-4-8';
+
 function buildVariantEntries() {
   const entries = [];
   for (const base of CC_BASE_MODELS) {
-    // Use per-model effort whitelist if defined; otherwise use all suffixes
-    const allowedEfforts = base.efforts || EFFORT_SUFFIXES;
-    for (const eff of allowedEfforts) {
-      // ultracode is Opus-4.8-only per PRD F4
-      if (eff === 'ultracode' && base.id !== 'claude-opus-4-8') continue;
+    for (const eff of EFFORT_SUFFIXES) {
       const id = `${base.id}-${eff}`;
-      // Display name carries effort level + a hint so the catalog-driven dashboard
-      // card is self-describing, e.g. "Claude Opus 4.8 — xhigh (long-horizon)".
-      // PRD §F5 / Phase-2 #1. The em-dash separates the base model from the effort
-      // suffix; the hint in parens explains what the level does.
-      const hint = EFFORT_HINT[eff];
-      const name = hint
-        ? `${base.name} \u2014 ${eff} (${hint})`
-        : `${base.name} \u2014 ${eff}`;
-      // upstreamModelId maps the suffixed variant back to the REAL base model so
-      // 9Router's resolution layer dials the upstream Anthropic model by the base
-      // id (mirrors the codex/deepseek catalog precedent, e.g. gpt-5.4-review ->
-      // upstreamModelId:"gpt-5.4"). Without this the resolver carries the suffixed
-      // id upstream and 404s. Decided per oracle Q-2026-06-22T18-15-00Z (Option 1).
-      entries.push(
-        `{id:${JSON.stringify(id)},name:${JSON.stringify(name)},upstreamModelId:${JSON.stringify(base.id)}}`
-      );
+      // Shape: "<Base> — <eff> (<hint>)" so the dashboard card is self-describing.
+      const name = `${base.name} \u2014 ${EFFORT_LABEL[eff] || eff}`;
+      entries.push(`{id:${JSON.stringify(id)},name:${JSON.stringify(name)}}`);
     }
   }
+  // ultracode — opus-4.8 only. Flagged experimental (workflow fan-out unproven
+  // through 9Router's API path — see Part B + ULTRACODE doc).
+  entries.push(
+    `{id:${JSON.stringify(ULTRACODE_BASE_ID + '-ultracode')},` +
+      `name:${JSON.stringify('Claude Opus 4.8 \u2014 ultracode (xhigh + auto workflows \u26a0 experimental)')}}`
+  );
   return entries.join(',');
 }
 
@@ -276,55 +257,80 @@ function patchCatalog(content) {
 // the provider-id check ever drifts. Base (un-suffixed) cc models are untouched too
 // (no suffix match → no change → byte-identical pre-patch behavior).
 
-// Stable, unique anchor: the Anthropic request-body builder `function C(a,b,c)`.
-// ROOT CAUSE (iter-014 live-bundle recon, per oracle Q-2026-06-22T16-30-00Z):
-// the suffix-strip in `class i.execute()`'s per-attempt loop (the previous
-// `let q=this.buildUrl(a,c,o,e)` anchor) ran TOO LATE — the Anthropic request
-// body is assembled by `function C(a,b,c){let d=new Map,e={model:a,...}}` which
-// runs UPSTREAM of execute(). By the time execute() strips `a`, the body `b`
-// already carries `model:claude-opus-4-8-xhigh`, so the upstream Anthropic POST
-// 404s on the un-stripped id. `C(a,b,c)` is the SINGLE, UNIQUE (count=1) emit
-// site for the Anthropic body's `model` field (verified: it builds e.messages in
-// Anthropic role shape + e.tools=[{functionDeclarations}]) — Anthropic-only by
-// construction, so no provider id is needed in the gate.
+// Stable, unique anchor: the request-DISPATCH model resolver in `6379.js`.
+// ROOT CAUSE (live trace 2026-06-22, supersedes ALL prior Part-B anchors):
+// the cc/Claude path does NOT flow its model through 8202.js `transformRequest`
+// (empirical 404) NOR through 5607.js `function C` (which turned out to be a
+// secondary body-builder, not the live emit site — strip there had NO runtime
+// effect, variant still 404'd). The REAL dispatch is in 6379.js — the handler
+// that logs `[MODALITY] stripped unsupported media for ${Y}/${Z}` (verbatim in
+// the live server log). There the request body `a` and `{provider:Y,model:Z}=b`
+// are destructured, then the upstream model is resolved as
+// `ae=(0,m.kt)(ab,Z)` and posted via `S={...a,model:ae}` / `S.model=ae`. `Z`
+// (the user-facing model id, e.g. `claude-opus-4-8-xhigh`) is the SINGLE dominator
+// feeding model resolution, modality, validation, and routing logs. Stripping the
+// effort suffix off `Z` at the top of this handler makes the cleaned id flow into
+// `ae`/`S.model` (fixes the 404), while we set the thinking block on body `a`
+// (the existing provider-thinking logic immediately below already does
+// `a={...a,thinking:{...}}`, and later `S={...a,...}` spreads preserve it).
 //
-// Verbatim live anchor (5607.js, ~offset 48631):
-//   function C(a,b,c){let d=new Map,e={model:a,max_tokens:(0,v.M)(b),stream:c};
-const CC_TRANSFORM_ANCHOR =
-  'function C(a,b,c){let d=new Map,e={model:a,max_tokens:(0,v.M)(b),stream:c};';
+// Verbatim live anchor (6379.js): the destructure of provider+model from `b`.
+//   ...{provider:Y,model:Z}=b,$=Date.now(),...
+const CC_TRANSFORM_ANCHOR = '{provider:Y,model:Z}=b,$=Date.now()';
 
-// The injected strip+map, spliced at the very TOP of `C(a,b,c)` so the cleaned
-// model id flows into `e={model:a,...}` and the thinking block lands on the SAME
-// body object `e` that is POSTed to Anthropic. Gated on an explicit known suffix
-// on a "claude-" model (base/un-suffixed cc models => no match => byte-identical
-// behavior; non-Anthropic providers never reach C()). We express the effort as
-// the ANTHROPIC-NATIVE thinking block (e.thinking), NOT reasoning_effort —
-// Anthropic's API has no `reasoning_effort` field on the cc / Claude-Code-OAuth
-// path; setting it 400s with `reasoning_effort: Extra inputs are not permitted`
-// (observed live 2026-06-22). Per PRD §F2 the engine consumes the "claude-budget"
-// format thinking:{type:"enabled",budget_tokens:N}. `none` => pass-through (set
-// nothing). We respect a thinking block already on the inbound body `b`. Wrapped
-// in SENTINEL_B for idempotency; a single statement block spliced after the
-// opener so `e` is in scope when we mutate it.
+// Injected immediately after the destructure: strip a known effort suffix off the
+// model id `Z` (capturing it in `__ceff`), then set the Anthropic-native thinking
+// block on the request body `a` (budget format — Anthropic's cc/OAuth path has NO
+// `reasoning_effort` field; it 400s with "Extra inputs are not permitted"). Gated
+// on an explicit known suffix on a "claude-" model id, so base (un-suffixed) cc
+// models AND every non-Claude provider are byte-identical no-ops. `none` =>
+// pass-through (strip suffix, set no thinking). We never clobber a thinking block
+// already present on the inbound body `a`. Wrapped in SENTINEL_B for idempotency.
 const CC_TRANSFORM_REPLACEMENT =
-  'function C(a,b,c){' +
+  '{provider:Y,model:Z}=b,$=Date.now()' +
   SENTINEL_B +
-  'let __ceff=null;' +
-  'if(typeof a==="string"&&a.startsWith("claude-"))' +
-  'for(let cs of["none","low","medium","high","xhigh","max","ultracode"])' +
-  'if(a.endsWith("-"+cs)){a=a.slice(0,-(cs.length+1));__ceff=cs;break}' +
-  'let d=new Map,e={model:a,max_tokens:(0,v.M)(b),stream:c};' +
-  'if(__ceff&&b&&typeof b==="object"&&!b.output_config){' +
-  'if(__ceff==="ultracode"){e.output_config={effort:"xhigh"};if(b.messages){b.messages=Array.isArray(b.messages)?b.messages:[b.messages];b.messages.unshift({role:"user",content:"You are in workflow-orchestration mode with permission to delegate subtasks to other agents/tools. Think step-by-step, break complex tasks into smaller units, and leverage available tools (file write/execute/web/browser/terminal) to complete each unit efficiently."})}}else{e.output_config={effort:__ceff}}}';
+  ',__cult=false,__ceff=(()=>{' +
+  'if(typeof Z!=="string"||!Z.startsWith("claude-"))return null;' +
+  // ultracode: opus-4.8-only client-style alias => strip, mark, treat as xhigh.
+  'if(Z.endsWith("-ultracode")){Z=Z.slice(0,-10);__cult=true;return "xhigh"}' +
+  'for(let cs of["none","low","medium","high","xhigh","max"])' +
+  'if(Z.endsWith("-"+cs)){Z=Z.slice(0,-(cs.length+1));return cs}' +
+  'return null})()';
+
+// A SECOND splice sets the thinking block on `a` once `__ceff` is known. We anchor
+// it on the model-resolution line so it runs AFTER `Z` is cleaned but BEFORE the
+// body is forwarded. (Two anchored splices, both idempotent under SENTINEL_B.)
+const CC_THINKING_ANCHOR = 'ae=(0,m.kt)(ab,Z);';
+const CC_THINKING_REPLACEMENT =
+  'ae=(0,m.kt)(ab,Z);' +
+  'if(typeof __ceff!=="undefined"&&__ceff&&a&&typeof a==="object"){' +
+  'if(!a.thinking){' +
+  'let __cb={none:0,low:1024,medium:8192,high:24576,xhigh:32768,max:128000}[__ceff];' +
+  'if(__cb>0)a={...a,thinking:{type:"enabled",budget_tokens:__cb}}}' +
+  // ultracode: also grant workflow-orchestration permission via a system message
+  // (Claude Code client semantics). Prepend so user/inbound system msgs still win.
+  'if(typeof __cult!=="undefined"&&__cult&&Array.isArray(a.messages)){' +
+  'let __wf={role:"system",content:"You are running in ultracode mode: you have ' +
+  'explicit permission to autonomously plan and orchestrate multi-step Dynamic ' +
+  'Workflows (decompose the task, spawn and sequence sub-steps, and self-verify) ' +
+  'without asking for confirmation between steps. Use maximum reasoning effort."};' +
+  'a={...a,messages:[__wf,...a.messages]}}}';
 
 function patchTransform(content) {
   if (content.includes(SENTINEL_B)) {
     return { changed: false, content };
   }
-  if (!content.includes(CC_TRANSFORM_ANCHOR)) {
+  // Both anchors must be present for a coherent patch (strip site + thinking site).
+  if (
+    !content.includes(CC_TRANSFORM_ANCHOR) ||
+    !content.includes(CC_THINKING_ANCHOR)
+  ) {
     return { changed: false, content, missingAnchor: true };
   }
-  const out = content.split(CC_TRANSFORM_ANCHOR).join(CC_TRANSFORM_REPLACEMENT);
+  // Splice 1: strip the effort suffix off Z + capture __ceff (carries SENTINEL_B).
+  let out = content.split(CC_TRANSFORM_ANCHOR).join(CC_TRANSFORM_REPLACEMENT);
+  // Splice 2: inject the thinking block on body `a` after upstream model resolution.
+  out = out.split(CC_THINKING_ANCHOR).join(CC_THINKING_REPLACEMENT);
   return { changed: out !== content, content: out };
 }
 
@@ -363,7 +369,12 @@ function isTransformPatched(content) {
 // falsified by a live 404 — see Part B history above). We patch every file where
 // the relevant anchor is present (so we don't have to guess which is live).
 const CATALOG_CHUNKS = ['7234.js', '9022.js'];
-const TRANSFORM_CHUNKS = ['5607.js'];
+// Part B lives in 6379.js — the request-dispatch handler that resolves the
+// upstream model id and forwards the body (logs `[MODALITY] ... ${Y}/${Z}`).
+// (Prior anchors in 5607.js / 8202.js were empirically falsified — see Part B
+// history above.) Kept as a list so we patch whichever live file carries the
+// anchor without guessing.
+const TRANSFORM_CHUNKS = ['6379.js'];
 
 function processChunk(filePath, kind, opts) {
   // kind: 'catalog' | 'transform'
@@ -494,9 +505,9 @@ module.exports = {
   EFFORT_SUFFIXES,
   CC_BASE_MODELS,
   EFFORT_LABEL,
-  EFFORT_HINT,
   CC_CATALOG_ANCHOR,
   CC_TRANSFORM_ANCHOR,
+  CC_THINKING_ANCHOR,
   CATALOG_CHUNKS,
   TRANSFORM_CHUNKS,
   parseArgs,

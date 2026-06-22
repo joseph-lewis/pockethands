@@ -6,7 +6,7 @@
  * Zero dependencies — a tiny assert harness so it runs with plain `node`.
  *
  * Coverage (PRD test-plan §1, static):
- *   - anchors found in the real fixtures (catalog in 7234 & 9022, transform in 5607)
+ *   - anchors found in the real fixtures (catalog in 7234 & 9022, transform in 6379)
  *   - new variant ids injected into the catalog
  *   - base (un-suffixed) model entries still present + UNCHANGED (regression)
  *   - idempotency: second run is a clean no-op
@@ -49,7 +49,7 @@ function makeFakePkg() {
   const cdir = path.join(root, 'app', '.next-cli-build', 'server', 'chunks');
   fs.mkdirSync(cdir, { recursive: true });
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: '9router', version: '0.5.2' }));
-  for (const f of ['7234.js', '9022.js', '5607.js']) {
+  for (const f of ['7234.js', '9022.js', '6379.js']) {
     fs.copyFileSync(path.join(FIXTURES, `chunk-${f}`), path.join(cdir, f));
   }
   return root;
@@ -64,14 +64,19 @@ function makeFakePkg() {
   ok(c9022.includes(P.CC_CATALOG_ANCHOR), '9022 contains cc catalog anchor');
 })();
 
-// --- Test 2: transform anchor present in the real fixture ------------------
+// --- Test 2: transform anchors present in the real fixture -----------------
 (function testTransformAnchorPresent() {
-  process.stdout.write('# transform anchor present in real fixtures\n');
-  const c5607 = fs.readFileSync(path.join(FIXTURES, 'chunk-5607.js'), 'utf8');
-  ok(c5607.includes(P.CC_TRANSFORM_ANCHOR), '5607 contains cc transform anchor');
-  // Anchor must be UNIQUE so the strip splices in exactly one place.
-  const n = c5607.split(P.CC_TRANSFORM_ANCHOR).length - 1;
-  eq(n, 1, '5607 transform anchor is unique');
+  process.stdout.write('# transform anchors present in real fixtures\n');
+  // Part B lives in the request-dispatch handler 6379.js (logs `[MODALITY]
+  // stripped unsupported media for ${Y}/${Z}`) — the REAL upstream model emit
+  // site. (Prior anchors in 5607.js/8202.js were empirically falsified by a live
+  // 404 — the cc/Claude OAuth path did not flow its model through them.)
+  const c6379 = fs.readFileSync(path.join(FIXTURES, 'chunk-6379.js'), 'utf8');
+  ok(c6379.includes(P.CC_TRANSFORM_ANCHOR), '6379 contains cc model-destructure anchor');
+  ok(c6379.includes(P.CC_THINKING_ANCHOR), '6379 contains cc upstream-model-resolve anchor');
+  // Both anchors must be UNIQUE so each splice lands in exactly one place.
+  eq(c6379.split(P.CC_TRANSFORM_ANCHOR).length - 1, 1, '6379 destructure anchor is unique');
+  eq(c6379.split(P.CC_THINKING_ANCHOR).length - 1, 1, '6379 model-resolve anchor is unique');
 })();
 
 // --- Test 3: catalog patch injects variants, keeps base, is idempotent -----
@@ -83,16 +88,15 @@ function makeFakePkg() {
   ok(r1.changed, 'first catalog patch reports changed');
   ok(r1.content.includes('claude-opus-4-8-xhigh'), 'variant claude-opus-4-8-xhigh injected');
   ok(r1.content.includes('claude-sonnet-4-6-high'), 'variant claude-sonnet-4-6-high injected');
-  // haiku has an empty effort whitelist (efforts:[]) so NO haiku variants exist;
-  // assert a variant that IS built (opus-4-8 none) instead.
   ok(r1.content.includes('claude-opus-4-8-none'), 'variant opus-4-8 none injected');
-  ok(!r1.content.includes('claude-haiku-4-5-20251001-low'), 'no haiku variant (empty effort whitelist)');
-  // every injected variant carries upstreamModelId pointing at its REAL base id
-  // (mirrors the codex/deepseek catalog precedent; required for upstream routing).
-  ok(r1.content.includes('{id:"claude-opus-4-8-xhigh",name:"Claude Opus 4.8 \u2014 xhigh (long-horizon)",upstreamModelId:"claude-opus-4-8"}'),
-    'opus-4-8-xhigh variant maps upstreamModelId to claude-opus-4-8');
-  ok(r1.content.includes('upstreamModelId:"claude-sonnet-4-6"'), 'sonnet variant maps upstreamModelId to base');
-  // base entry still present + intact
+  // ALL base models (incl haiku) get the full effort suffix set (product decision
+  // 2026-06-22: expose all 6 levels per model, no per-model whitelist).
+  ok(r1.content.includes('claude-haiku-4-5-20251001-xhigh'), 'haiku DOES get effort variants');
+  // ultracode is opus-4.8 only.
+  ok(r1.content.includes('claude-opus-4-8-ultracode'), 'opus-4-8 ultracode variant injected');
+  ok(!r1.content.includes('claude-opus-4-7-ultracode'), 'non-opus-4-8 base has no ultracode');
+  // base entry still present + intact (suffix-strip happens at the dispatch layer,
+  // so variant catalog ids do NOT carry an upstreamModelId field).
   ok(r1.content.includes('{id:"claude-opus-4-8",name:"Claude Opus 4.8"}'), 'base opus-4-8 entry preserved');
   // sentinel present
   ok(r1.content.includes(P.SENTINEL_A), 'catalog sentinel present');
@@ -105,26 +109,26 @@ function makeFakePkg() {
 // --- Test 4: transform patch strips suffix logic + idempotent --------------
 (function testTransformPatch() {
   process.stdout.write('# transform patch + idempotent\n');
-  const orig = fs.readFileSync(path.join(FIXTURES, 'chunk-5607.js'), 'utf8');
+  const orig = fs.readFileSync(path.join(FIXTURES, 'chunk-6379.js'), 'utf8');
 
   const r1 = P.patchTransform(orig);
   ok(r1.changed, 'first transform patch reports changed');
   ok(r1.content.includes(P.SENTINEL_B), 'transform sentinel present');
-  ok(r1.content.includes('a.endsWith("-"+cs)'), 'injected suffix-strip loop present');
-  // Part B is anchored on the Anthropic body-builder `function C(a,b,c)` and is
-  // gated by an explicit "claude-" prefix on the model id (C() is Anthropic-only
-  // by construction, so no provider-id check is needed — see apply-claude-effort.js
-  // Part B history). Base/un-suffixed cc models and non-Anthropic providers never
-  // match -> byte-identical behavior.
-  ok(r1.content.includes('a.startsWith("claude-")'), 'strip is gated on a "claude-" model id');
-  // The strip is spliced immediately INSIDE the C(a,b,c) opener, right after the
-  // sentinel, so the cleaned id flows into e={model:a,...}.
-  ok(r1.content.includes(P.SENTINEL_B + 'let __ceff=null;'),
-    'sentinel immediately precedes the suffix-strip inside C()');
-  // Effort lands as Anthropic-native output_config (NOT reasoning_effort, which 400s).
-  ok(r1.content.includes('e.output_config={effort:__ceff}'), 'effort mapped to output_config');
-  ok(r1.content.includes('let d=new Map,e={model:a,max_tokens:(0,v.M)(b),stream:c};'),
-    'body-builder body preserved after injection');
+  // Splice 1: strip the effort suffix off the model id `Z` (the user-facing id),
+  // capturing it in `__ceff`. Gated on a "claude-" prefix so base/un-suffixed cc
+  // models AND every non-Claude provider are byte-identical no-ops.
+  ok(r1.content.includes('Z.endsWith("-"+cs)'), 'injected suffix-strip loop present (on Z)');
+  ok(r1.content.includes('Z.startsWith("claude-")'), 'strip is gated on a "claude-" model id');
+  ok(r1.content.includes(P.SENTINEL_B + ',__cult=false,__ceff=(()=>'),
+    'sentinel immediately precedes the ultracode flag + suffix-strip after the destructure');
+  ok(r1.content.includes('Z.endsWith("-ultracode")'), 'ultracode alias handled in the strip');
+  // Splice 2: set the Anthropic-native thinking block (budget format) on body `a`
+  // after the upstream model is resolved. NOT reasoning_effort (the cc/OAuth path
+  // 400s with "Extra inputs are not permitted") — empirically verified live.
+  ok(r1.content.includes('a={...a,thinking:{type:"enabled",budget_tokens:__cb}}'),
+    'effort mapped to Anthropic-native thinking budget block on body a');
+  ok(r1.content.includes('ae=(0,m.kt)(ab,Z);if(typeof __ceff'),
+    'thinking splice lands right after upstream model resolution');
 
   const r2 = P.patchTransform(r1.content);
   eq(r2.changed, false, 'second transform patch is a no-op (idempotent)');
@@ -136,20 +140,13 @@ function makeFakePkg() {
   process.stdout.write('# variant entry builder\n');
   const v = P.buildVariantEntries();
   const count = (v.match(/\{id:/g) || []).length;
-  // Count is data-driven from the per-model effort whitelists, NOT bases*suffixes:
-  // - omitted `efforts` => all EFFORT_SUFFIXES (but ultracode is Opus-4.8-only)
-  // - explicit `efforts:[]` => no variants (haiku)
-  const expected = P.CC_BASE_MODELS.reduce((acc, base) => {
-    const allowed = base.efforts || P.EFFORT_SUFFIXES;
-    return acc + allowed.filter((e) => !(e === 'ultracode' && base.id !== 'claude-opus-4-8')).length;
-  }, 0);
-  eq(count, expected, 'variant count matches per-model effort whitelists');
+  // Count = (every base model × every effort suffix) + 1 ultracode (opus-4.8 only).
+  const expected = P.CC_BASE_MODELS.length * P.EFFORT_SUFFIXES.length + 1;
+  eq(count, expected, 'variant count = bases*suffixes + ultracode');
   ok(v.includes('"claude-opus-4-8-none"'), 'includes none variant');
   ok(v.includes('"claude-opus-4-8-max"'), 'includes max variant');
   ok(v.includes('"claude-opus-4-8-ultracode"'), 'opus-4-8 includes ultracode variant');
   ok(!v.includes('"claude-opus-4-7-ultracode"'), 'non-opus-4-8 base excludes ultracode');
-  // every entry carries upstreamModelId back to its base.
-  ok(v.includes('upstreamModelId:"claude-opus-4-8"'), 'variants carry upstreamModelId to base');
   // Display names carry effort level + a hint (PRD §F5 / Phase-2 #1): the dashboard
   // "Available Models" cards must be self-describing. Spot-check the three PRD-named
   // exemplars, then assert EVERY variant name has the "— <eff> (<hint>)" shape so no
@@ -213,17 +210,17 @@ function makeFakePkg() {
   const cdir = P.chunksDir(root);
   const c7234 = fs.readFileSync(path.join(cdir, '7234.js'), 'utf8');
   const c9022 = fs.readFileSync(path.join(cdir, '9022.js'), 'utf8');
-  const c5607 = fs.readFileSync(path.join(cdir, '5607.js'), 'utf8');
+  const c6379 = fs.readFileSync(path.join(cdir, '6379.js'), 'utf8');
   ok(P.isCatalogPatched(c7234), '7234 patched after main');
   ok(P.isCatalogPatched(c9022), '9022 patched after main');
-  ok(P.isTransformPatched(c5607), '5607 patched after main');
+  ok(P.isTransformPatched(c6379), '6379 patched after main');
   ok(c7234.includes('claude-opus-4-8-xhigh'), 'main injected variant into 7234');
 
   // Backup dir should contain a timestamped subdir with the touched chunks.
   const subdirs = fs.readdirSync(backupDir);
   ok(subdirs.length >= 1, 'backup timestamped subdir created');
   const bfiles = fs.readdirSync(path.join(backupDir, subdirs[0]));
-  ok(bfiles.includes('7234.js') && bfiles.includes('5607.js'), 'backups include touched chunks');
+  ok(bfiles.includes('7234.js') && bfiles.includes('6379.js'), 'backups include touched chunks');
   // Backup must be the ORIGINAL (un-patched) content.
   const bk7234 = fs.readFileSync(path.join(backupDir, subdirs[0], '7234.js'), 'utf8');
   ok(!P.isCatalogPatched(bk7234), 'backup of 7234 is the un-patched original');
@@ -254,10 +251,10 @@ function makeFakePkg() {
 // revert restores stock behavior": patch -> timestamped backup of the touched
 // chunks -> perform the README "Targeted" revert (copy backup chunks back over
 // the live chunks dir) -> every touched chunk is byte-identical to original
-// stock AND no longer patched. The revert covers exactly {7234,9022,5607}.js.
+// stock AND no longer patched. The revert covers exactly {7234,9022,6379}.js.
 (function testTargetedRevertRoundTrip() {
   process.stdout.write('# documented targeted revert restores stock bytes\n');
-  const TOUCHED = ['7234.js', '9022.js', '5607.js'];
+  const TOUCHED = ['7234.js', '9022.js', '6379.js'];
   const root = makeFakePkg();
   const cdir = P.chunksDir(root);
 
@@ -271,7 +268,7 @@ function makeFakePkg() {
 
   // Sanity: the live chunks are now patched and differ from stock.
   ok(P.isCatalogPatched(fs.readFileSync(path.join(cdir, '7234.js'), 'utf8')), '7234 patched pre-revert');
-  ok(P.isTransformPatched(fs.readFileSync(path.join(cdir, '5607.js'), 'utf8')), '5607 patched pre-revert');
+  ok(P.isTransformPatched(fs.readFileSync(path.join(cdir, '6379.js'), 'utf8')), '6379 patched pre-revert');
 
   // The timestamped backup dir must hold all three touched chunks (and be
   // byte-identical to stock — that is what "restores stock behavior" relies on).
@@ -296,7 +293,7 @@ function makeFakePkg() {
   }
   ok(!P.isCatalogPatched(fs.readFileSync(path.join(cdir, '7234.js'), 'utf8')), '7234 no longer patched after revert');
   ok(!P.isCatalogPatched(fs.readFileSync(path.join(cdir, '9022.js'), 'utf8')), '9022 no longer patched after revert');
-  ok(!P.isTransformPatched(fs.readFileSync(path.join(cdir, '5607.js'), 'utf8')), '5607 no longer patched after revert');
+  ok(!P.isTransformPatched(fs.readFileSync(path.join(cdir, '6379.js'), 'utf8')), '6379 no longer patched after revert');
 })();
 
 // --- Summary ----------------------------------------------------------------
