@@ -233,3 +233,11 @@ Notes: First-unchecked "Simulated update" is transitively blocked by Part B (suf
 Task (first-unchecked): Simulated update → variants come back automatically via start-time hook.
 Result: question_raised (blocking — Part B disk-patched but ZERO runtime effect, live-proven)
 Notes: Deployed correct repo apply-claude-effort.js (20516 bytes, `function C` re-anchor emitting `e.thinking`) to C:\9router-patches\ via chunked base64 (Prime fixed racy-sshpass with a 3-try retry wrapper; lesson recorded). Backup at C:\9router-patches\backups\20260622-163244\. Ran patch: catalog 7234/9022=already, transform 5607.js=PATCHED, B2 sentinel present. `nssm restart 9Router` clean. LIVE VERIFY: /v1/models lists all variants (incl cc/claude-opus-4-8-xhigh) ✅; base cc/claude-opus-4-8 POST=200 streams ✅; BUT suffixed cc/claude-opus-4-8-xhigh POST=404 echoing un-stripped `model: claude-opus-4-8-xhigh` to Anthropic ❌. So Part A works, Part B disk patch has no runtime effect — the iter-014 `function C` re-anchor was only static-validated (node --check), now live-disproven. Did NOT re-splice blindly (the documented Q-16-30/Q-17-00 spiral). Raised blocking Q-2026-06-22T16-45-00Z (subtype part_b_disk_patched_but_no_runtime_effect): default guess = run the marker test (Q-17-00 directive) then likely fix the CATALOG injection to give each variant a base-upstream-id (the variant's catalog `id` is probably itself the Anthropic model name) rather than a request-time strip. The Simulated-update task remains transitively blocked until Part B works live. Kept guardrails.md lesson (Prime + this evidence); reverted nothing else.
+
+### iter-023 @ 2026-06-22 17:55
+- Task picked: Simulated update (transitively blocked by live Part B 404)
+- Result: question_raised
+- Tests: skipped | Lint: skipped (no code change)
+- Root cause RELOCATED (Oracle Prime recon): patched body-transform `C` IS loaded & strips suffix into e.model, but upstream still gets full id ⇒ model decided by catalog-resolved id (Part A), NOT by C. Only one 5607.js; NSSM runs cli.js from pkg root (not a wrong-file issue).
+- Recorded guardrail lesson + raised Q-2026-06-22T17-55-00Z (severity blocking): which layer to fix — catalog-mapping vs resolution-strip. Default guess: resolution-strip (smallest, reversible).
+- Live artifact: .homer/iterations/iter-023/5607.live.js (128484 bytes).
