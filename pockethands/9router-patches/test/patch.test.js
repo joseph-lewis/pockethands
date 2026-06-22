@@ -1,0 +1,208 @@
+#!/usr/bin/env node
+/*
+ * patch.test.js — unit tests for apply-claude-effort.js against the REAL committed
+ * 9Router fixtures (pockethands/9router-patches/fixtures/chunk-*.js).
+ *
+ * Zero dependencies — a tiny assert harness so it runs with plain `node`.
+ *
+ * Coverage (PRD test-plan §1, static):
+ *   - anchors found in the real fixtures (catalog in 7234 & 9022, transform in 8202)
+ *   - new variant ids injected into the catalog
+ *   - base (un-suffixed) model entries still present + UNCHANGED (regression)
+ *   - idempotency: second run is a clean no-op
+ *   - backup written before edit
+ *   - missing-anchor aborts WITHOUT corrupting (no write, throws/returns no-anchor)
+ *   - transform suffix-strip logic actually strips a known suffix + sets effort
+ */
+
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const P = require('../apply-claude-effort.js');
+
+const FIXTURES = path.join(__dirname, '..', 'fixtures');
+
+let passed = 0;
+let failed = 0;
+
+function ok(cond, msg) {
+  if (cond) {
+    passed++;
+    process.stdout.write(`  ok - ${msg}\n`);
+  } else {
+    failed++;
+    process.stdout.write(`  FAIL - ${msg}\n`);
+  }
+}
+
+function eq(a, b, msg) {
+  ok(a === b, `${msg} (got ${JSON.stringify(a)}, want ${JSON.stringify(b)})`);
+}
+
+// Build a throwaway fake package tree pointing chunk files at copies of the
+// fixtures, so processChunk()/main() can run end-to-end without the box.
+function makeFakePkg() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'homer-openhandapp-9rtest-'));
+  const cdir = path.join(root, 'app', '.next-cli-build', 'server', 'chunks');
+  fs.mkdirSync(cdir, { recursive: true });
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: '9router', version: '0.5.2' }));
+  for (const f of ['7234.js', '9022.js', '8202.js']) {
+    fs.copyFileSync(path.join(FIXTURES, `chunk-${f}`), path.join(cdir, f));
+  }
+  return root;
+}
+
+// --- Test 1: catalog anchor present in the real fixtures -------------------
+(function testCatalogAnchorPresent() {
+  process.stdout.write('# catalog anchor present in real fixtures\n');
+  const c7234 = fs.readFileSync(path.join(FIXTURES, 'chunk-7234.js'), 'utf8');
+  const c9022 = fs.readFileSync(path.join(FIXTURES, 'chunk-9022.js'), 'utf8');
+  ok(c7234.includes(P.CC_CATALOG_ANCHOR), '7234 contains cc catalog anchor');
+  ok(c9022.includes(P.CC_CATALOG_ANCHOR), '9022 contains cc catalog anchor');
+})();
+
+// --- Test 2: transform anchor present in the real fixture ------------------
+(function testTransformAnchorPresent() {
+  process.stdout.write('# transform anchor present in real fixtures\n');
+  const c8202 = fs.readFileSync(path.join(FIXTURES, 'chunk-8202.js'), 'utf8');
+  ok(c8202.includes(P.CC_TRANSFORM_ANCHOR), '8202 contains cc transform anchor');
+})();
+
+// --- Test 3: catalog patch injects variants, keeps base, is idempotent -----
+(function testCatalogPatch() {
+  process.stdout.write('# catalog patch injects variants + idempotent\n');
+  const orig = fs.readFileSync(path.join(FIXTURES, 'chunk-7234.js'), 'utf8');
+
+  const r1 = P.patchCatalog(orig);
+  ok(r1.changed, 'first catalog patch reports changed');
+  ok(r1.content.includes('claude-opus-4-8-xhigh'), 'variant claude-opus-4-8-xhigh injected');
+  ok(r1.content.includes('claude-sonnet-4-6-high'), 'variant claude-sonnet-4-6-high injected');
+  ok(r1.content.includes('claude-haiku-4-5-20251001-low'), 'variant haiku-low injected');
+  // base entry still present + intact
+  ok(r1.content.includes('{id:"claude-opus-4-8",name:"Claude Opus 4.8"}'), 'base opus-4-8 entry preserved');
+  // sentinel present
+  ok(r1.content.includes(P.SENTINEL + 'A'), 'catalog sentinel present');
+
+  const r2 = P.patchCatalog(r1.content);
+  eq(r2.changed, false, 'second catalog patch is a no-op (idempotent)');
+  eq(r2.content, r1.content, 'idempotent content identical');
+})();
+
+// --- Test 4: transform patch strips suffix logic + idempotent --------------
+(function testTransformPatch() {
+  process.stdout.write('# transform patch + idempotent\n');
+  const orig = fs.readFileSync(path.join(FIXTURES, 'chunk-8202.js'), 'utf8');
+
+  const r1 = P.patchTransform(orig);
+  ok(r1.changed, 'first transform patch reports changed');
+  ok(r1.content.includes(P.SENTINEL + 'B'), 'transform sentinel present');
+  ok(r1.content.includes('a.endsWith(`-${s}`)'), 'injected suffix-strip loop present');
+  // The original encode call must still be intact downstream of the injection.
+  ok(r1.content.includes('return(0,h.yI)(e,a,f,g,j)}'), 'original encode call preserved');
+
+  const r2 = P.patchTransform(r1.content);
+  eq(r2.changed, false, 'second transform patch is a no-op (idempotent)');
+  eq(r2.content, r1.content, 'idempotent transform content identical');
+})();
+
+// --- Test 5: variant entry builder shape -----------------------------------
+(function testVariantBuilder() {
+  process.stdout.write('# variant entry builder\n');
+  const v = P.buildVariantEntries();
+  // 4 base models * 6 suffixes = 24 entries
+  const count = (v.match(/\{id:/g) || []).length;
+  eq(count, P.CC_BASE_MODELS.length * P.EFFORT_SUFFIXES.length, 'variant count = bases * suffixes');
+  ok(v.includes('"claude-opus-4-8-none"'), 'includes none variant');
+  ok(v.includes('"claude-opus-4-8-max"'), 'includes max variant');
+})();
+
+// --- Test 6: simulated runtime suffix-strip semantics ----------------------
+// Mirror the injected logic in isolation to assert the behavior is correct:
+// a base (un-suffixed) model is untouched (regression), a suffixed one strips +
+// sets effort, and an explicit reasoning_effort is respected.
+(function testStripSemantics() {
+  process.stdout.write('# suffix-strip semantics\n');
+  function strip(model, effortIn) {
+    let a = model;
+    let g = effortIn || null;
+    for (const s of ['none', 'low', 'medium', 'high', 'xhigh', 'max']) {
+      if (typeof a === 'string' && a.endsWith(`-${s}`)) {
+        a = a.slice(0, -(s.length + 1));
+        g = g || s;
+        break;
+      }
+    }
+    return { a, g };
+  }
+  // base model: unchanged, no effort forced -> identical to pre-patch
+  let r = strip('claude-opus-4-8', null);
+  eq(r.a, 'claude-opus-4-8', 'base model name unchanged');
+  eq(r.g, null, 'base model effort stays null (pre-patch behavior preserved)');
+  // suffixed model: stripped + effort set
+  r = strip('claude-opus-4-8-xhigh', null);
+  eq(r.a, 'claude-opus-4-8', 'xhigh variant strips to base model');
+  eq(r.g, 'xhigh', 'xhigh variant sets effort=xhigh');
+  // explicit reasoning_effort wins over suffix
+  r = strip('claude-opus-4-8-low', 'high');
+  eq(r.a, 'claude-opus-4-8', 'explicit-effort variant still strips suffix');
+  eq(r.g, 'high', 'explicit reasoning_effort respected over suffix');
+  // dated id with suffix
+  r = strip('claude-haiku-4-5-20251001-medium', null);
+  eq(r.a, 'claude-haiku-4-5-20251001', 'dated id strips only the effort suffix');
+  eq(r.g, 'medium', 'dated id sets effort=medium');
+})();
+
+// --- Test 7: end-to-end main() with backup + idempotency -------------------
+(function testMainEndToEnd() {
+  process.stdout.write('# main() end-to-end + backup + idempotency\n');
+  const root = makeFakePkg();
+  const backupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'homer-openhandapp-9rbk-'));
+
+  // First apply
+  P.main(['node', 'apply', '--dir', root, '--backup-dir', backupDir]);
+
+  const cdir = P.chunksDir(root);
+  const c7234 = fs.readFileSync(path.join(cdir, '7234.js'), 'utf8');
+  const c9022 = fs.readFileSync(path.join(cdir, '9022.js'), 'utf8');
+  const c8202 = fs.readFileSync(path.join(cdir, '8202.js'), 'utf8');
+  ok(P.isCatalogPatched(c7234), '7234 patched after main');
+  ok(P.isCatalogPatched(c9022), '9022 patched after main');
+  ok(P.isTransformPatched(c8202), '8202 patched after main');
+  ok(c7234.includes('claude-opus-4-8-xhigh'), 'main injected variant into 7234');
+
+  // Backup dir should contain a timestamped subdir with the touched chunks.
+  const subdirs = fs.readdirSync(backupDir);
+  ok(subdirs.length >= 1, 'backup timestamped subdir created');
+  const bfiles = fs.readdirSync(path.join(backupDir, subdirs[0]));
+  ok(bfiles.includes('7234.js') && bfiles.includes('8202.js'), 'backups include touched chunks');
+  // Backup must be the ORIGINAL (un-patched) content.
+  const bk7234 = fs.readFileSync(path.join(backupDir, subdirs[0], '7234.js'), 'utf8');
+  ok(!P.isCatalogPatched(bk7234), 'backup of 7234 is the un-patched original');
+
+  // Second apply = idempotent (content unchanged).
+  const before = fs.readFileSync(path.join(cdir, '7234.js'), 'utf8');
+  P.main(['node', 'apply', '--dir', root, '--backup-dir', backupDir]);
+  const after = fs.readFileSync(path.join(cdir, '7234.js'), 'utf8');
+  eq(after, before, 'second main() run leaves chunk byte-identical (idempotent)');
+})();
+
+// --- Test 8: missing-anchor never corrupts ---------------------------------
+(function testMissingAnchor() {
+  process.stdout.write('# missing anchor is a clean no-op (no corruption)\n');
+  const junk = 'function unrelated(){return 1}';
+  const rc = P.patchCatalog(junk);
+  eq(rc.changed, false, 'catalog: missing anchor -> not changed');
+  ok(rc.missingAnchor === true, 'catalog: missing anchor flagged');
+  eq(rc.content, junk, 'catalog: content untouched when anchor missing');
+  const rt = P.patchTransform(junk);
+  eq(rt.changed, false, 'transform: missing anchor -> not changed');
+  ok(rt.missingAnchor === true, 'transform: missing anchor flagged');
+  eq(rt.content, junk, 'transform: content untouched when anchor missing');
+})();
+
+// --- Summary ----------------------------------------------------------------
+process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
+process.exit(failed === 0 ? 0 : 1);

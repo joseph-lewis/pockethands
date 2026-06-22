@@ -15,7 +15,7 @@
 - [ ] Simulated update (`npm i -g 9router` then restart) → variants come back automatically via the start-time patch hook. Logins/usage DB untouched.
 - [ ] Timestamped backup exists and a documented revert restores stock behavior.
 - [ ] No other provider (cx/kr/kc/cl/gh) is affected.
-- [ ] Patch source + runbook committed to this repo.
+- [x] Patch source + runbook committed to this repo.
 <!-- TASKS_END -->
 
 ## When all boxes are checked
