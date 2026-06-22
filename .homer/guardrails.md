@@ -196,3 +196,15 @@ EXACT NEXT STEPS (worker, full budget):
    "content":"Reply OK"}]}' → MUST be 200 (not 404 `model: claude-opus-4-8-xhigh`).
    Then stream=true + tools to confirm thinking + tool_calls. Only THEN check the box.
    If 500 → revert+restart to restore 200, capture NSSM AppStderr before re-editing.
+
+### 2026-06-22 LESSON (iter-006) — class `s.transformRequest` in 8202.js is NOT the cc dispatch path
+Empirically PROVEN by live 404: stripping the effort suffix off both `a` AND `c.model` inside
+8202.js class `s` `transformRequest(a,b)` (the `(0,k.Z)({provider:this.provider,model:a,body:c})`
+anchor, cc-gated) was deployed live (verify=patched/patched, service restarted) and STILL returns
+`[claude/claude-opus-4-8-xhigh] [404] model: claude-opus-4-8-xhigh`. Base model works (200).
+BOTH oracle anchors (8202 class `s` AND the Cursor `(a,b,c,d)`) are now falsified. The cc provider
+in 7234.js is a DATA-DRIVEN config object, so it does NOT flow through 8202.js class `s` at all.
+NEXT: anchor Part B in `7234.js` at `async function n(a,b)` (the real `api.anthropic.com/v1/messages`
+POST) — grep the live 7234.js for the model-assignment line and strip the suffix THERE. Do NOT
+re-try the 8202.js anchor. To deploy over SSH use `powershell -EncodedCommand <utf16le-b64>`
+(multi-line -Command strings get mangled by SSH arg-splitting; stdin piping hangs).

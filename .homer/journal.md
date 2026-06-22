@@ -92,3 +92,19 @@ oracle question Q-2026-06-22T15-05-00Z (which anchor is the TRUE cc dispatch; de
 also strip suffix off body.model in the existing patched anchor). Reverted repo code/test
 changes per protocol; kept the durable guardrails lesson (records the verbatim anchor so next
 iter can reconstruct). Box NOT checked.
+
+## iter-006 — 2026-06-22
+Task: A suffixed variant returns a correct streamed completion, with extended thinking engaged, AND tool-calls still work (live POST).
+Result: question_raised
+Implemented oracle Q-15-05-00Z exactly: corrected Part B to strip the effort suffix off BOTH
+`a` AND `c.model` inside class `s`'s transformRequest(a,b) `(0,k.Z)({provider,model:a,body:c})`
+path in 8202.js, cc-gated. Offline: applied to STOCK 8202.js backup → node --check clean,
+injected code verbatim-correct. Deployed live via -EncodedCommand (avoided SSH quoting hell):
+restored stock 8202.js → reapplied corrected patch → verify=patched/patched → restarted 9Router
+service. LIVE POST cc/claude-opus-4-8-xhigh STILL returns 404 `model: claude-opus-4-8-xhigh` —
+the literal suffix reaches Anthropic. Base cc/claude-opus-4-8 = HTTP 200 (healthy). CONCLUSION:
+class `s.transformRequest` is DEFINITIVELY NOT the cc dispatch codepath (both oracle anchors now
+empirically falsified by live 404). Restored stock 8202.js on host + restarted (live install clean,
+no dead patch left). Reverted repo edit. Raised blocking question Q-2026-06-22T15-20-00Z pointing
+next iter at 7234.js `async function n(a,b)` (the real Anthropic /v1/messages POST per oracle
+Q-14-50-00Z, never tried). Box NOT checked.
