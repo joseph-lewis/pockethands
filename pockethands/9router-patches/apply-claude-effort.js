@@ -8,10 +8,14 @@
  *
  *   Part A — CATALOG: inject suffixed model entries next to the base cc models in
  *            the chunk(s) that hold the cc provider catalog (7234.js / 9022.js).
- *   Part B — TRANSFORM: in the cc provider's transformRequest, strip the effort
- *            suffix off the model name and re-express it as reasoning_effort BEFORE
- *            the body is encoded upstream (chunk 8202.js). This mirrors the verbatim
- *            Codex transform and feeds the existing effort->thinking normalizer.
+ *   Part B — TRANSFORM: in the GENERIC provider executor's per-attempt loop
+ *            (`class i.execute()`, chunk 5607.js), strip the effort suffix off the
+ *            model arg ONCE — at the earliest common point before buildUrl/body/
+ *            transformRequest consume it — and re-express it as reasoning_effort so
+ *            the existing effort->thinking normalizer engages extended thinking.
+ *            cc-gated (this.provider==="claude" + "claude-" model + known suffix) so
+ *            no other provider is affected. (Re-anchored from 8202.js after the
+ *            8202 transformRequest path was empirically falsified by a live 404.)
  *
  * Design rules (see docs/9ROUTER_CLAUDE_EFFORT_VARIANTS_PRD_2026-06-22.md):
  *   - ANCHORED string replacement on stable, unique minified substrings.
@@ -201,39 +205,54 @@ function patchCatalog(content) {
 }
 
 // ---------------------------------------------------------------------------
-// Part B — TRANSFORM patch
+// Part B — TRANSFORM patch (re-anchored to 5607.js execute(), per oracle
+//          Q-2026-06-22T15-44-00Z)
 // ---------------------------------------------------------------------------
 //
-// The cc provider's transformRequest is (verbatim, minified, in 8202.js):
-//   transformRequest(a,b,c,d){let e=b.messages||[],f=b.tools||[],
-//     g=b.reasoning_effort||null,i=d?.rawHeaders?.["user-agent"]||"",
-//     j=i.includes("claude-cli")||i.includes("claude-code")||i.includes("Claude Code");
-//     return(0,h.yI)(e,a,f,g,j)}
+// HISTORY: an earlier version of this patch anchored Part B on the cc provider's
+// `transformRequest(a,b,c,d)` in 8202.js. That was EMPIRICALLY FALSIFIED by a live
+// 404 (`[claude/claude-opus-4-8-xhigh] [404]`): the cc/Claude (`format:"claude"`)
+// path does NOT flow its model arg through that 8202.js transform — `a` (the raw,
+// still-suffixed model id) is independently consumed by `buildUrl(a,...)`, the
+// Anthropic body-builder `C(a,b,c)`, AND `transformRequest(a,...)`. Stripping in
+// only one sink leaves the upstream URL/body carrying `-xhigh` → 404.
 //
-// `a` is the model id; `g` is reasoning_effort. We mirror the Codex transform:
-// strip a known effort suffix off `a`, and if found, override `g` with that effort
-// (unless the caller already set reasoning_effort explicitly — then respect theirs).
-// This leaves the BASE model path completely untouched (no suffix -> no change ->
-// identical behavior to pre-patch, satisfying the regression criterion).
+// FIX (oracle decision): strip the effort suffix off `a` ONCE at the earliest
+// common dominator — the top of the generic executor's per-attempt loop in
+// `class i` (5607.js) — immediately BEFORE `let q=this.buildUrl(a,c,o,e)`. A single
+// strip there feeds the cleaned `a` to buildUrl, transformRequest, AND the body
+// builder simultaneously, so we do NOT patch those sinks independently
+// (idempotency + minimal anchors). We also set `b.reasoning_effort` to the matched
+// effort so the existing effort->thinking normalizer engages extended thinking.
+//
+// The minified loop line (verbatim, 5607.js, ~34485):
+//   for(let o=0;o<k;o++){let q=this.buildUrl(a,c,o,e),r=this.transformRequest(...
+//
+// GATING (provider-safety — "no other provider is affected"): `class i.execute()`
+// is the GENERIC executor used by every provider, so we gate the strip TWO ways:
+//   (1) this.provider==="claude" (the cc provider's internal id; alias "cc"), AND
+//   (2) the model `a` must start with "claude-" and end with one of the explicit
+//       known effort suffixes.
+// Both must hold, so non-cc providers (cx/kr/kc/cl/gh) are never touched even if
+// the provider-id check ever drifts. Base (un-suffixed) cc models are untouched too
+// (no suffix match → no change → byte-identical pre-patch behavior).
 
-const CC_TRANSFORM_ANCHOR =
-  'transformRequest(a,b,c,d){let e=b.messages||[],f=b.tools||[],' +
-  'g=b.reasoning_effort||null,i=d?.rawHeaders?.["user-agent"]||"",' +
-  'j=i.includes("claude-cli")||i.includes("claude-code")||i.includes("Claude Code");' +
-  'return(0,h.yI)(e,a,f,g,j)}';
+// Stable, unique anchor: the per-attempt buildUrl call at the top of the loop.
+// We insert the strip BEFORE this `let q=...` so cleaned `a` reaches every sink.
+const CC_TRANSFORM_ANCHOR = 'let q=this.buildUrl(a,c,o,e)';
 
-// The injected suffix-strip. Runs immediately after the original `let ...;` block,
-// before the encode call. Uses the SAME suffix list as the catalog. We mutate the
-// local `a` (model) and `g` (effort). Wrapped with sentinel for idempotency.
+// The injected strip+map. cc-gated; matches an explicit known suffix on a
+// "claude-" model; strips it off `a` and records the effort on b.reasoning_effort
+// (unless the caller already set one — respect theirs). Wrapped in SENTINEL_B for
+// idempotency. Kept as a single statement block so it splices cleanly before
+// `let q=...`.
 const CC_TRANSFORM_REPLACEMENT =
-  'transformRequest(a,b,c,d){let e=b.messages||[],f=b.tools||[],' +
-  'g=b.reasoning_effort||null,i=d?.rawHeaders?.["user-agent"]||"",' +
-  'j=i.includes("claude-cli")||i.includes("claude-code")||i.includes("Claude Code");' +
   SENTINEL_B +
-  'for(let s of["none","low","medium","high","xhigh","max"])' +
-  'if(typeof a==="string"&&a.endsWith(`-${s}`)){a=a.slice(0,-(s.length+1));' +
-  'g=g||s;break}' +
-  'return(0,h.yI)(e,a,f,g,j)}';
+  'if(this.provider==="claude"&&typeof a==="string"&&a.startsWith("claude-"))' +
+  'for(let cs of["none","low","medium","high","xhigh","max"])' +
+  'if(a.endsWith("-"+cs)){a=a.slice(0,-(cs.length+1));' +
+  'b&&typeof b==="object"&&(b.reasoning_effort=b.reasoning_effort||cs);break}' +
+  'let q=this.buildUrl(a,c,o,e)';
 
 function patchTransform(content) {
   if (content.includes(SENTINEL_B)) {
@@ -276,10 +295,12 @@ function isTransformPatched(content) {
 // ---------------------------------------------------------------------------
 
 // Candidate chunk filenames. Catalog lives in 7234.js AND 9022.js (duplicate);
-// transform lives in 8202.js. We patch every file where the relevant anchor is
-// present (so we don't have to guess which is live — patch all that match).
+// the suffix-strip lives in the generic executor `class i.execute()` in 5607.js
+// (re-anchored from 8202.js after the 8202 transformRequest path was empirically
+// falsified by a live 404 — see Part B history above). We patch every file where
+// the relevant anchor is present (so we don't have to guess which is live).
 const CATALOG_CHUNKS = ['7234.js', '9022.js'];
-const TRANSFORM_CHUNKS = ['8202.js'];
+const TRANSFORM_CHUNKS = ['5607.js'];
 
 function processChunk(filePath, kind, opts) {
   // kind: 'catalog' | 'transform'

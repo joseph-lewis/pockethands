@@ -6,7 +6,7 @@
  * Zero dependencies — a tiny assert harness so it runs with plain `node`.
  *
  * Coverage (PRD test-plan §1, static):
- *   - anchors found in the real fixtures (catalog in 7234 & 9022, transform in 8202)
+ *   - anchors found in the real fixtures (catalog in 7234 & 9022, transform in 5607)
  *   - new variant ids injected into the catalog
  *   - base (un-suffixed) model entries still present + UNCHANGED (regression)
  *   - idempotency: second run is a clean no-op
@@ -49,7 +49,7 @@ function makeFakePkg() {
   const cdir = path.join(root, 'app', '.next-cli-build', 'server', 'chunks');
   fs.mkdirSync(cdir, { recursive: true });
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: '9router', version: '0.5.2' }));
-  for (const f of ['7234.js', '9022.js', '8202.js']) {
+  for (const f of ['7234.js', '9022.js', '5607.js']) {
     fs.copyFileSync(path.join(FIXTURES, `chunk-${f}`), path.join(cdir, f));
   }
   return root;
@@ -67,8 +67,11 @@ function makeFakePkg() {
 // --- Test 2: transform anchor present in the real fixture ------------------
 (function testTransformAnchorPresent() {
   process.stdout.write('# transform anchor present in real fixtures\n');
-  const c8202 = fs.readFileSync(path.join(FIXTURES, 'chunk-8202.js'), 'utf8');
-  ok(c8202.includes(P.CC_TRANSFORM_ANCHOR), '8202 contains cc transform anchor');
+  const c5607 = fs.readFileSync(path.join(FIXTURES, 'chunk-5607.js'), 'utf8');
+  ok(c5607.includes(P.CC_TRANSFORM_ANCHOR), '5607 contains cc transform anchor');
+  // Anchor must be UNIQUE so the strip splices in exactly one place.
+  const n = c5607.split(P.CC_TRANSFORM_ANCHOR).length - 1;
+  eq(n, 1, '5607 transform anchor is unique');
 })();
 
 // --- Test 3: catalog patch injects variants, keeps base, is idempotent -----
@@ -94,14 +97,18 @@ function makeFakePkg() {
 // --- Test 4: transform patch strips suffix logic + idempotent --------------
 (function testTransformPatch() {
   process.stdout.write('# transform patch + idempotent\n');
-  const orig = fs.readFileSync(path.join(FIXTURES, 'chunk-8202.js'), 'utf8');
+  const orig = fs.readFileSync(path.join(FIXTURES, 'chunk-5607.js'), 'utf8');
 
   const r1 = P.patchTransform(orig);
   ok(r1.changed, 'first transform patch reports changed');
   ok(r1.content.includes(P.SENTINEL_B), 'transform sentinel present');
-  ok(r1.content.includes('a.endsWith(`-${s}`)'), 'injected suffix-strip loop present');
-  // The original encode call must still be intact downstream of the injection.
-  ok(r1.content.includes('return(0,h.yI)(e,a,f,g,j)}'), 'original encode call preserved');
+  ok(r1.content.includes('a.endsWith("-"+cs)'), 'injected suffix-strip loop present');
+  // cc-gating must be present so non-cc providers are never touched.
+  ok(r1.content.includes('this.provider==="claude"'), 'strip is cc-gated (provider==="claude")');
+  // The strip must splice immediately before the buildUrl anchor, intact.
+  ok(r1.content.includes(P.SENTINEL_B + 'if(this.provider==="claude"'),
+    'sentinel immediately precedes the cc-gated strip');
+  ok(r1.content.includes(P.CC_TRANSFORM_ANCHOR), 'buildUrl anchor preserved after injection');
 
   const r2 = P.patchTransform(r1.content);
   eq(r2.changed, false, 'second transform patch is a no-op (idempotent)');
@@ -167,17 +174,17 @@ function makeFakePkg() {
   const cdir = P.chunksDir(root);
   const c7234 = fs.readFileSync(path.join(cdir, '7234.js'), 'utf8');
   const c9022 = fs.readFileSync(path.join(cdir, '9022.js'), 'utf8');
-  const c8202 = fs.readFileSync(path.join(cdir, '8202.js'), 'utf8');
+  const c5607 = fs.readFileSync(path.join(cdir, '5607.js'), 'utf8');
   ok(P.isCatalogPatched(c7234), '7234 patched after main');
   ok(P.isCatalogPatched(c9022), '9022 patched after main');
-  ok(P.isTransformPatched(c8202), '8202 patched after main');
+  ok(P.isTransformPatched(c5607), '5607 patched after main');
   ok(c7234.includes('claude-opus-4-8-xhigh'), 'main injected variant into 7234');
 
   // Backup dir should contain a timestamped subdir with the touched chunks.
   const subdirs = fs.readdirSync(backupDir);
   ok(subdirs.length >= 1, 'backup timestamped subdir created');
   const bfiles = fs.readdirSync(path.join(backupDir, subdirs[0]));
-  ok(bfiles.includes('7234.js') && bfiles.includes('8202.js'), 'backups include touched chunks');
+  ok(bfiles.includes('7234.js') && bfiles.includes('5607.js'), 'backups include touched chunks');
   // Backup must be the ORIGINAL (un-patched) content.
   const bk7234 = fs.readFileSync(path.join(backupDir, subdirs[0], '7234.js'), 'utf8');
   ok(!P.isCatalogPatched(bk7234), 'backup of 7234 is the un-patched original');

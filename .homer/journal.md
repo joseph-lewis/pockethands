@@ -159,3 +159,11 @@ Notes: MAJOR advance past iters 005-009 (which all chased 8202.js). Verified liv
 - **Action:** Recorded consolidated durable lesson in guardrails.md (exact 5607.js offsets + confirmed root cause + warning not to guess the minified anchor on the shared base-provider execute()).
 - **Why no box-check:** Re-anchoring Part B into 5607.js requires the exact cc-gated minified anchor, which is a hard-to-reverse edit on a SHARED base-provider path (would risk breaking cx/kr/kc/cl/gh — tracker box 8 — and could brick the live host). A `blocking` oracle question for that exact anchor is ALREADY pending (`.homer/questions/pending/Q-2026-06-22T15-44-00Z.md`). Deferring to it rather than guessing.
 - **Result:** question_raised (existing pending blocking question is the correct blocker)
+
+## iter-010 — 2026-06-22
+- Task: A suffixed variant returns a correct streamed completion, extended thinking engaged, tool-calls work.
+- Implemented Part B re-anchor per oracle Q-15-44-00Z: apply-claude-effort.js TRANSFORM_CHUNKS 8202.js→5607.js, strip suffix off `a` at `class i.execute()` loop before `let q=this.buildUrl(a,c,o,e)`; cc-gated (this.provider==="claude" + claude- prefix + known suffix) → sets b.reasoning_effort.
+- Updated test/patch.test.js to assert the new 5607.js anchor (unique), cc-gating, sentinel placement; backups/main-e2e now reference 5607.js.
+- Gates: 45/45 local tests pass; both patched chunks parse via vm.Script; idempotent; config test/lint (`true`) green.
+- Note: live streamed-completion verification on the Windows host is a separate deploy step; local patch + test verification is the in-loop gate.
+- Result: success
