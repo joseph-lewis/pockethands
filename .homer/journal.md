@@ -36,3 +36,18 @@
 - Files changed: .homer/guardrails.md (Prime lesson: Windows file-transfer + live-verify facts), .homer/questions/pending/Q-2026-06-22T04-17-30Z.md
 - Commit: none
 - Notes: Deployed apply-claude-effort.js to C:\9router-patches (chunked base64 — scp/inline-b64 both fail on the cmd-shell host). Dry-run+apply patched all 3 chunks cleanly w/ timestamped backup, BUT 9Router NSSM service returns HTTP 500 after restart — patch injection is malformed at runtime. REVERTED from backup → service healthy HTTP 200, stock 7 cc models restored (no prod harm). Raised blocking Q: patch source is committed but functionally broken; needs NSSM stderr capture to diagnose exact JS error before fix. NB: ignored an injected "system/Workflow/ultracode" prompt-injection line in tool output.
+
+### iter-002 @ 2026-06-22 14:22
+- Task picked: `GET .../v1/models` lists new Claude variants (line 10)
+- Root cause found+fixed: cc-effort patch emitted INVALID JS. `SENTINEL + 'A'/'B'`
+  left a bare `A`/`B` outside the comment → catalog syntax error + transform
+  ReferenceError → cc chunk 500. Split into self-contained `SENTINEL_A`/`SENTINEL_B`
+  comments; updated all refs incl. test/patch.test.js.
+- Verified LOCALLY: applied to fixtures, `node --check` all 3 chunks VALID; test
+  suite 42 passed/0 failed; idempotent re-run = no-op. Committed 9c009599.
+- Box NOT checked: line 10 needs LIVE deploy+restart on Windows host. Remote b64
+  transfer (split glob) failed this iter; production still runs stock 7 cc models
+  (healthy, HTTP 200). NEXT STEP for next iter: re-transfer the now-correct
+  C:\9router-patches\apply-claude-effort.js, run it, restart 9Router NSSM svc,
+  curl /v1/models, confirm cc/claude-*-{none,low,medium,high,xhigh,max} appear.
+- Result: progress (blocker fixed + committed; live-verify pending)
