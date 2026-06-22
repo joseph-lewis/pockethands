@@ -58,7 +58,7 @@ const VALIDATED_VERSION = '0.5.2';
 // transform body it is a runtime `ReferenceError: A is not defined`. Either one
 // crashes the cc provider chunk → 500 on /v1/models. Keep these self-contained.
 const SENTINEL_A = '/*__CLAUDE_EFFORT_PATCH_A__*/';
-const SENTINEL_B = '/*__CLAUDE_EFFORT_PATCH_B__*/';
+const SENTINEL_B = '/*__CLAUDE_EFFORT_PATCH_B2__*/';
 
 // The effort suffix set we expose for Claude. Mirrors the Codex set. "xhigh"/"max"
 // are normalized to a higher thinking budget by the existing normalizer (5607.js);
@@ -242,16 +242,24 @@ function patchCatalog(content) {
 const CC_TRANSFORM_ANCHOR = 'let q=this.buildUrl(a,c,o,e)';
 
 // The injected strip+map. cc-gated; matches an explicit known suffix on a
-// "claude-" model; strips it off `a` and records the effort on b.reasoning_effort
-// (unless the caller already set one — respect theirs). Wrapped in SENTINEL_B for
-// idempotency. Kept as a single statement block so it splices cleanly before
-// `let q=...`.
+// "claude-" model; strips it off `a` and expresses the effort as the ANTHROPIC-
+// NATIVE thinking block on the request body (b.thinking), NOT b.reasoning_effort.
+// Anthropic's API has no `reasoning_effort` field on the cc / Claude-Code-OAuth
+// path — setting it leaks straight upstream and 400s with
+// `reasoning_effort: Extra inputs are not permitted` (observed live 2026-06-22).
+// Per PRD §F2 the engine consumes the "claude-budget" format
+// thinking:{type:"enabled",budget_tokens:N}; we set it directly using 9Router's
+// own budget map. `none` => pass-through (set nothing). We respect a thinking
+// block the caller already supplied. Wrapped in SENTINEL_B for idempotency; kept
+// as a single statement block so it splices cleanly before `let q=...`.
 const CC_TRANSFORM_REPLACEMENT =
   SENTINEL_B +
   'if(this.provider==="claude"&&typeof a==="string"&&a.startsWith("claude-"))' +
   'for(let cs of["none","low","medium","high","xhigh","max"])' +
   'if(a.endsWith("-"+cs)){a=a.slice(0,-(cs.length+1));' +
-  'b&&typeof b==="object"&&(b.reasoning_effort=b.reasoning_effort||cs);break}' +
+  'if(b&&typeof b==="object"&&!b.thinking){' +
+  'let cb={none:0,low:1024,medium:8192,high:24576,xhigh:32768,max:128000}[cs];' +
+  'if(cb>0)b.thinking={type:"enabled",budget_tokens:cb}}break}' +
   'let q=this.buildUrl(a,c,o,e)';
 
 function patchTransform(content) {

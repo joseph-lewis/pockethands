@@ -113,18 +113,40 @@ The 9Router install lives on the Windows box at
 ## Auto-reapply after update (patch-on-start)
 
 `npm i -g 9router` wipes direct chunk edits, so make the patch run **at every
-start** — this covers updates, manual restarts, AND reboots in one hook. Wrap the
-launcher so it runs the patch BEFORE the server:
+start** — this covers updates, manual restarts, AND reboots in one hook.
+
+9Router on this host runs as the **NSSM service `9Router`**. The live launch
+command (verbatim from `nssm get 9Router`) is:
+
+```
+Application:    C:\Program Files\nodejs\node.exe
+AppParameters:  C:\Users\Administrator\AppData\Roaming\npm\node_modules\9router\cli.js --port 20128 --host 0.0.0.0 --no-browser --skip-update --tray
+```
+
+> Note it is `cli.js` with those exact flags — **not** `app/custom-server.js`. Use
+> the verbatim command; mismatching the entrypoint/port/flags will break the start.
+
+**Preferred (non-destructive) wiring — `AppEvents Start/Pre`.** Leave
+`Application` + `AppParameters` pointing at `node.exe` + `cli.js` untouched, and
+register the patch hook as the service's pre-start action. This is the most
+reversible wiring (a wrong `Application` repoint is the single most likely way to
+brick the service):
 
 ```powershell
-# launcher.cmd (registered as the scheduled task / service entrypoint)
-node C:\9router-patches\apply-claude-effort.js
-node "%APPDATA%\npm\node_modules\9router\app\custom-server.js"
+copy <repo>\pockethands\9router-patches\launcher.cmd C:\9router-patches\
+# Run only the patch step before NSSM launches cli.js itself:
+nssm set 9Router AppEvents Start/Pre "cmd /c set LAUNCHER_NO_SERVE=1 && C:\9router-patches\launcher.cmd"
+nssm get 9Router "AppEvents Start/Pre"   # verify
 ```
+
+**Fallback wiring — `Application` -> `launcher.cmd`.** Only if `AppEvents
+Start/Pre` proves unreliable: point the service Application at `launcher.cmd`
+(which ends by launching the EXACT live `cli.js` command). `launcher.cmd` runs the
+patch first, then the server.
 
 Because the patch is idempotent, running it on every start is free when already
 applied and self-heals immediately after an update. Keep `apply-claude-effort.js`
-in `C:\9router-patches\` (outside the package) so the script itself survives
+and `launcher.cmd` in `C:\9router-patches\` (outside the package) so they survive
 updates.
 
 ## Manual update runbook
