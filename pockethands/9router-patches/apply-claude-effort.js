@@ -64,7 +64,12 @@ const VALIDATED_VERSION = '0.5.2';
 // transform body it is a runtime `ReferenceError: A is not defined`. Either one
 // crashes the cc provider chunk → 500 on /v1/models. Keep these self-contained.
 const SENTINEL_A = '/*__CLAUDE_EFFORT_PATCH_A__*/';
-const SENTINEL_B = '/*__CLAUDE_EFFORT_PATCH_B2__*/';
+// B3 (2026-06-23): the thinking-injection splice was revised to (R1) keep
+// budget_tokens < max_tokens and (R2) skip thinking inside a tool-use loop, after
+// a live "-xhigh collapses on tool use" report. Bumped B2→B3 so the patcher
+// RE-APPLIES over an already-B2-patched chunk (the sentinel is what makes a run a
+// no-op; an unchanged sentinel would leave the old, broken splice in place).
+const SENTINEL_B = '/*__CLAUDE_EFFORT_PATCH_B3__*/';
 
 // The effort suffix set we expose for Claude. Each suffix is stripped off the model
 // id at the dispatch layer (Part B, 6379.js) and mapped to an Anthropic-native
@@ -373,14 +378,71 @@ const CC_TRANSFORM_REPLACEMENT =
 // it on the model-resolution line so it runs AFTER `Z` is cleaned but BEFORE the
 // body is forwarded. (Two anchored splices, both idempotent under SENTINEL_B.)
 const CC_THINKING_ANCHOR = 'ae=(0,m.kt)(ab,Z);';
+// Splice 2 (REVISED 2026-06-23 after a live "-xhigh collapses 2 turns into tool
+// use" report). The body `a` here is the OpenAI-format request (it carries
+// `max_tokens`/`max_completion_tokens` + OpenAI `messages` with `tool_calls`);
+// 9Router converts it to Anthropic format DOWNSTREAM. Anthropic extended thinking
+// has TWO hard rules our naive injection violated, both of which stall the stream:
+//
+//   (R1) budget_tokens MUST be < max_tokens. We were unconditionally setting
+//        budget=32768 (xhigh) even when the client sent a smaller/absent
+//        max_tokens → invalid request → stream stall timeout.
+//   (R2) During a tool-use loop, the assistant's prior `thinking` blocks (with
+//        their signatures) MUST be passed back unmodified. The OpenAI message
+//        format has NO thinking-block concept, so once a tool_use loop is in the
+//        history the converted Anthropic turn is missing its required leading
+//        thinking block → invalid turn structure → stall. (Anthropic's own
+//        guidance: "disable thinking when the conversation history is
+//        incompatible".) The BASE model works precisely because it never enables
+//        thinking, so it has no such continuity requirement.
+//
+// FIX: (a) only enable thinking when the conversation is NOT currently mid-tool-
+// loop, so multi-turn tool continuation falls back to plain pass-through (the
+// verified-working base path); and (b) when we DO enable it, guarantee budget <
+// max_tokens by RAISING max_tokens to leave answer headroom (Anthropic needs room
+// for thinking + the visible answer). Still gated on `__ceff` + `!a.thinking`
+// (never clobber an explicit inbound thinking block), and still cc-only (every
+// non-Claude provider has __ceff===null → no-op).
+//
+// IMPORTANT (Sentinel correctness finding): the mid-tool-loop test must be NARROW.
+// A `some()` over the whole history would disable thinking for EVERY later turn of
+// any conversation that ever touched a tool — i.e. permanently downgrade -xhigh in
+// basically every agent session. The actual Anthropic rule is about thinking-block
+// continuity WITHIN the in-flight assistant turn, so the only dangerous state is:
+// the conversation is RIGHT NOW continuing an assistant tool turn. We therefore
+// look only at the LAST conversational message (skipping trailing system msgs some
+// clients append): if it's a `tool` result, or an `assistant` still holding
+// `tool_calls`, the next turn would inherit a thinking-less assistant turn → skip.
+// A completed tool turn followed by a fresh user message is a NEW turn → thinking
+// is safe and we enable it normally.
 const CC_THINKING_REPLACEMENT =
   'ae=(0,m.kt)(ab,Z);' +
   'if(typeof __ceff!=="undefined"&&__ceff&&a&&typeof a==="object"){' +
-  'if(!a.thinking){' +
+  // R2 guard (NARROW): is the conversation currently mid-tool-loop? Inspect only
+  // the last non-system message in the OpenAI-format history.
+  'let __tl=false;' +
+  'if(Array.isArray(a.messages)){' +
+  'for(let __i=a.messages.length-1;__i>=0;__i--){let __m=a.messages[__i];' +
+  'if(!__m||__m.role==="system")continue;' +
+  '__tl=(__m.role==="tool")||(__m.role==="assistant"&&Array.isArray(__m.tool_calls)&&__m.tool_calls.length>0);' +
+  'break}}' +
+  // Diagnostic (Sentinel obs finding): make the R2 skip decision visible so a future
+  // "-xhigh still stalls" report can be triaged from the log without reading code.
+  'if(__tl){try{console.log("[CLAUDE-EFFORT] thinking SKIPPED reason=mid_tool_loop effort="+__ceff)}catch(_e){}}' +
+  'if(!a.thinking&&!__tl){' +
   'let __cb={none:0,low:1024,medium:8192,high:24576,xhigh:32768,max:128000}[__ceff];' +
-  'if(__cb>0)a={...a,thinking:{type:"enabled",budget_tokens:__cb}}}' +
-  // ultracode: also grant workflow-orchestration permission via a system message
-  // (Claude Code client semantics). Prepend so user/inbound system msgs still win.
+  'if(__cb>0){' +
+  // R1 guard: budget MUST be < max_tokens. Ensure max_tokens leaves headroom for
+  // both the thinking budget AND a real answer (8192 = empirically-chosen safety
+  // margin for the visible answer; Anthropic only requires budget < max_tokens).
+  // Read either OpenAI field (clients send max_tokens; some send max_completion_tokens).
+  'let __mt=Number(a.max_tokens||a.max_completion_tokens)||0,__need=__cb+8192,__bumped=false;' +
+  'a={...a,thinking:{type:"enabled",budget_tokens:__cb}};' +
+  'if(!(__mt>__cb)){a.max_tokens=__need;if("max_completion_tokens"in a)a.max_completion_tokens=__need;__bumped=true}' +
+  'try{console.log("[CLAUDE-EFFORT] thinking enabled effort="+__ceff+" budget="+__cb+" max_tokens="+(a.max_tokens||a.max_completion_tokens||"unset")+" raised="+__bumped)}catch(_e){}}}' +
+  // ultracode: grant workflow-orchestration permission via a system message
+  // (Claude Code client semantics). Independent of thinking — applies even in a
+  // tool loop. Prepend so user/inbound system msgs still win.
   'if(typeof __cult!=="undefined"&&__cult&&Array.isArray(a.messages)){' +
   'let __wf={role:"system",content:"You are running in ultracode mode: you have ' +
   'explicit permission to autonomously plan and orchestrate multi-step Dynamic ' +

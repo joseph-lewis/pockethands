@@ -145,6 +145,137 @@ function makeFakePkg() {
   eq(r2.content, r1.content, 'idempotent transform content identical');
 })();
 
+// --- Test 4b: B3 thinking-injection RUNTIME guards --------------------------
+// The 2026-06-23 "-xhigh collapses 2 turns into tool use" fix added two runtime
+// guards to Splice 2 (operating on the OpenAI-format request body `a`):
+//   (R1) budget_tokens MUST stay < max_tokens (else Anthropic stalls), so when
+//        max_tokens is missing/too-small we RAISE max_tokens to budget+8192.
+//   (R2) when the history already contains a tool-use loop (an assistant msg with
+//        tool_calls, or a role:"tool" msg), thinking is NOT enabled — the
+//        OpenAI->Claude conversion can't preserve the required thinking-block
+//        signatures, so we fall back to plain pass-through (verified-working).
+// We can't run the whole minified handler, so we evaluate JUST the injected
+// snippet as a function over (a, __ceff, __cult) and assert the resulting `a`.
+(function testThinkingRuntimeGuards() {
+  process.stdout.write('# B3 thinking-injection runtime guards\n');
+  const patched = P.patchTransform(
+    fs.readFileSync(path.join(FIXTURES, 'chunk-6379.js'), 'utf8')
+  ).content;
+  // Extract the injected snippet: everything the patch added right after the
+  // thinking anchor, up to (but not including) the stock continuation `if(R?.mode`.
+  const start = patched.indexOf(P.CC_THINKING_ANCHOR) + P.CC_THINKING_ANCHOR.length;
+  const end = patched.indexOf('if(R?.mode', start);
+  ok(start > P.CC_THINKING_ANCHOR.length && end > start, 'located injected thinking snippet');
+  const snippet = patched.slice(start, end);
+  // Sanity: the new guards are textually present.
+  ok(snippet.includes('__m.role==="tool"'), 'R2: tool-role guard present in snippet');
+  ok(snippet.includes('tool_calls'), 'R2: assistant tool_calls guard present in snippet');
+  ok(snippet.includes('a.max_tokens||a.max_completion_tokens'), 'R1: reads max_tokens/max_completion_tokens');
+  ok(snippet.includes('__cb+8192'), 'R1: raises max_tokens to budget + answer headroom');
+  // R2 must be NARROW: it inspects only the LAST non-system message, not the whole
+  // history (else thinking is permanently disabled after the first tool use).
+  ok(!snippet.includes('.some('), 'R2: does NOT use .some() over whole history (narrow check)');
+
+  // Build a runner that mimics the handler's locals (a, __ceff, __cult) and runs
+  // the snippet, returning the mutated `a`.
+  const run = (a, __ceff, __cult) => {
+    // eslint-disable-next-line no-new-func
+    const fn = new Function('a', '__ceff', '__cult', snippet + '\nreturn a;');
+    return fn(a, __ceff, __cult);
+  };
+
+  // Case 1: first turn (no tool loop), max_tokens absent → thinking enabled,
+  // budget=xhigh(32768), max_tokens raised to 32768+8192.
+  let a = run({ messages: [{ role: 'user', content: 'hi' }] }, 'xhigh', false);
+  ok(a.thinking && a.thinking.budget_tokens === 32768, 'C1: xhigh thinking enabled (budget 32768)');
+  ok(a.max_tokens === 32768 + 8192, 'C1: max_tokens raised to budget+8192');
+  ok(a.max_tokens > a.thinking.budget_tokens, 'C1: budget < max_tokens (R1 satisfied)');
+
+  // Case 2: first turn but client sent a small max_tokens (4096) → still raised.
+  a = run({ max_tokens: 4096, messages: [{ role: 'user', content: 'hi' }] }, 'xhigh', false);
+  ok(a.thinking.budget_tokens === 32768 && a.max_tokens === 40960, 'C2: small max_tokens bumped above budget');
+
+  // Case 3: client sent a generous max_tokens (64000) → leave it untouched.
+  a = run({ max_tokens: 64000, messages: [{ role: 'user', content: 'hi' }] }, 'high', false);
+  ok(a.thinking.budget_tokens === 24576 && a.max_tokens === 64000, 'C3: ample max_tokens left as-is');
+
+  // Case 4 (THE STALL): conversation is mid-tool-loop — last msg is a tool RESULT
+  // being fed back (assistant turn still in flight) → thinking NOT enabled.
+  a = run({
+    max_tokens: 8192,
+    messages: [
+      { role: 'user', content: 'do work' },
+      { role: 'assistant', tool_calls: [{ id: 't1', function: { name: 'read' } }] },
+      { role: 'tool', tool_call_id: 't1', content: 'file contents' },
+    ],
+  }, 'xhigh', false);
+  ok(!a.thinking, 'C4: mid-tool-loop (last msg = tool result) → thinking NOT enabled (no stall)');
+  ok(a.max_tokens === 8192, 'C4: max_tokens untouched when thinking is skipped');
+
+  // Case 4b (THE NARROWING FIX): a COMPLETED tool turn followed by a fresh user
+  // message is a NEW turn → thinking SHOULD be enabled (Sentinel medium finding:
+  // the old whole-history .some() wrongly disabled thinking here forever).
+  a = run({
+    messages: [
+      { role: 'user', content: 'do work' },
+      { role: 'assistant', tool_calls: [{ id: 't1', function: { name: 'read' } }] },
+      { role: 'tool', tool_call_id: 't1', content: 'file contents' },
+      { role: 'assistant', content: 'Done. Here is the summary.' },
+      { role: 'user', content: 'now do something else' },
+    ],
+  }, 'xhigh', false);
+  ok(a.thinking && a.thinking.budget_tokens === 32768,
+    'C4b: completed tool turn + fresh user msg → thinking ENABLED (narrow guard)');
+
+  // Case 4c: last assistant message is still holding tool_calls (awaiting results)
+  // → mid-loop → thinking skipped.
+  a = run({
+    messages: [
+      { role: 'user', content: 'x' },
+      { role: 'assistant', tool_calls: [{ id: 't1' }] },
+    ],
+  }, 'xhigh', false);
+  ok(!a.thinking, 'C4c: last msg = assistant with pending tool_calls → thinking skipped');
+
+  // Case 4d: trailing system message after a tool result must NOT mask the mid-loop
+  // state — the guard skips system msgs and still sees the tool result as last.
+  a = run({
+    messages: [
+      { role: 'user', content: 'x' },
+      { role: 'assistant', tool_calls: [{ id: 't1' }] },
+      { role: 'tool', tool_call_id: 't1', content: 'r' },
+      { role: 'system', content: 'reminder' },
+    ],
+  }, 'xhigh', false);
+  ok(!a.thinking, 'C4d: trailing system msg ignored; mid-tool-loop still detected');
+
+  // Case 5: plain first-turn conversation with no tools at all → thinking enabled.
+  a = run({
+    messages: [{ role: 'user', content: 'just a question' }],
+  }, 'max', false);
+  ok(a.thinking && a.thinking.budget_tokens === 128000, 'C5: no tools in history → thinking enabled (max)');
+
+  // Case 6: non-Claude provider (__ceff null) → complete no-op.
+  a = run({ max_tokens: 100, messages: [{ role: 'user', content: 'x' }] }, null, false);
+  ok(!a.thinking && a.max_tokens === 100, 'C6: __ceff null → body untouched');
+
+  // Case 7: ultracode still injects its system message even mid-tool-loop
+  // (workflow permission is independent of thinking), but does NOT enable thinking.
+  a = run({
+    messages: [
+      { role: 'user', content: 'x' },
+      { role: 'assistant', tool_calls: [{ id: 't1' }] },
+    ],
+  }, 'xhigh', true);
+  ok(!a.thinking, 'C7: ultracode mid-tool-loop → thinking still skipped (R2)');
+  ok(a.messages[0].role === 'system' && /ultracode mode/.test(a.messages[0].content),
+    'C7: ultracode system message still prepended');
+
+  // Case 8: explicit inbound thinking is never clobbered.
+  a = run({ thinking: { type: 'enabled', budget_tokens: 5 }, messages: [{ role: 'user', content: 'x' }] }, 'xhigh', false);
+  ok(a.thinking.budget_tokens === 5, 'C8: pre-existing inbound thinking preserved');
+})();
+
 // --- Test 5: variant entry builder shape -----------------------------------
 (function testVariantBuilder() {
   process.stdout.write('# variant entry builder\n');
