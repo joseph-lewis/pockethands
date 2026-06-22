@@ -264,3 +264,21 @@ Notes: Deployed correct repo apply-claude-effort.js (20516 bytes, `function C` r
   entry-shape assertions). Reverted code. Next iter: bundle catalog edit + sentinel
   bump + test-fixture updates as ONE task so gates stay green. Probe result saved
   to guardrails so it isn't re-run.
+
+### iter-025 @ 2026-06-22 18:25
+- Task picked: Simulated update (suffixed variants survive update via start-time patch hook)
+- Result: question_raised (repo fix committed; box left unchecked pending live verification)
+- Tests: pass (node test/patch.test.js EXIT=0; config test/lint no-op pass)
+- Lint: pass
+- Sentinel: skipped
+- Files changed: apply-claude-effort.js, test/patch.test.js (committed 690a36d9); .homer/guardrails.md (lesson, gitignored)
+- Commit: 690a36d9 homer(iter-025): catalog upstreamModelId maps suffixed Claude variants to base model (oracle Q-18-15 Option 1)
+- Notes: Oracle-Prime took over (worker spiraled re-editing patch.test.js). Prime fixed:
+  the test file carried STALE assertions (haiku efforts:[] => no haiku variants; Part B
+  gated by a.startsWith("claude-") not provider; count is data-driven). LANDED the oracle
+  Q-18-15 Option 1 fix: buildVariantEntries now emits upstreamModelId:"<base.id>" per
+  variant (mirrors cx gpt-5.4-review->upstreamModelId:"gpt-5.4" + deepseek precedent),
+  SENTINEL_A bumped to __CLAUDE_EFFORT_PATCH_A2__ so the start-time hook re-injects the
+  corrected catalog. Box NOT checked: oracle step-4 requires LIVE deploy+restart+POST on
+  the 9Router Windows host (production-mutating). Raised Q-2026-06-22T18-25-00Z (blocking)
+  asking whether this iter is authorized to do the prod deploy unattended or it's human-gated.
