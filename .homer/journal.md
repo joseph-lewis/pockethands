@@ -118,3 +118,24 @@ empirically falsified by live 404). Restored stock 8202.js on host + restarted (
 no dead patch left). Reverted repo edit. Raised blocking question Q-2026-06-22T15-20-00Z pointing
 next iter at 7234.js `async function n(a,b)` (the real Anthropic /v1/messages POST per oracle
 Q-14-50-00Z, never tried). Box NOT checked.
+
+## iter-009 — 2026-06-22
+Task: A suffixed variant returns a correct streamed completion, with extended thinking engaged, AND tool-calls still work (live POST).
+Result: question_raised
+Cheap worker spiraled on `strings|grep` over minified chunks (non-UTF8 bytes → utf-8 decode
+errors). Oracle Prime took over and broke the read-blocker with byte-accurate PowerShell base64
+extraction (`[Convert]::ToBase64String([IO.File]::ReadAllBytes(...))` | base64 -d → .bin, then
+python `data.find(b'needle')` + latin-1 slices). NEW FINDING (advances past iter-005/006 dead
+ends): in 8202.js the suffix-strip loop @offset~64456 belongs to the **cx** provider (OpenAI
+responses/codex: `b.model=(0,j.kt)("cx",...)`), NOT cc. The **cc/Claude** path is
+`claudeOverlay`@~93523 which only MERGES admin-supplied `anthropic-beta` header values from
+`i.b()` (module 42506) and does NOT strip the model suffix nor map effort→thinking-budget. So
+neither oracle's earlier 8202 anchor (class `s.transformRequest`) was the cc effort site —
+consistent with the two prior live 404s. Started a Part B patch but caught myself FABRICATING
+`anthropic-beta` values (invented `max-tokens-3-5-sonnet-*`) — reverted it (hard-to-reverse baked
+overlay, Homer rule 12 → must ask not guess). Kept durable guardrails lesson (base64 read recipe
++ cx-vs-cc location facts). Superseded the stale generic pending question with
+Q-2026-06-22T16-15-00Z asking the two precise unknowns: (A) do T1/T2 variants already make cc
+effort work natively (→ no patch, T3 is pure runtime test)? (B) if a patch is needed, is it a
+body `thinking.budget_tokens` field or an `anthropic-beta` header, with exact per-effort values +
+the cc body variable in 8202.js? Box NOT checked.
