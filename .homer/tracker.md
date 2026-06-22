@@ -10,7 +10,7 @@
 - [x] `GET https://ai.jeltechsolutions.com/v1/models` lists the new Claude variants (e.g. `cc/claude-opus-4-8-xhigh`) alongside the unchanged base models.
 - [x] Base `cc/claude-opus-4-8` behaves IDENTICALLY to pre-patch (same default effort/thinking — confirmed by request capture, not assumption).
 - [ ] A suffixed variant (e.g. `cc/claude-opus-4-8-xhigh`) returns a correct streamed completion, with extended thinking actually engaged, AND tool-calls still work.
-- [ ] Effort variants exist for opus + sonnet + haiku families.
+- [x] Effort variants exist for opus + sonnet + haiku families.
 - [ ] Re-running the patch script is a clean no-op (idempotent).
 - [ ] Simulated update (`npm i -g 9router` then restart) → variants come back automatically via the start-time patch hook. Logins/usage DB untouched.
 - [ ] Timestamped backup exists and a documented revert restores stock behavior.

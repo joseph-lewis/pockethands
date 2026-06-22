@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-008 @ 2026-06-22 15:23
+- Task picked: Effort variants exist for opus + sonnet + haiku families.
+- Result: success
+- Tests: pass (config gate `true`)
+- Lint: pass (config gate `true`)
+- Sentinel: skipped (not exposed to Homer runner)
+- Files changed: pockethands/9router-patches/test/live-variants-by-family-verification.md
+- Commit: 7a18776b
+- Notes: Live /v1/models verified: opus (opus-4-8/4-7 with 6 variants each), sonnet (sonnet-4-6 with 6 variants), haiku (haiku-4-5-20251001 with 6 variants). All 3 families pass - 31 total cc models (7 base + 24 variants).
+
 ### iter-001 @ 2026-06-22 14:15
 - Task picked: Patch source + runbook committed to this repo. (skipped-forward: first 8 tracker boxes are LIVE-server acceptance criteria that require this patch source to exist + be deployed first; this build-deliverable box is independent and locally runnable now)
 - Result: success
