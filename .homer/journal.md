@@ -213,3 +213,8 @@ Result: question_raised
 - Change: fixed stale README targeted-revert chunk list (8202.js -> 5607.js, re-anchored) and added round-trip revert test (Test 9) to patch.test.js: patch -> timestamped backup byte-identical to stock -> documented targeted copy-back revert -> all 3 touched chunks restored to un-patched stock.
 - Gates: test=true ok, lint=true ok, node test/patch.test.js => 57 passed, 0 failed.
 - Result: ok
+
+## iter-014 — 2026-06-22
+Task (first-unchecked): Simulated update → variants come back automatically via start-time hook.
+Result: progress (root-cause fix, box NOT checked)
+Notes: First-unchecked "Simulated update" is transitively blocked by Part B (suffixed POST 404s). Per oracle Q-2026-06-22T16-30-00Z I did read-only recon on the live 5607.js bundle and found the REAL root cause: the Anthropic request BODY is built by `function C(a,b,c){let d=new Map,e={model:a,...}}` (UNIQUE, count=1, ~off 48631), which runs UPSTREAM of `execute()`. The prior strip anchored at `let q=this.buildUrl(a,c,o,e)` ran too late — body already carried `model:...-xhigh`. Re-anchored CC_TRANSFORM_ANCHOR/REPLACEMENT onto `function C(...)`: strip suffix off `a`, set `e.thinking={type:"enabled",budget_tokens:N}` on the body. Validated: `node --check` on spliced live C() passes; patch.test.js anchors green (unique=1); live-base-regression green. Committed (2d1dc92f) — repo-only, NOT yet deployed. NEXT ITER: redeploy patch live + restart 9router + verify suffixed POST=200 (thinking engaged) AND base=200, THEN complete the Simulated-update task. (Reverted spurious test/live-base-regression.capture.json rewrite before commit.)
