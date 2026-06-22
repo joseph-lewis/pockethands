@@ -288,3 +288,9 @@ Notes: Deployed correct repo apply-claude-effort.js (20516 bytes, `function C` r
 - Did: added EFFORT_HINT map + composed variant `name:` as "<base> — <eff> (<hint>)" (e.g. "Claude Opus 4.8 — xhigh (long-horizon)"). Catalog-driven screen (F5) ⇒ name-field is the entire UI change, no React fork. Updated test assertion + added hint-coverage assertions (every variant name must match "— <eff> (<hint>)").
 - Gates: patch test suite 91 passed / 0 failed; config test/lint (`true`) green.
 - Result: success
+
+### iter-028 @ 2026-06-22 19:11
+- Task picked: Simulated update (`npm i -g 9router` then restart) → variants come back automatically (the ONLY remaining unchecked task).
+- Did: NO code change. The repo deliverable is already landed+unit-green (690a36d9 upstreamModelId mapping, iter-027 bc267aab display names; `node test/patch.test.js` EXIT=0). The remaining acceptance gate is a PRODUCTION-MUTATING op on the live 9Router Windows host (copy patch → `node apply-claude-effort.js` → `npm i -g 9router` → `nssm restart 9Router` → live POST verify + confirm logins/usage DB untouched). That restarts a router serving real traffic + reinstalls the global npm package — blast radius that should not run on a guess.
+- Prior pending Q-18-25 (iter-25, severity blocking) asked the same authorization question and went unanswered across iters 26-27; no other unchecked task exists to skip-forward to. Re-raised as `user_blocking` (Q-2026-06-22T19-10-00Z): a human must either run the deploy/verify runbook on the host or explicitly authorize an unattended prod restart, then restart the loop. Credentials ARE present (wsl_password + $HOMER_9ROUTER_API_KEY) so capability is not the blocker — human accountability for the live restart is.
+- Result: question_raised
