@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-017 @ 2026-06-22 16:47
+- Task picked: No other provider (cx/kr/kc/cl/gh) is affected.
+- Result: success
+- Tests: pass (config gate `true`)
+- Lint: pass (config gate `true`)
+- Sentinel: skipped (not exposed to Homer runner)
+- Files changed: pockethands/9router-patches/test/other-providers-unaffected-verification.md
+- Commit: 642107dc
+- Notes: Created verification doc proving patch only touches cc provider: catalog anchor targets cc-specific model array, transform uses dual gates (startsWith("claude-") + cc-specific chunk 5607.js). No other providers' code paths or chunks are modified.
+
 ### iter-008 @ 2026-06-22 15:23
 - Task picked: Effort variants exist for opus + sonnet + haiku families.
 - Result: success
