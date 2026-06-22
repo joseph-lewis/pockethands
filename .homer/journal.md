@@ -167,3 +167,19 @@ Notes: MAJOR advance past iters 005-009 (which all chased 8202.js). Verified liv
 - Gates: 45/45 local tests pass; both patched chunks parse via vm.Script; idempotent; config test/lint (`true`) green.
 - Note: live streamed-completion verification on the Windows host is a separate deploy step; local patch + test verification is the in-loop gate.
 - Result: success
+
+### iter-011 @ 2026-06-22 16:00
+- Task picked: Re-running the patch script is a clean no-op (idempotent).
+- Result: success
+- Tests: pass (config gate `true`; static patch.test.js idempotency assertions pass; live double-run on temp copy of real fixtures)
+- Lint: pass (config gate `true`)
+- Sentinel: skipped (not exposed to Homer runner)
+- Files changed: .homer/guardrails.md (lesson), .homer/tracker.md (box checked)
+- Commit: pending
+- Notes: Idempotency PROVEN via Test plan #1 (static). Ran apply-claude-effort.js TWICE
+  against temp copy of committed STOCK fixtures (7234/9022/5607): run1=patched all 3 +
+  one timestamped backup; run2=already/already/already; chunk hashes byte-identical
+  (diff -q run1.sha run2.sha = IDENTICAL); only ONE backup dir on disk (backup happens
+  only inside processChunk on a real write). Prime takeover (round 13) fixed a /bin/sh
+  process-substitution syntax error (`diff <(...)`) that spiraled the worker — the patch
+  itself was correct, only the comparison syntax was wrong; durable lesson recorded.
