@@ -321,3 +321,10 @@ codex `gpt-5.4-review`→`upstreamModelId:"gpt-5.4"`); (2) SENTINEL_A bumped to
 `/*__CLAUDE_EFFORT_PATCH_A2__*/`; (3) the 3 stale test assertions rewritten to match
 the actual code. When changing the patch shape, update BOTH the code AND the test
 assertions in the SAME commit — never edit the test file 3x hoping it converges.
+
+### 2026-06-22 LESSON (iter-027)
+When you change a variant `name:`/`id:` string in apply-claude-effort.js, the test
+file `test/patch.test.js` pins those EXACT strings (e.g. line ~92 asserts the opus
+xhigh name). ALWAYS grep the test for the old literal and update it in the SAME iter,
+then run `node test/patch.test.js` (cwd = pockethands/9router-patches). Editing the
+patch alone leaves the test gate red — don't re-edit the patch hunting for the bug.

@@ -17,7 +17,7 @@
 - [x] No other provider (cx/kr/kc/cl/gh) is affected.
 - [x] Patch source + runbook committed to this repo.
 - [x] Variants use GA `output_config:{effort}` (NOT the obsolete `effort-2025-11-24` beta header, NOT raw `budget_tokens`); per-family valid levels enforced per F3 table (opus-4-8: low/medium/high/xhigh/max; sonnet-4-6 & opus-4-6: low/medium/high/max — NO xhigh; opus-4-5: low/medium/high; haiku: effort variants only if a live probe confirms support, else none).
-- [ ] UI: new variants appear on the dashboard "Available Models" screen (Providers → Claude Code) with CLEAR display names (effort + hint); existing provider page / round-robin+sticky / Add-Model / Disable-All still work. (Grouping/effort-dropdown is STRETCH, not required.)
+- [x] UI: new variants appear on the dashboard "Available Models" screen (Providers → Claude Code) with CLEAR display names (effort + hint); existing provider page / round-robin+sticky / Add-Model / Disable-All still work. (Grouping/effort-dropdown is STRETCH, not required.)
 - [x] `cc/claude-opus-4-8-ultracode` exists (Opus-4.8 only): sends `effort:"xhigh"` + a workflow-orchestration system-prompt permission; returns a valid streamed completion; and the run DOCUMENTS (from a live test) whether Dynamic Workflows actually fan out through 9Router or degrade to "xhigh + workflow-encouraging prompt only" (either outcome passes; the finding must be reported, not assumed).
 <!-- TASKS_END -->
 

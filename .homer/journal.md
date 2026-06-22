@@ -282,3 +282,9 @@ Notes: Deployed correct repo apply-claude-effort.js (20516 bytes, `function C` r
   corrected catalog. Box NOT checked: oracle step-4 requires LIVE deploy+restart+POST on
   the 9Router Windows host (production-mutating). Raised Q-2026-06-22T18-25-00Z (blocking)
   asking whether this iter is authorized to do the prod deploy unattended or it's human-gated.
+
+### iter-027 @ 2026-06-22 19:04
+- Task picked: UI: new variants appear on dashboard "Available Models" with CLEAR display names (effort + hint). (Skipped first-unchecked "Simulated update" — blocked on unanswered pending Q-18-25 re: live-deploy authorization; this UI task is independent + repo-side runnable.)
+- Did: added EFFORT_HINT map + composed variant `name:` as "<base> — <eff> (<hint>)" (e.g. "Claude Opus 4.8 — xhigh (long-horizon)"). Catalog-driven screen (F5) ⇒ name-field is the entire UI change, no React fork. Updated test assertion + added hint-coverage assertions (every variant name must match "— <eff> (<hint>)").
+- Gates: patch test suite 91 passed / 0 failed; config test/lint (`true`) green.
+- Result: success

@@ -89,7 +89,7 @@ function makeFakePkg() {
   ok(!r1.content.includes('claude-haiku-4-5-20251001-low'), 'no haiku variant (empty effort whitelist)');
   // every injected variant carries upstreamModelId pointing at its REAL base id
   // (mirrors the codex/deepseek catalog precedent; required for upstream routing).
-  ok(r1.content.includes('{id:"claude-opus-4-8-xhigh",name:"Claude Opus 4.8 (X-High)",upstreamModelId:"claude-opus-4-8"}'),
+  ok(r1.content.includes('{id:"claude-opus-4-8-xhigh",name:"Claude Opus 4.8 \u2014 xhigh (long-horizon)",upstreamModelId:"claude-opus-4-8"}'),
     'opus-4-8-xhigh variant maps upstreamModelId to claude-opus-4-8');
   ok(r1.content.includes('upstreamModelId:"claude-sonnet-4-6"'), 'sonnet variant maps upstreamModelId to base');
   // base entry still present + intact
@@ -150,6 +150,19 @@ function makeFakePkg() {
   ok(!v.includes('"claude-opus-4-7-ultracode"'), 'non-opus-4-8 base excludes ultracode');
   // every entry carries upstreamModelId back to its base.
   ok(v.includes('upstreamModelId:"claude-opus-4-8"'), 'variants carry upstreamModelId to base');
+  // Display names carry effort level + a hint (PRD §F5 / Phase-2 #1): the dashboard
+  // "Available Models" cards must be self-describing. Spot-check the three PRD-named
+  // exemplars, then assert EVERY variant name has the "— <eff> (<hint>)" shape so no
+  // future base/effort gets a bare/ambiguous label.
+  ok(v.includes('name:"Claude Opus 4.8 \u2014 xhigh (long-horizon)"'), 'xhigh name has hint (long-horizon)');
+  ok(v.includes('name:"Claude Opus 4.8 \u2014 max (no token cap)"'), 'max name has hint (no token cap)');
+  ok(v.includes('name:"Claude Opus 4.8 \u2014 ultracode (xhigh + auto workflows \u26a0 experimental)"'),
+    'ultracode name has experimental hint');
+  const names = v.match(/name:"[^"]*"/g) || [];
+  ok(names.length > 0, 'variant builder produced named entries');
+  for (const n of names) {
+    ok(/ \u2014 [a-z]+ \(.+\)"$/.test(n), 'variant name has "— <eff> (<hint>)" shape: ' + n);
+  }
 })();
 
 // --- Test 6: simulated runtime suffix-strip semantics ----------------------

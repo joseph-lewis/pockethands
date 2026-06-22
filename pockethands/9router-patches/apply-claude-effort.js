@@ -92,6 +92,23 @@ const EFFORT_LABEL = {
   ultracode: 'UltraCode', // Opus-4.8 workflow mode per PRD F4
 };
 
+// Short, human-readable HINT per effort suffix, appended to the dashboard display
+// name so a card reads e.g. "Claude Opus 4.8 — xhigh (long-horizon)". This satisfies
+// the PRD UI requirement: variant cards must carry "CLEAR display names (effort level
+// + a hint)" (see PRD §F5 / Phase-2 polish #1). The catalog "Available Models" screen
+// is catalog-driven, so improving the `name:` field here is the ENTIRE UI change — no
+// React-bundle fork required. The bare effort suffix (e.g. "xhigh") is included in the
+// name alongside the hint so power users can map name -> model id at a glance.
+const EFFORT_HINT = {
+  none: 'thinking off',
+  low: 'light reasoning',
+  medium: 'balanced',
+  high: 'deep reasoning',
+  xhigh: 'long-horizon',
+  max: 'no token cap',
+  ultracode: 'xhigh + auto workflows \u26a0 experimental', // PRD F4
+};
+
 // ---------------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------------
@@ -187,7 +204,14 @@ function buildVariantEntries() {
       // ultracode is Opus-4.8-only per PRD F4
       if (eff === 'ultracode' && base.id !== 'claude-opus-4-8') continue;
       const id = `${base.id}-${eff}`;
-      const name = `${base.name} (${EFFORT_LABEL[eff] || eff})`;
+      // Display name carries effort level + a hint so the catalog-driven dashboard
+      // card is self-describing, e.g. "Claude Opus 4.8 — xhigh (long-horizon)".
+      // PRD §F5 / Phase-2 #1. The em-dash separates the base model from the effort
+      // suffix; the hint in parens explains what the level does.
+      const hint = EFFORT_HINT[eff];
+      const name = hint
+        ? `${base.name} \u2014 ${eff} (${hint})`
+        : `${base.name} \u2014 ${eff}`;
       // upstreamModelId maps the suffixed variant back to the REAL base model so
       // 9Router's resolution layer dials the upstream Anthropic model by the base
       // id (mirrors the codex/deepseek catalog precedent, e.g. gpt-5.4-review ->
@@ -470,6 +494,7 @@ module.exports = {
   EFFORT_SUFFIXES,
   CC_BASE_MODELS,
   EFFORT_LABEL,
+  EFFORT_HINT,
   CC_CATALOG_ANCHOR,
   CC_TRANSFORM_ANCHOR,
   CATALOG_CHUNKS,
