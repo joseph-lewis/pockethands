@@ -161,13 +161,52 @@ transform layer, BEFORE the body is sent upstream, and must set
 `thinking`/`reasoning_effort` such that the existing normalizer (5607.js) produces
 the right `budget_tokens` for Claude.
 
-## Open questions to RESOLVE during implementation (research first, don't guess)
+## RESOLVED FINDINGS (researched 2026-06-22 from the live bundle — use, don't re-derive)
 
-1. **What is the current DEFAULT effort for `cc/claude-opus-4-8` (and sonnet/haiku)
-   today?** Read the code: does the cc transform send any `thinking` block by
-   default, or none? Is it "high", "xhigh", or neither? The base model must keep
-   that EXACT behavior after the patch (the suffix variants are additive only).
-   → Confirm by reading the cc transform + a live `/v1/chat/completions` capture.
+### F1 — Default effort for `cc/claude-opus-4-8` (and sonnet/haiku) = NONE (pass-through)
+
+**DEFINITIVELY ANSWERED.** The `cc` provider catalog entry (chunk 7234.js/9022.js)
+carries NO default `effort`, NO default `thinking`, NO `providerThinking` override.
+The effort resolver (chunk 5607.js) reads, in order: model-name suffix →
+`reasoning_effort` → `thinking{}` → `output_config.effort`. If NONE are present it
+returns `override:null` → **9Router injects nothing and passes the request upstream
+bare.** So today opus-4.8 / sonnet-4.6 / haiku run with **no forced extended
+thinking** — it's whatever the client sends, default none. ⇒ The base (un-suffixed)
+models are already pass-through, so "base behaves identically after patch" is
+satisfied as long as we ONLY add new suffixed catalog entries and don't alter the
+resolver's null path.
+
+### F2 — 9Router ALREADY has the full effort engine; only the CATALOG lacks cc variants
+
+The named-level → thinking-budget map already exists (chunk 5607.js, verbatim):
+
+```js
+{ none:0, minimal:512, low:1024, medium:8192, high:24576, xhigh:32768, max:128000 }
+```
+
+Two Claude thinking "formats" are already implemented in the same chunk:
+- `claude-adaptive` → emits `output_config:{ effort:<level> }`  (note: `xhigh`→`high`)
+- `claude-budget`   → emits `thinking:{ type:"enabled", budget_tokens:<mapped> }`
+
+And the model-string parser already handles suffixes generically:
+`-none/-off`→none, `-auto`→auto, `-<digits>`→explicit budget, `-<name>` (where name
+∈ the level map) → that level; unknown suffix → no override. So the engine to turn
+`claude-opus-4-8-xhigh` into a 32768-token thinking budget **already exists**.
+
+⇒ **The patch is SMALLER than first assumed.** The reason only flat `cc/...` models
+show up is that the `cc` provider's `models:[...]` array simply doesn't LIST the
+variant ids, AND we must confirm the cc provider's resolved `thinkingFormat` is
+`claude-budget` (or `claude-adaptive`) so the suffix actually maps. Primary work:
+(a) add suffixed catalog entries for cc opus/sonnet/haiku; (b) verify/ensure cc
+routes to the claude-budget format so the existing engine fires; (c) the
+suffix-strip already happens in the resolver — confirm it strips for `cc` too
+(it's provider-generic) rather than re-implementing the codex-style strip.
+
+### Remaining open questions (still research, don't guess)
+
+1. (was Q1 — RESOLVED, see F1.) Just CONFIRM with one live `/v1/chat/completions`
+   capture of un-suffixed `cc/claude-opus-4-8` that the upstream body has no
+   `thinking`/`output_config` — i.e. matches the pass-through finding.
 
 2. **Which chunk is actually loaded at runtime — `7234.js` or `9022.js`?** Both
    contain a `cc` catalog + `claudeOverlay`. One may be the client bundle and one
