@@ -1,0 +1,365 @@
+{
+     email admin@iworkrapp.com
+     acme_ca https://acme-v02.api.letsencrypt.org/directory
+     on_demand_tls {
+         ask http://localhost:3000/api/v1/web/tls-ask
+     }
+}
+
+# ===========================================
+# Supabase API Subdomain
+# ===========================================
+api.iworkrapp.com {
+    reverse_proxy localhost:54321 {
+        header_up Host localhost
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-For {remote}
+    }
+
+    # CORS headers for API access
+    header Access-Control-Allow-Origin "*"
+    header Access-Control-Allow-Methods "GET, POST, PUT, DELETE, OPTIONS"
+    header Access-Control-Allow-Headers "Content-Type, Authorization, apikey"
+
+    # Compression
+    encode zstd gzip
+
+    # Logging
+    log {
+        output file C:\Caddy\logs\api-access.log {
+            roll_size 100mb
+            roll_keep 5
+        }
+        format json
+    }
+}
+
+# ===========================================
+# iWorkr Next.js Application
+# ===========================================
+iworkrapp.com, www.iworkrapp.com {
+    # www redirect to apex
+    @www host www.iworkrapp.com
+    redir @www https://iworkrapp.com{uri} permanent
+
+    # Main Next.js application
+    reverse_proxy localhost:3000 {
+        header_up Host {host}
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-For {remote}
+    }
+
+    # Cache Next.js static assets
+    @nextStatic path /_next/* /static/*
+    header @nextStatic Cache-Control "public, max-age=31536000, immutable"
+
+    # Compression
+    encode zstd gzip
+
+    # Logging
+    log {
+        output file C:\Caddy\logs\iworkr-access.log {
+            roll_size 100mb
+            roll_keep 5
+        }
+        format json
+    }
+}
+
+# ===========================================
+# IIS Sites
+# ===========================================
+bluewaterbrumbies.com, www.bluewaterbrumbies.com,
+devapi.mvrassist.com, portal.mvrassist.com, mvrassist.com, gpx.mvrassist.com,
+dinersvoice.com, www.dinersvoice.com,
+realreview.review, reviewreview.review,
+bigsmslive.jeltechsolutions.com, sitekee-api.jeltechsolutions.com, zbigsms.jeltechsolutions.com,
+api.realtorroll.com, jcc.alerc8.com, alerc8.com, www.alerc8.com, jccapi.alerc8.com {
+    reverse_proxy localhost:8080 {
+        header_up Host {host}
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-For {remote}
+    }
+
+    # Logging
+    log {
+        output file C:\Caddy\logs\iis-access.log {
+            roll_size 100mb
+            roll_keep 5
+        }
+        format json
+    }
+}
+
+
+# ===========================================
+# Added 2026-05-10. Backup: Caddyfile.bak.20260510-leenen-supabase
+# Updated 2026-05-11: strip Kong's duplicate CORS headers so browsers see
+# only Caddy's restricted ACAO (fixes "duplicate ACAO header" preflight
+# rejection observed on https://www.leenenperformance.com/signup).
+# ===========================================
+supabase.leenenperformance.com {
+    reverse_proxy localhost:55321 {
+        header_up Host localhost
+        header_up X-Forwarded-Host supabase.leenenperformance.com
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-For {remote}
+
+        # Strip upstream (Kong) CORS headers so we don't end up with
+        # duplicates next to Caddy's restricted set. Kong's default cors
+        # plugin emits `Access-Control-Allow-Origin: *` which conflicts
+        # with our credentialed allowlist and causes Chrome/Edge/Safari
+        # to fail the preflight outright.
+        header_down -Access-Control-Allow-Origin
+        header_down -Access-Control-Allow-Credentials
+        header_down -Access-Control-Allow-Methods
+        header_down -Access-Control-Allow-Headers
+        header_down -Access-Control-Expose-Headers
+        header_down -Access-Control-Max-Age
+        header_down -Vary
+    }
+
+    # CORS ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â restricted to leenenperformance.com + Vercel previews + localhost
+    @cors_origin header_regexp Origin "^https://(.+\.)?leenenperformance\.com$|^https://leenenperformance-[a-z0-9-]+-[a-z0-9-]+\.vercel\.app$|^http://localhost(:\d+)?$"
+    header @cors_origin Access-Control-Allow-Origin "{http.request.header.Origin}"
+    header @cors_origin Access-Control-Allow-Credentials "true"
+    header @cors_origin Access-Control-Allow-Methods "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+    header @cors_origin Access-Control-Allow-Headers "Content-Type, Authorization, apikey, x-client-info, x-supabase-api-version, prefer"
+    header @cors_origin Access-Control-Max-Age "600"
+    header @cors_origin Vary "Origin"
+
+    # Handle CORS preflight without proxying to Kong (Kong would add its own headers back).
+    @preflight {
+        method OPTIONS
+        header Access-Control-Request-Method *
+    }
+    respond @preflight 204
+
+    # Compression
+    encode zstd gzip
+
+    # Logging
+    log {
+        output file C:\Caddy\logs\leenen-supabase-access.log {
+            roll_size 100mb
+            roll_keep 5
+        }
+        format json
+    }
+}
+
+
+# ===========================================
+# Reverse-proxy ai.jeltechsolutions.com -> local 9Router (OpenAI-compatible API on :20128)
+# Upstream emits its own permissive CORS so we do NOT add CORS here.
+# 2026-06-04: ADMIN LOCKDOWN. /api/* and /dashboard* are 9Router's admin/dashboard
+# surface (list/delete/modify ALL provider connections, OAuth mgmt). They were
+# publicly reachable with NO auth. Gate them behind basicauth. Inference (/v1/*)
+# stays fully open so Sentinel + goCode users keep working with their own keys.
+# ===========================================
+ai.jeltechsolutions.com {
+    @admin path /api/* /dashboard /dashboard/*
+    basicauth @admin {
+        admin $2a$14$qOIlljDrj3WSH68LkhrvLe/sr0je7TEgt3sjpajuZvd8dBsTkS0zu
+    }
+
+    reverse_proxy localhost:20128 {
+        header_up Host {host}
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-For {remote}
+
+        lb_try_duration 15s
+        lb_try_interval 250ms
+        fail_duration 0
+        max_fails 0
+
+        @retry status 502 503 504
+        handle_response @retry {
+            error 502
+        }
+
+        transport http {
+            dial_timeout 10s
+            response_header_timeout 600s
+            read_timeout 600s
+            write_timeout 600s
+        }
+    }
+    encode zstd gzip
+    log {
+        output file C:\Caddy\logsi-jeltech-access.log {
+            roll_size 100mb
+            roll_keep 5
+        }
+        format json
+    }
+}
+
+
+# ===========================================
+# Added 2026-05-11. Backup: Caddyfile.bak.20260511-add-studio
+# studio.leenenperformance.com  ->  Supabase Studio (leenen_studio @ localhost:55323)
+#
+# Public Studio dashboard, protected by HTTP Basic Auth at the Caddy layer.
+# Defense in depth: Studio's own DASHBOARD_USERNAME/PASSWORD also active
+# (same creds), so even if Caddy basic-auth were bypassed, Studio still checks.
+# Postgres (55432) is intentionally NOT exposed publicly.
+# ===========================================
+studio.leenenperformance.com {
+    # Strong security headers (Studio is an admin dashboard; lock the browser down)
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Frame-Options "DENY"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+        Permissions-Policy "geolocation=(), microphone=(), camera=()"
+        # Hide that this is Caddy / Studio from casual scanners
+        -Server
+        -X-Powered-By
+    }
+
+    # NOTE: Caddy-layer basicauth was REMOVED on 2026-05-11.
+    #
+    # WHY: Studio is a React app that makes ~20 fetch() calls on every page
+    # load (project metadata, RLS policies, schema, etc.). Modern browsers
+    # refuse fetch() from a credentialed origin (https://user:pass@host/) as
+    # a CVE remediation, which broke Studio's data layer entirely (skeleton
+    # loaders everywhere, "Failed to load X" toasts).
+    #
+    # AUTH IS STILL ENFORCED at the Studio layer via DASHBOARD_USERNAME /
+    # DASHBOARD_PASSWORD in C:\Websites\LeenenPerformance\supabase-dev\.env
+    # (Studio shows a proper Supabase login form, cookie-based, no URL creds).
+    #
+    # If you want defense-in-depth back later, use IP allowlisting or a
+    # forward_auth proxy instead of `basicauth` -- not URL-credential auth.
+    # See /docs/SUPABASE_STUDIO_CUSTOM_BUILD.md "Auth strategy" section.
+
+    # Reverse proxy to Supabase Studio. Studio is a Next.js app and uses
+    # websockets for the SQL editor / realtime previews; Caddy upgrades WS by
+    # default. Pass Host as the studio container expects so internal links work.
+    reverse_proxy localhost:55323 {
+        header_up Host {host}
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-For {remote}
+        header_up X-Real-IP {remote}
+
+        transport http {
+            dial_timeout 10s
+            response_header_timeout 60s
+            read_timeout 300s
+            write_timeout 300s
+        }
+    }
+
+    # Compression
+    encode zstd gzip
+
+    # Logging (failed auths show up as 401 — tail this if you see weird hits)
+    log {
+        output file C:\Caddy\logs\leenen-studio-access.log {
+            roll_size 100mb
+            roll_keep 5
+        }
+        format json
+    }
+}
+
+# ===========================================
+# Added 2026-05-16. Backup: Caddyfile.bak.20260516-132425-add-ai2
+# Reverse-proxy ai2.jeltechsolutions.com -> SECOND local 9Router instance (:20129).
+# Mirrors the ai.jeltechsolutions.com block (added 2026-05-11) byte-for-byte
+# except the upstream port. Instance #2 runs as a separate Scheduled Task
+# (9Router-2) with USERPROFILE=C:\9router2-home so its Claude OAuth creds
+# are isolated from instance #1 (instance #1 uses C:\Users\Administrator).
+# ===========================================
+ai2.jeltechsolutions.com {
+    reverse_proxy localhost:20130 {
+        header_up Host {host}
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-For {remote}
+
+        lb_try_duration 15s
+        lb_try_interval 250ms
+        fail_duration 0
+        max_fails 0
+
+        # 503/504 passthrough (was: handle_response @retry { error 502 }) � let the
+        # bridge's clean retriable status + JSON body reach the client for backoff.
+
+        transport http {
+            dial_timeout 10s
+            response_header_timeout 600s
+            read_timeout 600s
+            write_timeout 600s
+        }
+    }
+    encode zstd gzip
+    log {
+        output file C:\Caddy\logs\ai2-jeltech-access.log {
+            roll_size 100mb
+            roll_keep 5
+        }
+        format json
+    }
+}
+
+# ===========================================
+# Added 2026-05-19. Backup: Caddyfile.bak.20260519-add-oh-jeltech
+# Reverse-proxy oh.jeltechsolutions.com -> WSL Ubuntu's docker container
+# `openhands-app` on host port 3000 (published by WSL2 auto-relay via
+# wslrelay.exe + com.docker.backend.exe; verified `curl localhost:3000`
+# returns `server: uvicorn` from OpenHands).
+#
+# State lives in /home/claude/.openhands on the WSL side. Auth strategy is
+# controlled by /home/claude/openhands-app.env (default `default` = stock,
+# `github_oauth` after the runbook �5.3 patch is applied).
+#
+# Generous timeouts because OpenHands streams agent events via SSE / long
+# polling; cutting at 60s would terminate agent runs mid-stream.
+# ===========================================
+oh.jeltechsolutions.com {
+    reverse_proxy localhost:3000 {
+        header_up Host {host}
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-For {remote}
+
+        transport http {
+            dial_timeout 10s
+            response_header_timeout 600s
+            read_timeout 600s
+            write_timeout 600s
+        }
+    }
+
+    # 50 MB upload cap for image attachments per PocketHands PRD �3.4.
+    request_body {
+        max_size 50MB
+    }
+
+    encode zstd gzip
+    log {
+        output file C:\Caddy\logs\oh-jeltech-access.log {
+            roll_size 100mb
+            roll_keep 5
+        }
+        format json
+    }
+}
+
+# ===========================================
+# GoCode web-app hosting (on-demand TLS) - added 2026-06-07
+# Catch-all for *.jeltechsolutions.com. Explicit blocks (oh/ai/ai2)
+# match first (most-specific host wins). Each new published slug gets a
+# free Let's Encrypt cert on first hit, gated by /api/v1/web/tls-ask.
+# ===========================================
+*.jeltechsolutions.com {
+    tls {
+        on_demand
+    }
+    reverse_proxy localhost:3000 {
+        header_up Host {host}
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-For {remote}
+    }
+    encode zstd gzip
+}
