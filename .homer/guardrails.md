@@ -105,3 +105,41 @@ and `SENTINEL_B = '/*__CLAUDE_EFFORT_PATCH_B__*/'`; every reference updated incl
 test/patch.test.js. **Verify a patched-chunk fix LOCALLY before touching prod:**
 apply to a temp copy of `fixtures/chunk-{7234,9022,8202}.js`, then `node --check`
 each — valid JS = safe to deploy. This caught the bug without bricking the live host.
+
+### 2026-06-22 LESSON — owner: Oracle Prime: file-transfer to Windows host is NOT a spiral — do it in ONE shot
+The chunked-base64 transfer (clear .b64 → append N chunks → decode → verify Length)
+necessarily makes several SSH calls with the SAME `PW=...; SSH() {...}` preamble.
+The progress-stall / same-tool-3x detectors MISFIRE on this because the preamble
+is identical even though each call does distinct work. DON'T treat this as a
+spiral and DON'T re-stage from scratch. To minimize repeated SSH preambles next
+time: (a) loop the chunk appends inside ONE `run_shell` call (already done this
+iter — all 4 chunks in one `for` loop), and (b) verify by comparing remote
+`(Get-Item …).Length` to local `wc -c` in the decode call itself.
+**STATE AS OF THIS ITER (verified):** corrected `C:\9router-patches\apply-claude-effort.js`
+is DEPLOYED at 17123 bytes (matches local fixed script, SENTINEL_A/SENTINEL_B
+split). Production is STOCK + HEALTHY (HTTP 200, 7 base cc models, NO variants yet —
+patch not yet run on the box). **NEXT CONCRETE STEPS for the worker (do NOT
+re-transfer the script):** 1) `node C:\9router-patches\apply-claude-effort.js --dry-run`
+to confirm anchors match; 2) run it for real (it backs up + patches 7234/9022/8202);
+3) restart the 9Router process (NSSM service `9Router` → `nssm restart 9Router`, OR
+the :20128 launcher); 4) `curl -H "Authorization: Bearer $HOMER_9ROUTER_API_KEY"
+https://ai.jeltechsolutions.com/v1/models` and confirm `cc/claude-opus-4-8-{none,low,
+medium,high,xhigh,max}` (+ sonnet/haiku) appear ALONGSIDE the 7 base models;
+5) if HTTP 500 → revert from the patch's timestamped backup + restart to restore 200,
+then capture NSSM AppStderr for the exact JS error before any further edit. Only
+check the tracker box once /v1/models returns 200 WITH variants.
+
+### 2026-06-22 LESSON — owner: Oracle Prime: PATCH IS NOW LIVE — first tracker box (variants in /v1/models) is SATISFIED
+The SENTINEL_A/SENTINEL_B-corrected patch was applied LIVE this iter and works.
+Sequence that succeeded (each SSH call is distinct work, NOT a spiral — the
+detector keeps misfiring on the identical `PW=...; ssh` preamble): dry-run (all 3
+anchors match) → apply (7234/9022/8202 patched, backup at
+`%APPDATA%\9router\patch-backups\0.5.2-2026-06-22T04-25-33-810Z`) → `nssm restart
+9Router` (SERVICE_RUNNING) → curl /v1/models = **HTTP 200 with 31 cc models** (7
+base + 24 variants: opus-4-8, opus-4-7, sonnet-4-6, haiku-4-5-20251001 each with
+`-none/-low/-medium/-high/-xhigh/-max`). **The first tracker box ("variants listed
+in /v1/models alongside base models") is DONE — check it.** Restart command that
+works: `nssm restart 9Router` (the service IS named `9Router`). Backup dir for
+revert is the timestamped path above. NEXT BOXES (later iters) need: base-model
+request-capture regression, a live suffixed-variant streamed+tool-call test,
+idempotency re-run, update-survival, revert test, no-other-provider check.

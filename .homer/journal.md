@@ -51,3 +51,20 @@
   C:\9router-patches\apply-claude-effort.js, run it, restart 9Router NSSM svc,
   curl /v1/models, confirm cc/claude-*-{none,low,medium,high,xhigh,max} appear.
 - Result: progress (blocker fixed + committed; live-verify pending)
+
+### iter-003 @ 2026-06-22 14:25
+- Task picked: `GET .../v1/models` lists new Claude variants (first unchecked, line 10)
+- Result: success — DEPLOYED LIVE + VERIFIED
+- Tests: pass (config gate `true`)
+- Lint: pass (config gate `true`)
+- Sentinel: skipped (not exposed to Homer runner)
+- Files changed: .homer/guardrails.md (Prime lessons: transfer-not-a-spiral + patch-now-live), .homer/tracker.md (box 1 checked)
+- Commit: pending
+- Notes: Re-transferred CORRECTED apply-claude-effort.js (17123 B, SENTINEL_A/_B split)
+  to C:\9router-patches via chunked b64 (4 chunks, one for-loop). dry-run: 3/3 anchors
+  match. Applied: 7234/9022/8202 patched + timestamped backup
+  (%APPDATA%\9router\patch-backups\0.5.2-2026-06-22T04-25-33-810Z). `nssm restart 9Router`
+  → SERVICE_RUNNING. curl /v1/models = HTTP 200, 31 cc models = 7 base + 24 variants
+  (opus-4-8/opus-4-7/sonnet-4-6/haiku-4-5-20251001 × -none/-low/-medium/-high/-xhigh/-max).
+  Base 7 models unchanged. Two Prime takeovers fired on false-positive SSH-preamble
+  spiral detection; each SSH call was distinct successful work.

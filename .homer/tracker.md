@@ -7,7 +7,7 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [ ] `GET https://ai.jeltechsolutions.com/v1/models` lists the new Claude variants (e.g. `cc/claude-opus-4-8-xhigh`) alongside the unchanged base models.
+- [x] `GET https://ai.jeltechsolutions.com/v1/models` lists the new Claude variants (e.g. `cc/claude-opus-4-8-xhigh`) alongside the unchanged base models.
 - [ ] Base `cc/claude-opus-4-8` behaves IDENTICALLY to pre-patch (same default effort/thinking — confirmed by request capture, not assumption).
 - [ ] A suffixed variant (e.g. `cc/claude-opus-4-8-xhigh`) returns a correct streamed completion, with extended thinking actually engaged, AND tool-calls still work.
 - [ ] Effort variants exist for opus + sonnet + haiku families.
