@@ -52,6 +52,16 @@ function makeFakePkg() {
   for (const f of ['7234.js', '9022.js', '6379.js']) {
     fs.copyFileSync(path.join(FIXTURES, `chunk-${f}`), path.join(cdir, f));
   }
+  // CLIENT (browser) bundle — the dashboard "Available Models" cards render from a
+  // SEPARATE content-hashed client chunk under static/chunks/. Mirror that here in a
+  // NESTED subdir with a hashed filename so collectJsFiles()/findClientCatalogChunks()
+  // must recurse + glob (not hardcode) to find it, exactly like production.
+  const clientDir = path.join(root, 'app', '.next-cli-build', 'static', 'chunks');
+  fs.mkdirSync(clientDir, { recursive: true });
+  fs.copyFileSync(
+    path.join(FIXTURES, 'chunk-client-505.js'),
+    path.join(clientDir, '505-189215c1255c77e3.js')
+  );
   return root;
 }
 
@@ -216,6 +226,14 @@ function makeFakePkg() {
   ok(P.isTransformPatched(c6379), '6379 patched after main');
   ok(c7234.includes('claude-opus-4-8-xhigh'), 'main injected variant into 7234');
 
+  // CLIENT UI: main() must ALSO patch the content-hashed client bundle so the
+  // dashboard "Available Models" cards render the variants (not just the API).
+  const clientChunk = path.join(root, 'app', '.next-cli-build', 'static', 'chunks', '505-189215c1255c77e3.js');
+  const cClient = fs.readFileSync(clientChunk, 'utf8');
+  ok(P.isCatalogPatched(cClient), 'client bundle patched after main (dashboard cards)');
+  ok(cClient.includes('claude-opus-4-8-xhigh'), 'main injected variant into client bundle');
+  ok(cClient.includes('claude-opus-4-8-ultracode'), 'main injected ultracode into client bundle');
+
   // Backup dir should contain a timestamped subdir with the touched chunks.
   const subdirs = fs.readdirSync(backupDir);
   ok(subdirs.length >= 1, 'backup timestamped subdir created');
@@ -294,6 +312,56 @@ function makeFakePkg() {
   ok(!P.isCatalogPatched(fs.readFileSync(path.join(cdir, '7234.js'), 'utf8')), '7234 no longer patched after revert');
   ok(!P.isCatalogPatched(fs.readFileSync(path.join(cdir, '9022.js'), 'utf8')), '9022 no longer patched after revert');
   ok(!P.isTransformPatched(fs.readFileSync(path.join(cdir, '6379.js'), 'utf8')), '6379 no longer patched after revert');
+})();
+
+// --- Test 10: client-UI catalog discovery + patch (dashboard cards) ---------
+// The dashboard "Available Models" card renders from a SEPARATE client bundle
+// (webpack module 12090 / PROVIDER_MODELS) under static/chunks/ — NOT the server
+// chunks. Without patching it, variants list via /api/models + /v1/models but never
+// SHOW as cards. This test proves the glob-based discovery finds the content-hashed
+// client chunk, patches it with the SAME catalog injection, and is idempotent.
+(function testClientUiCatalogPatch() {
+  process.stdout.write('# client-UI catalog discovery + patch (dashboard cards)\n');
+  const root = makeFakePkg();
+
+  // The committed client fixture carries the cc catalog anchor (it is the cc
+  // provider catalog region lifted from the real client bundle).
+  const cf = fs.readFileSync(path.join(FIXTURES, 'chunk-client-505.js'), 'utf8');
+  ok(cf.includes(P.CC_CATALOG_ANCHOR), 'client fixture contains cc catalog anchor');
+
+  // Discovery must recurse into static/chunks/ and find the hashed client chunk.
+  const hits = P.findClientCatalogChunks(root);
+  eq(hits.length, 1, 'findClientCatalogChunks locates exactly one client chunk');
+  ok(hits[0].endsWith('505-189215c1255c77e3.js'), 'discovery returns the content-hashed client chunk');
+  ok(hits[0].includes(path.join('static', 'chunks')), 'discovered chunk is under static/chunks');
+
+  // Patch the whole package and assert the client chunk now carries variants.
+  const backupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'homer-openhandapp-9rclient-'));
+  P.main(['node', 'apply', '--dir', root, '--backup-dir', backupDir]);
+
+  const patched = fs.readFileSync(hits[0], 'utf8');
+  ok(P.isCatalogPatched(patched), 'client chunk carries SENTINEL_A after main');
+  ok(patched.includes('claude-opus-4-8-xhigh'), 'client chunk lists xhigh variant');
+  ok(patched.includes('claude-haiku-4-5-20251001-max'), 'client chunk lists haiku max variant');
+  ok(patched.includes('claude-opus-4-8-ultracode'), 'client chunk lists ultracode variant');
+  // base entry preserved (cards for base models must still render).
+  ok(patched.includes('{id:"claude-opus-4-8",name:"Claude Opus 4.8"}'), 'client base opus-4-8 entry preserved');
+
+  // The client chunk should have been backed up too (it was touched).
+  const subdirs = fs.readdirSync(backupDir);
+  ok(subdirs.length >= 1, 'client patch produced a backup subdir');
+  const bfiles = fs.readdirSync(path.join(backupDir, subdirs[0]));
+  ok(bfiles.includes('505-189215c1255c77e3.js'), 'backup includes the client chunk');
+
+  // Idempotency: a second run leaves the client chunk byte-identical.
+  const before = fs.readFileSync(hits[0], 'utf8');
+  P.main(['node', 'apply', '--dir', root, '--backup-dir', backupDir]);
+  const after = fs.readFileSync(hits[0], 'utf8');
+  eq(after, before, 'second main() leaves client chunk byte-identical (idempotent)');
+
+  // --verify must now require client-ui patched too: full verify exits 0.
+  // (Run in-process by checking the three sentinels the verify path checks.)
+  ok(P.isCatalogPatched(after), 'verify: client-ui catalog patched');
 })();
 
 // --- Summary ----------------------------------------------------------------

@@ -8,6 +8,12 @@
  *
  *   Part A — CATALOG: inject suffixed model entries next to the base cc models in
  *            the chunk(s) that hold the cc provider catalog (7234.js / 9022.js).
+ *            ALSO applied to the CLIENT (browser) bundle under static/chunks/ —
+ *            the dashboard "Available Models" cards render from a SEPARATE baked
+ *            copy of the catalog (webpack module 12090 / PROVIDER_MODELS), so the
+ *            same anchored catalog patch must land there too or the variants list
+ *            via the API but never SHOW as cards. Client filenames are
+ *            content-hashed (505-<hash>.js) so we glob for the anchor.
  *   Part B — TRANSFORM: in the GENERIC provider executor's per-attempt loop
  *            (`class i.execute()`, chunk 5607.js), strip the effort suffix off the
  *            model arg ONCE — at the earliest common point before buildUrl/body/
@@ -151,6 +157,72 @@ function readPackageVersion(pkgRoot) {
 
 function chunksDir(pkgRoot) {
   return path.join(pkgRoot, 'app', '.next-cli-build', 'server', 'chunks');
+}
+
+// The CLIENT (browser) bundle dir. The dashboard "Available Models" card renders
+// from a SEPARATE copy of the cc catalog baked into the client JS (webpack module
+// 12090 / `PROVIDER_MODELS`), NOT from the server chunks. So the catalog patch
+// (Part A) must ALSO be applied here or the variants list correctly via the API
+// (/v1/models, /api/models) but never SHOW as cards in the dashboard UI.
+// Client chunk filenames are content-hashed (e.g. 505-189215c1255c77e3.js) and
+// change every build, so we GLOB this dir for the anchor rather than hardcoding.
+function clientChunksDir(pkgRoot) {
+  return path.join(pkgRoot, 'app', '.next-cli-build', 'static', 'chunks');
+}
+
+// Recursively collect *.js files under a dir (the static chunks tree is nested:
+// chunks/, chunks/app/(dashboard)/..., etc.). Returns absolute paths. Best-effort:
+// a missing dir yields []. We cap traversal to .js files to keep it cheap.
+function collectJsFiles(dir) {
+  const out = [];
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch (e) {
+    // A genuinely-missing static/chunks dir is normal on some builds (no warn),
+    // but any OTHER errno (EACCES/EPERM/EIO …) is a real problem the operator
+    // needs to see — it would otherwise silently collapse the client-UI patch
+    // into a no-op. Surface the path + code so prod diagnosis isn't blind.
+    if (e && e.code !== 'ENOENT') {
+      warn(`could not read client chunks dir ${dir}: ${e.code || e.message}`);
+    }
+    return out;
+  }
+  for (const ent of entries) {
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) {
+      out.push(...collectJsFiles(full));
+    } else if (ent.isFile() && ent.name.endsWith('.js')) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+// Find client chunk(s) that carry the cc catalog anchor (the base cc models array).
+// Returns absolute file paths. Reads each candidate once; only those containing the
+// anchor (or already carrying SENTINEL_A) are returned — that keeps the patched set
+// minimal and avoids touching unrelated bundles.
+function findClientCatalogChunks(pkgRoot) {
+  const dir = clientChunksDir(pkgRoot);
+  const files = collectJsFiles(dir);
+  const hits = [];
+  for (const f of files) {
+    let content;
+    try {
+      content = fs.readFileSync(f, 'utf8');
+    } catch (e) {
+      // Don't let one unreadable chunk hide the anchor from the rest, but DO
+      // surface the failing path+code — a permission error on the very chunk
+      // that carries the anchor would otherwise look like "anchor not found".
+      warn(`could not read client chunk ${f}: ${e.code || e.message}`);
+      continue;
+    }
+    if (content.includes(CC_CATALOG_ANCHOR) || content.includes(SENTINEL_A)) {
+      hits.push(f);
+    }
+  }
+  return hits;
 }
 
 // ---------------------------------------------------------------------------
@@ -425,6 +497,7 @@ function main(argv) {
   if (args.verify) {
     let catalogOk = false;
     let transformOk = false;
+    let clientOk = false;
     for (const f of CATALOG_CHUNKS) {
       const p = path.join(cdir, f);
       if (fs.existsSync(p) && isCatalogPatched(fs.readFileSync(p, 'utf8'))) catalogOk = true;
@@ -433,8 +506,17 @@ function main(argv) {
       const p = path.join(cdir, f);
       if (fs.existsSync(p) && isTransformPatched(fs.readFileSync(p, 'utf8'))) transformOk = true;
     }
-    log(`verify: catalog=${catalogOk ? 'patched' : 'MISSING'} transform=${transformOk ? 'patched' : 'MISSING'}`);
-    process.exit(catalogOk && transformOk ? 0 : 1);
+    // Client (dashboard UI) catalog: patched if ANY client chunk carrying the cc
+    // catalog now holds SENTINEL_A.
+    for (const p of findClientCatalogChunks(pkgRoot)) {
+      if (isCatalogPatched(fs.readFileSync(p, 'utf8'))) clientOk = true;
+    }
+    log(
+      `verify: catalog=${catalogOk ? 'patched' : 'MISSING'} ` +
+        `transform=${transformOk ? 'patched' : 'MISSING'} ` +
+        `client-ui=${clientOk ? 'patched' : 'MISSING'}`
+    );
+    process.exit(catalogOk && transformOk && clientOk ? 0 : 1);
   }
 
   // Backup destination (timestamped, in the data dir which survives updates).
@@ -447,6 +529,7 @@ function main(argv) {
   const results = [];
   let anyCatalogPatched = false;
   let anyTransformPatched = false;
+  let anyClientPatched = false;
   let anyAnchorFound = false;
 
   for (const f of CATALOG_CHUNKS) {
@@ -469,6 +552,19 @@ function main(argv) {
       anyAnchorFound = true;
     }
   }
+  // CLIENT UI catalog — the dashboard "Available Models" cards render from a
+  // separate, content-hashed client bundle. Apply the SAME Part A catalog patch
+  // there so the variants actually SHOW as cards (not just list via the API).
+  // Globbed (filename changes per build); patch every client chunk that carries
+  // the anchor. Uses the same 'catalog' patcher + SENTINEL_A as the server side.
+  for (const p of findClientCatalogChunks(pkgRoot)) {
+    const r = processChunk(p, 'catalog', opts);
+    results.push({ kind: 'client-ui', ...r });
+    if (r.status === 'patched' || r.status === 'already' || r.status === 'would-patch') {
+      anyClientPatched = true;
+      anyAnchorFound = true;
+    }
+  }
 
   for (const r of results) {
     log(`${r.kind} ${path.basename(r.filePath)}: ${r.status}`);
@@ -487,6 +583,17 @@ function main(argv) {
   }
   if (!anyTransformPatched) {
     die('transform anchor not found — refusing to claim success. Stock bundle intact.');
+  }
+  // Client-UI catalog is REQUIRED for the dashboard cards to show variants, but a
+  // miss here must NOT break the working server patch (the API path still serves
+  // variants). Warn loudly instead of aborting, so a future client-bundle reshape
+  // degrades gracefully (API keeps working; only the dashboard cards regress).
+  if (!anyClientPatched) {
+    warn(
+      'client-UI catalog anchor not found in static/chunks — dashboard "Available ' +
+        'Models" cards will NOT show the variants (the API path is unaffected). ' +
+        'Re-validate the client bundle anchor against this 9router version.'
+    );
   }
 
   if (backupRoot) log(`backups written to: ${backupRoot}`);
@@ -515,6 +622,9 @@ module.exports = {
   defaultDataDir,
   readPackageVersion,
   chunksDir,
+  clientChunksDir,
+  collectJsFiles,
+  findClientCatalogChunks,
   buildVariantEntries,
   patchCatalog,
   patchTransform,
