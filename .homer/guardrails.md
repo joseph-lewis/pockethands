@@ -93,3 +93,15 @@ The Windows host (`MVRAdmin@100.74.102.102`) defaults to a **cmd** shell over SS
 **THE METHOD THAT WORKS (proven this iter):** `base64` the local file, `split -b 6000` into chunks, loop appending each chunk with `Add-Content -Path <dest>.b64 -Value '<chunk>' -NoNewline` (each SSH call stays under the cmd line limit), then decode on the box with `[IO.File]::WriteAllBytes(<dest>.js,[Convert]::FromBase64String((Get-Content <dest>.b64 -Raw).Trim()))`. Verify by comparing `(Get-Item dest).Length` to the local `wc -c`. The patch script is ALREADY DEPLOYED to `C:\9router-patches\apply-claude-effort.js` (16496 bytes, verified). Don't re-transfer it; just run it.
 
 **Live-verify facts for the cc-effort task (confirmed this iter, don't re-derive):** package root `%APPDATA%\npm\node_modules\9router` exists, version `0.5.2` (matches the patch's VALIDATED_VERSION). Catalog anchor present in BOTH `7234.js` and `9022.js`; transform anchor present in `8202.js`. `/v1/models` (via `curl -H "Authorization: Bearer $HOMER_9ROUTER_API_KEY" https://ai.jeltechsolutions.com/v1/models`) currently lists ONLY base `cc/...` models — NO suffixed variants yet (patch not applied to running process). Next step: run `node C:\9router-patches\apply-claude-effort.js --dry-run` to confirm anchors match, then apply, then restart the :20128 process, then re-curl `/v1/models` to confirm variants appear.
+
+### 2026-06-22 LESSON — owner: Oracle Prime: the cc-effort patch produced INVALID JS (root cause of the /v1/models 500)
+The patch script concatenated a comment SENTINEL with a bare suffix letter:
+`SENTINEL + 'A'` → `/*__CLAUDE_EFFORT_PATCH__*/A`. That bare `A`/`B` lands OUTSIDE
+the comment in the code stream: in the catalog array `},A{id:...}` is a **syntax
+error** (chunk fails to parse → 500); in the transform body `/*...*/B for(...)` is
+a runtime **ReferenceError: B is not defined**. FIX (done this iter): split into
+two self-contained comment sentinels `SENTINEL_A = '/*__CLAUDE_EFFORT_PATCH_A__*/'`
+and `SENTINEL_B = '/*__CLAUDE_EFFORT_PATCH_B__*/'`; every reference updated incl.
+test/patch.test.js. **Verify a patched-chunk fix LOCALLY before touching prod:**
+apply to a temp copy of `fixtures/chunk-{7234,9022,8202}.js`, then `node --check`
+each — valid JS = safe to deploy. This caught the bug without bricking the live host.

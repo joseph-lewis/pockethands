@@ -84,7 +84,7 @@ function makeFakePkg() {
   // base entry still present + intact
   ok(r1.content.includes('{id:"claude-opus-4-8",name:"Claude Opus 4.8"}'), 'base opus-4-8 entry preserved');
   // sentinel present
-  ok(r1.content.includes(P.SENTINEL + 'A'), 'catalog sentinel present');
+  ok(r1.content.includes(P.SENTINEL_A), 'catalog sentinel present');
 
   const r2 = P.patchCatalog(r1.content);
   eq(r2.changed, false, 'second catalog patch is a no-op (idempotent)');
@@ -98,7 +98,7 @@ function makeFakePkg() {
 
   const r1 = P.patchTransform(orig);
   ok(r1.changed, 'first transform patch reports changed');
-  ok(r1.content.includes(P.SENTINEL + 'B'), 'transform sentinel present');
+  ok(r1.content.includes(P.SENTINEL_B), 'transform sentinel present');
   ok(r1.content.includes('a.endsWith(`-${s}`)'), 'injected suffix-strip loop present');
   // The original encode call must still be intact downstream of the injection.
   ok(r1.content.includes('return(0,h.yI)(e,a,f,g,j)}'), 'original encode call preserved');

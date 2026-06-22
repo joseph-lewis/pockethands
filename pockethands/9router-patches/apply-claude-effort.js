@@ -46,8 +46,15 @@ const os = require('os');
 // (anchored matching is the real safety net — a missing anchor aborts cleanly).
 const VALIDATED_VERSION = '0.5.2';
 
-// Sentinel that marks a chunk as already-patched (idempotency).
-const SENTINEL = '/*__CLAUDE_EFFORT_PATCH__*/';
+// Sentinels that mark a chunk as already-patched (idempotency). These MUST be
+// COMPLETE block comments — the suffix (A/B) lives INSIDE the comment, never as a
+// bare trailing identifier in the code stream. A previous version emitted
+// `/*__CLAUDE_EFFORT_PATCH__*/` + 'A', which left a bare `A`/`B` token after the
+// comment: in the catalog array that is a syntax error (`},A{...}`), and in the
+// transform body it is a runtime `ReferenceError: A is not defined`. Either one
+// crashes the cc provider chunk → 500 on /v1/models. Keep these self-contained.
+const SENTINEL_A = '/*__CLAUDE_EFFORT_PATCH_A__*/';
+const SENTINEL_B = '/*__CLAUDE_EFFORT_PATCH_B__*/';
 
 // The effort suffix set we expose for Claude. Mirrors the Codex set. "xhigh"/"max"
 // are normalized to a higher thinking budget by the existing normalizer (5607.js);
@@ -175,9 +182,9 @@ function buildVariantEntries() {
   return entries.join(',');
 }
 
-// Returns { changed, content }. Idempotent: if SENTINEL already present, no-op.
+// Returns { changed, content }. Idempotent: if SENTINEL_A already present, no-op.
 function patchCatalog(content) {
-  if (content.includes(SENTINEL + 'A')) {
+  if (content.includes(SENTINEL_A)) {
     return { changed: false, content };
   }
   if (!content.includes(CC_CATALOG_ANCHOR)) {
@@ -185,9 +192,10 @@ function patchCatalog(content) {
   }
   const variants = buildVariantEntries();
   // Insert variants before the final `]` of the anchored array, plus sentinel.
+  // SENTINEL_A is a complete comment, so `},/*...*/{id:...}` stays valid JS.
   const replacement =
     CC_CATALOG_ANCHOR.slice(0, -1) + // drop trailing ]
-    ',' + SENTINEL + 'A' + variants + ']';
+    ',' + SENTINEL_A + variants + ']';
   const out = content.split(CC_CATALOG_ANCHOR).join(replacement);
   return { changed: out !== content, content: out };
 }
@@ -221,14 +229,14 @@ const CC_TRANSFORM_REPLACEMENT =
   'transformRequest(a,b,c,d){let e=b.messages||[],f=b.tools||[],' +
   'g=b.reasoning_effort||null,i=d?.rawHeaders?.["user-agent"]||"",' +
   'j=i.includes("claude-cli")||i.includes("claude-code")||i.includes("Claude Code");' +
-  SENTINEL + 'B' +
+  SENTINEL_B +
   'for(let s of["none","low","medium","high","xhigh","max"])' +
   'if(typeof a==="string"&&a.endsWith(`-${s}`)){a=a.slice(0,-(s.length+1));' +
   'g=g||s;break}' +
   'return(0,h.yI)(e,a,f,g,j)}';
 
 function patchTransform(content) {
-  if (content.includes(SENTINEL + 'B')) {
+  if (content.includes(SENTINEL_B)) {
     return { changed: false, content };
   }
   if (!content.includes(CC_TRANSFORM_ANCHOR)) {
@@ -253,14 +261,14 @@ function backupFile(srcPath, backupRoot) {
 // Verify
 // ---------------------------------------------------------------------------
 //
-// A chunk is considered patched if it carries BOTH sentinels relevant to it.
-// Catalog chunks carry SENTINEL+A; the transform chunk carries SENTINEL+B.
+// A chunk is considered patched if it carries the sentinel relevant to it.
+// Catalog chunks carry SENTINEL_A; the transform chunk carries SENTINEL_B.
 
 function isCatalogPatched(content) {
-  return content.includes(SENTINEL + 'A');
+  return content.includes(SENTINEL_A);
 }
 function isTransformPatched(content) {
-  return content.includes(SENTINEL + 'B');
+  return content.includes(SENTINEL_B);
 }
 
 // ---------------------------------------------------------------------------
@@ -397,7 +405,8 @@ if (require.main === module) {
 
 module.exports = {
   VALIDATED_VERSION,
-  SENTINEL,
+  SENTINEL_A,
+  SENTINEL_B,
   EFFORT_SUFFIXES,
   CC_BASE_MODELS,
   EFFORT_LABEL,
