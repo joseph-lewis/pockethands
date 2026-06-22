@@ -210,6 +210,56 @@ function makeFakePkg() {
   eq(rt.content, junk, 'transform: content untouched when anchor missing');
 })();
 
+// --- Test 9: documented targeted revert restores stock behavior ------------
+// Empirically proves PRD acceptance "Timestamped backup exists and a documented
+// revert restores stock behavior": patch -> timestamped backup of the touched
+// chunks -> perform the README "Targeted" revert (copy backup chunks back over
+// the live chunks dir) -> every touched chunk is byte-identical to original
+// stock AND no longer patched. The revert covers exactly {7234,9022,5607}.js.
+(function testTargetedRevertRoundTrip() {
+  process.stdout.write('# documented targeted revert restores stock bytes\n');
+  const TOUCHED = ['7234.js', '9022.js', '5607.js'];
+  const root = makeFakePkg();
+  const cdir = P.chunksDir(root);
+
+  // Capture original stock bytes of every touched chunk BEFORE patching.
+  const stock = {};
+  for (const f of TOUCHED) stock[f] = fs.readFileSync(path.join(cdir, f), 'utf8');
+
+  // Apply the patch with a timestamped backup destination.
+  const backupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'homer-openhandapp-9rrevert-'));
+  P.main(['node', 'apply', '--dir', root, '--backup-dir', backupDir]);
+
+  // Sanity: the live chunks are now patched and differ from stock.
+  ok(P.isCatalogPatched(fs.readFileSync(path.join(cdir, '7234.js'), 'utf8')), '7234 patched pre-revert');
+  ok(P.isTransformPatched(fs.readFileSync(path.join(cdir, '5607.js'), 'utf8')), '5607 patched pre-revert');
+
+  // The timestamped backup dir must hold all three touched chunks (and be
+  // byte-identical to stock — that is what "restores stock behavior" relies on).
+  const subdirs = fs.readdirSync(backupDir);
+  ok(subdirs.length === 1, 'exactly one timestamped backup subdir');
+  const bdir = path.join(backupDir, subdirs[0]);
+  for (const f of TOUCHED) {
+    const bk = fs.readFileSync(path.join(bdir, f), 'utf8');
+    eq(bk, stock[f], `backup ${f} is byte-identical to stock`);
+  }
+
+  // Perform the DOCUMENTED targeted revert: copy each backed-up chunk back over
+  // the live chunks dir (mirrors the README "Targeted" copy-back, then restart).
+  for (const f of TOUCHED) {
+    fs.copyFileSync(path.join(bdir, f), path.join(cdir, f));
+  }
+
+  // After revert: every touched chunk is byte-identical to stock and un-patched.
+  for (const f of TOUCHED) {
+    const now = fs.readFileSync(path.join(cdir, f), 'utf8');
+    eq(now, stock[f], `revert restored ${f} to stock bytes`);
+  }
+  ok(!P.isCatalogPatched(fs.readFileSync(path.join(cdir, '7234.js'), 'utf8')), '7234 no longer patched after revert');
+  ok(!P.isCatalogPatched(fs.readFileSync(path.join(cdir, '9022.js'), 'utf8')), '9022 no longer patched after revert');
+  ok(!P.isTransformPatched(fs.readFileSync(path.join(cdir, '5607.js'), 'utf8')), '5607 no longer patched after revert');
+})();
+
 // --- Summary ----------------------------------------------------------------
 process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed === 0 ? 0 : 1);

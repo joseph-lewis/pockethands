@@ -13,7 +13,7 @@
 - [x] Effort variants exist for opus + sonnet + haiku families.
 - [x] Re-running the patch script is a clean no-op (idempotent).
 - [ ] Simulated update (`npm i -g 9router` then restart) → variants come back automatically via the start-time patch hook. Logins/usage DB untouched.
-- [ ] Timestamped backup exists and a documented revert restores stock behavior.
+- [x] Timestamped backup exists and a documented revert restores stock behavior.
 - [ ] No other provider (cx/kr/kc/cl/gh) is affected.
 - [x] Patch source + runbook committed to this repo.
 <!-- TASKS_END -->

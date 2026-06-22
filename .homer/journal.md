@@ -207,3 +207,9 @@ Result: question_raised
 - Reverted live host to clean stock (5607.js+8202.js stock, service RUNNING, base=200, catalog/variants still listed in /v1/models).
 - Raised blocking Q-2026-06-22T16-30-00Z asking oracle which chunk/function builds the upstream Anthropic model id for cc and where the suffix-strip must be injected.
 - Repo B2 fix + launcher.cmd + README remain committed (f363d843) as diagnostic context; box NOT checked.
+
+### iter-013 @ 2026-06-22 16:18
+- Task picked: "Timestamped backup exists and a documented revert restores stock behavior." (skipped first-unchecked "Simulated update" — transitively blocked: Part B suffixed POST still 404s live per Q-16-30/Q-18-00, nothing working to survive an update; box 16 is independent + locally runnable).
+- Change: fixed stale README targeted-revert chunk list (8202.js -> 5607.js, re-anchored) and added round-trip revert test (Test 9) to patch.test.js: patch -> timestamped backup byte-identical to stock -> documented targeted copy-back revert -> all 3 touched chunks restored to un-patched stock.
+- Gates: test=true ok, lint=true ok, node test/patch.test.js => 57 passed, 0 failed.
+- Result: ok

@@ -169,8 +169,10 @@ updates.
 - **Quick / clean:** `npm i -g 9router` reinstalls stock upstream (no variants).
   Remove the start-time patch hook so it doesn't re-apply.
 - **Targeted:** restore the touched chunks from the timestamped backup:
-  `%APPDATA%\9router\patch-backups\<version>-<ts>\{7234,9022,8202}.js` → copy back
-  over `…\9router\app\.next-cli-build\server\chunks\`, then restart.
+  `%APPDATA%\9router\patch-backups\<version>-<ts>\{7234,9022,5607}.js` → copy back
+  over `…\9router\app\.next-cli-build\server\chunks\`, then restart. (These are the
+  three chunks the patch actually edits — catalog `7234`/`9022` + transform `5607`,
+  re-anchored from the old `8202`; the backup dir contains exactly these files.)
 - **Full:** restore the whole `pkg-backup-<v>` directory from step 2 of the deploy
   runbook.
 
