@@ -57,7 +57,7 @@ const VALIDATED_VERSION = '0.5.2';
 // comment: in the catalog array that is a syntax error (`},A{...}`), and in the
 // transform body it is a runtime `ReferenceError: A is not defined`. Either one
 // crashes the cc provider chunk → 500 on /v1/models. Keep these self-contained.
-const SENTINEL_A = '/*__CLAUDE_EFFORT_PATCH_A__*/';
+const SENTINEL_A = '/*__CLAUDE_EFFORT_PATCH_A2__*/';
 const SENTINEL_B = '/*__CLAUDE_EFFORT_PATCH_B2__*/';
 
 // The effort suffix set we expose for Claude. Mirrors the Codex set. "xhigh"/"max"
@@ -188,7 +188,14 @@ function buildVariantEntries() {
       if (eff === 'ultracode' && base.id !== 'claude-opus-4-8') continue;
       const id = `${base.id}-${eff}`;
       const name = `${base.name} (${EFFORT_LABEL[eff] || eff})`;
-      entries.push(`{id:${JSON.stringify(id)},name:${JSON.stringify(name)}}`);
+      // upstreamModelId maps the suffixed variant back to the REAL base model so
+      // 9Router's resolution layer dials the upstream Anthropic model by the base
+      // id (mirrors the codex/deepseek catalog precedent, e.g. gpt-5.4-review ->
+      // upstreamModelId:"gpt-5.4"). Without this the resolver carries the suffixed
+      // id upstream and 404s. Decided per oracle Q-2026-06-22T18-15-00Z (Option 1).
+      entries.push(
+        `{id:${JSON.stringify(id)},name:${JSON.stringify(name)},upstreamModelId:${JSON.stringify(base.id)}}`
+      );
     }
   }
   return entries.join(',');

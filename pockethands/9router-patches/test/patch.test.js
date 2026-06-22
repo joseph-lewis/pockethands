@@ -83,7 +83,15 @@ function makeFakePkg() {
   ok(r1.changed, 'first catalog patch reports changed');
   ok(r1.content.includes('claude-opus-4-8-xhigh'), 'variant claude-opus-4-8-xhigh injected');
   ok(r1.content.includes('claude-sonnet-4-6-high'), 'variant claude-sonnet-4-6-high injected');
-  ok(r1.content.includes('claude-haiku-4-5-20251001-low'), 'variant haiku-low injected');
+  // haiku has an empty effort whitelist (efforts:[]) so NO haiku variants exist;
+  // assert a variant that IS built (opus-4-8 none) instead.
+  ok(r1.content.includes('claude-opus-4-8-none'), 'variant opus-4-8 none injected');
+  ok(!r1.content.includes('claude-haiku-4-5-20251001-low'), 'no haiku variant (empty effort whitelist)');
+  // every injected variant carries upstreamModelId pointing at its REAL base id
+  // (mirrors the codex/deepseek catalog precedent; required for upstream routing).
+  ok(r1.content.includes('{id:"claude-opus-4-8-xhigh",name:"Claude Opus 4.8 (X-High)",upstreamModelId:"claude-opus-4-8"}'),
+    'opus-4-8-xhigh variant maps upstreamModelId to claude-opus-4-8');
+  ok(r1.content.includes('upstreamModelId:"claude-sonnet-4-6"'), 'sonnet variant maps upstreamModelId to base');
   // base entry still present + intact
   ok(r1.content.includes('{id:"claude-opus-4-8",name:"Claude Opus 4.8"}'), 'base opus-4-8 entry preserved');
   // sentinel present
@@ -103,12 +111,20 @@ function makeFakePkg() {
   ok(r1.changed, 'first transform patch reports changed');
   ok(r1.content.includes(P.SENTINEL_B), 'transform sentinel present');
   ok(r1.content.includes('a.endsWith("-"+cs)'), 'injected suffix-strip loop present');
-  // cc-gating must be present so non-cc providers are never touched.
-  ok(r1.content.includes('this.provider==="claude"'), 'strip is cc-gated (provider==="claude")');
-  // The strip must splice immediately before the buildUrl anchor, intact.
-  ok(r1.content.includes(P.SENTINEL_B + 'if(this.provider==="claude"'),
-    'sentinel immediately precedes the cc-gated strip');
-  ok(r1.content.includes(P.CC_TRANSFORM_ANCHOR), 'buildUrl anchor preserved after injection');
+  // Part B is anchored on the Anthropic body-builder `function C(a,b,c)` and is
+  // gated by an explicit "claude-" prefix on the model id (C() is Anthropic-only
+  // by construction, so no provider-id check is needed — see apply-claude-effort.js
+  // Part B history). Base/un-suffixed cc models and non-Anthropic providers never
+  // match -> byte-identical behavior.
+  ok(r1.content.includes('a.startsWith("claude-")'), 'strip is gated on a "claude-" model id');
+  // The strip is spliced immediately INSIDE the C(a,b,c) opener, right after the
+  // sentinel, so the cleaned id flows into e={model:a,...}.
+  ok(r1.content.includes(P.SENTINEL_B + 'let __ceff=null;'),
+    'sentinel immediately precedes the suffix-strip inside C()');
+  // Effort lands as Anthropic-native output_config (NOT reasoning_effort, which 400s).
+  ok(r1.content.includes('e.output_config={effort:__ceff}'), 'effort mapped to output_config');
+  ok(r1.content.includes('let d=new Map,e={model:a,max_tokens:(0,v.M)(b),stream:c};'),
+    'body-builder body preserved after injection');
 
   const r2 = P.patchTransform(r1.content);
   eq(r2.changed, false, 'second transform patch is a no-op (idempotent)');
@@ -119,11 +135,21 @@ function makeFakePkg() {
 (function testVariantBuilder() {
   process.stdout.write('# variant entry builder\n');
   const v = P.buildVariantEntries();
-  // 4 base models * 6 suffixes = 24 entries
   const count = (v.match(/\{id:/g) || []).length;
-  eq(count, P.CC_BASE_MODELS.length * P.EFFORT_SUFFIXES.length, 'variant count = bases * suffixes');
+  // Count is data-driven from the per-model effort whitelists, NOT bases*suffixes:
+  // - omitted `efforts` => all EFFORT_SUFFIXES (but ultracode is Opus-4.8-only)
+  // - explicit `efforts:[]` => no variants (haiku)
+  const expected = P.CC_BASE_MODELS.reduce((acc, base) => {
+    const allowed = base.efforts || P.EFFORT_SUFFIXES;
+    return acc + allowed.filter((e) => !(e === 'ultracode' && base.id !== 'claude-opus-4-8')).length;
+  }, 0);
+  eq(count, expected, 'variant count matches per-model effort whitelists');
   ok(v.includes('"claude-opus-4-8-none"'), 'includes none variant');
   ok(v.includes('"claude-opus-4-8-max"'), 'includes max variant');
+  ok(v.includes('"claude-opus-4-8-ultracode"'), 'opus-4-8 includes ultracode variant');
+  ok(!v.includes('"claude-opus-4-7-ultracode"'), 'non-opus-4-8 base excludes ultracode');
+  // every entry carries upstreamModelId back to its base.
+  ok(v.includes('upstreamModelId:"claude-opus-4-8"'), 'variants carry upstreamModelId to base');
 })();
 
 // --- Test 6: simulated runtime suffix-strip semantics ----------------------

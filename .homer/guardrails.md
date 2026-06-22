@@ -305,3 +305,19 @@ upstreamModelId in buildVariantEntries, (b) bump SENTINEL_A, AND (c) update the
 4 affected assertions in test/patch.test.js to the new sentinel + entry shape, so
 gates stay green. Also: live 7234/9022 are already A-patched and the verbatim
 CC_CATALOG_ANCHOR is GONE → deploy needs a stock-chunk restore before re-apply.
+
+### 2026-06-22 LESSON (Oracle-Prime, iter-25): node test/patch.test.js EXIT=0 is the gate — read it, don't re-edit blindly
+The unit test is run with `node test/patch.test.js` from `pockethands/9router-patches/`.
+It prints a HUGE minified-fixture dump on the "idempotent content identical" assert, so
+DO NOT eyeball stdout — capture to a file and check only the exit code:
+`node test/patch.test.js >/tmp/x.log 2>&1; echo "EXIT=$?"`. EXIT=0 == all pass.
+iter-24/25 spiral cause: the test file carried STALE assertions that never matched the
+current code (haiku has `efforts:[]` so NO haiku variants; Part B is anchored on
+`function C(a,b,c)` gated by `a.startsWith("claude-")` NOT `this.provider==="claude"`;
+variant count is data-driven from per-model effort whitelists, NOT bases*suffixes).
+The fix that LANDED (verified EXIT=0): (1) `buildVariantEntries` now emits
+`upstreamModelId:<base.id>` on every variant (oracle Q-18-15 Option 1, mirrors
+codex `gpt-5.4-review`→`upstreamModelId:"gpt-5.4"`); (2) SENTINEL_A bumped to
+`/*__CLAUDE_EFFORT_PATCH_A2__*/`; (3) the 3 stale test assertions rewritten to match
+the actual code. When changing the patch shape, update BOTH the code AND the test
+assertions in the SAME commit — never edit the test file 3x hoping it converges.
