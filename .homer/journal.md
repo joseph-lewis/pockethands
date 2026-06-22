@@ -78,3 +78,17 @@
 - Files changed: pockethands/9router-patches/test/live-base-regression.js, pockethands/9router-patches/test/live-base-regression.capture.json
 - Commit: see below
 - Notes: Live capture of cc/claude-opus-4-8 → HTTP 200, model echoes un-suffixed, NO reasoning/thinking blocks ⇒ pass-through confirmed (F1). FINDING: suffixed cc/claude-opus-4-8-high returns 404 (literal suffix passed upstream) — Part B transform not firing; recorded as guardrail for next box.
+
+## iter-005 — 2026-06-22
+Task: A suffixed variant returns a correct streamed completion, with extended thinking engaged, AND tool-calls still work (live POST).
+Result: question_raised
+Prime repointed Part B anchor from the (wrong) Cursor provider to the generic class `s`
+dispatch in 8202.js (cc-gated) — offline 45/45 tests pass, node --check clean. Deployed
+live (restore stock chunks → reapply corrected patch → nssm restart 9Router, SERVICE_RUNNING;
+live 8202.js verified HAS cc-gate). BUT live POST cc/claude-opus-4-8-xhigh STILL 404s with the
+literal suffix reaching Anthropic — so class `s`'s transformRequest is NOT the true cc dispatch
+codepath. Base model cc/claude-opus-4-8 verified HTTP 200 (production healthy). Raised blocking
+oracle question Q-2026-06-22T15-05-00Z (which anchor is the TRUE cc dispatch; default guess:
+also strip suffix off body.model in the existing patched anchor). Reverted repo code/test
+changes per protocol; kept the durable guardrails lesson (records the verbatim anchor so next
+iter can reconstruct). Box NOT checked.

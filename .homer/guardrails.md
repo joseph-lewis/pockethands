@@ -160,3 +160,39 @@ works: `nssm restart 9Router` (the service IS named `9Router`). Backup dir for
 revert is the timestamped path above. NEXT BOXES (later iters) need: base-model
 request-capture regression, a live suffixed-variant streamed+tool-call test,
 idempotency re-run, update-survival, revert test, no-other-provider check.
+
+### 2026-06-22 LESSON — Oracle Prime: Part B anchor targeted WRONG provider; corrected in repo — live needs REVERT-then-REAPPLY
+ROOT CAUSE of suffixed-variant 404 (iter-004): Part B anchored on
+`transformRequest(a,b,c,d){...(0,h.yI)(e,a,f,g,j)}` = the **CURSOR** provider
+(preceded in 8202.js by `Machine ID is required for Cursor API`), NOT cc. The
+cc/Claude provider is DATA-DRIVEN via generic class `s`
+(`constructor(a){super(a,e.xq[a]||e.xq.openai)}`) whose dispatch is
+`transformRequest(a,b){let c=this.applyJsonSchemaFallback(b);return c&&"object"==
+typeof c&&(...delete c.client_metadata,(0,l.c)(this.provider,a,c)),(0,k.Z)({provider:
+this.provider,model:a,body:c})}` (count==1 in live 8202.js AND fixture — verified).
+FIX DONE IN REPO: repointed CC_TRANSFORM_ANCHOR/REPLACEMENT in apply-claude-effort.js
+to that dispatch, injecting a **cc-GATED** suffix-strip at TOP of body:
+`if(this.provider==="cc"&&typeof a==="string"){for(let s of[...])if(a.endsWith(`-${s}`))
+{a=a.slice(0,-(s.length+1));b.reasoning_effort=b.reasoning_effort||s;break}}`. Gate is
+MANDATORY (class serves cc/codex/etc). Updated test Test4+Test6 incl. non-cc
+gate-holds case. 45/45 unit assertions pass, `node --check` clean.
+
+LIVE-DEPLOY LOGJAM (worker kept circling): live 8202.js still has OLD cursor-anchor
+injection + stale SENTINEL_B → corrected patch reports "transform 8202.js: already"
+and WON'T reapply. Confirmed: `$c -match "this.provider===.cc."` → LIVE_HAS_OLD_ANCHOR.
+Stock chunk backup: `%APPDATA%\9router\patch-backups\0.5.2-2026-06-22T04-11-59-853Z`.
+EXACT NEXT STEPS (worker, full budget):
+1) RE-TRANSFER corrected apply-claude-effort.js to C:\9router-patches\ via chunked
+   Add-Content (scp + inline-base64 BOTH failed); verify remote Length==17123.
+2) REVERT 8202.js from that earliest backup (catalog chunks 7234/9022 keep their
+   correct Part-A patch; only 8202 needs reverting) — or restore ALL chunks from that
+   backup then reapply so both parts reapply atomically.
+3) `node C:\9router-patches\apply-claude-effort.js` (no SENTINEL_B now → injects
+   corrected cc-gated strip), then `--verify`.
+4) `nssm restart 9Router`.
+5) Live POST (stream=false): curl -m30 -X POST -H "Authorization: Bearer
+   $HOMER_9ROUTER_API_KEY" .../v1/chat/completions -d
+   '{"model":"cc/claude-opus-4-8-xhigh","max_tokens":64,"messages":[{"role":"user",
+   "content":"Reply OK"}]}' → MUST be 200 (not 404 `model: claude-opus-4-8-xhigh`).
+   Then stream=true + tools to confirm thinking + tool_calls. Only THEN check the box.
+   If 500 → revert+restart to restore 200, capture NSSM AppStderr before re-editing.
