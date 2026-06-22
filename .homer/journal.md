@@ -248,3 +248,19 @@ Notes: Deployed correct repo apply-claude-effort.js (20516 bytes, `function C` r
 - SHARPENED root cause (Oracle Prime r19 + worker): `C` @48631 strips suffix AND is the registered cc transform `ai(OPENAI,CLAUDE,C)` @55036 — BUT `.execute(` has 0 hits in 5607.js, so the request-handler chunk (different file) re-injects the catalog-resolved id `claude-opus-4-8-xhigh` onto body.model AFTER C runs. That's why upstream still 404s. Live re-confirmed: suffixed POST=404 (`model: claude-opus-4-8-xhigh`), base POST=200.
 - New Q diverges from prior Q-17-55: asks oracle to choose (1) catalog upstream-model mapping in Part A [default guess, mirrors existing cx behavior] vs (2) new resolution-layer strip (Part C) in the handler chunk. Hard-to-reverse live-prod decision → escalated rather than guessing.
 - Did NOT re-open/re-patch 5607.js (per Prime guardrail lesson). Working tree: only .homer/guardrails.md (durable lesson) + this question/journal. No task code touched.
+
+### iter-024 @ 2026-06-22 18:10
+- Task picked: Simulated update (suffixed variants survive update via start-time patch hook)
+- Result: failed
+- Tests: fail
+- Lint: skipped
+- Sentinel: skipped
+- Files changed: .homer/guardrails.md (lesson only; code edit reverted)
+- Commit: none
+- Notes: Ran oracle-mandated cx-precedent probe → DECISIVE: upstreamModelId is the
+  resolution-honored field (cx -review + deepseek-pro-max use it cross-provider).
+  Added upstreamModelId:<base> in buildVariantEntries + bumped SENTINEL_A, but that
+  alone raised test/patch.test.js from 1 baseline fail to 5 (sentinel adjacency +
+  entry-shape assertions). Reverted code. Next iter: bundle catalog edit + sentinel
+  bump + test-fixture updates as ONE task so gates stay green. Probe result saved
+  to guardrails so it isn't re-run.

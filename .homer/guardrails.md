@@ -288,3 +288,20 @@ DO NOT blindly re-splice live again — escalate to oracle to confirm the catalo
 - **Trigger:** worker re-ran `python3 ... open('5607.live.js')` ~10x doing offset-recon, burning the iter.
 - **Confirmed by Prime:** In 5607.js, `ai(f.h.OPENAI,f.h.CLAUDE,C,null)` @55036 IS the cc request transform and `C` (B2 sentinel @48631) DOES strip the suffix + set `e.model=base`. `execute()` @34994 POSTs `transformRequest(a,b,...)`. BUT `.execute(` is NOT called from 5607.js (grep found 0 hits) — it's invoked from the REQUEST-HANDLER chunk, which passes `{model: a}` where `a` = the catalog-resolved id `claude-opus-4-8-xhigh`, and that handler re-sets `body.model = resolvedId` AFTER `C` runs. That re-injection (in a DIFFERENT chunk, NOT 5607.js) is why upstream still gets `-xhigh`.
 - **Rule going forward:** Do NOT re-open 5607.js again. The next diagnostic is to find the request-handler chunk: on the live host `cd $APPDATA\npm\node_modules\9router\app\.next-cli-build\server\chunks && grep -l 'execute(' *.js` then `grep -n 'body.model\|\.model=\|model:' <that-chunk>` to locate where the resolved catalog id is placed onto the outgoing request. The real strip anchor lives THERE (or in Part A catalog mapping). This is a hard-to-reverse live-prod patch-anchor decision affecting Part A (which works) — ESCALATE to the oracle (HOMER_QUESTION, severity: blocking) to choose between (a) catalog upstream-model mapping vs (b) resolution-layer strip, BEFORE editing apply-claude-effort.js.
+
+## iter-024 — cx-precedent probe RESOLVED + why upstreamModelId edit failed gates
+PROBE RESULT (decisive, don't re-run): live cc effort variants are injected by
+Part A WITHOUT any upstream field → suffixed id (claude-opus-4-8-xhigh) flows to
+Anthropic → 404. The resolution-honored field IS `upstreamModelId` — proven live
+cross-provider: cx `-review` variants ({id:"gpt-5.3-codex-review",upstreamModelId:
+"gpt-5.3-codex"}) AND deepseek-v4-pro-max→"deepseek-v4-pro". So Option 1 (catalog
+mapping via upstreamModelId) is correct. FIX = add upstreamModelId:<base.id> to
+each entry in buildVariantEntries(). BUT: doing ONLY that + bumping SENTINEL_A→A2
+took test/patch.test.js from 1 baseline fail (stale haiku-low) to 5 fails — the
+SENTINEL_A bump breaks Part-B adjacency assertions ("sentinel immediately precedes
+the cc-gated strip", "buildUrl anchor preserved") and the variant-count/strip tests
+expect the OLD entry shape. NEXT ITER: make it ONE coherent task = (a) add
+upstreamModelId in buildVariantEntries, (b) bump SENTINEL_A, AND (c) update the
+4 affected assertions in test/patch.test.js to the new sentinel + entry shape, so
+gates stay green. Also: live 7234/9022 are already A-patched and the verbatim
+CC_CATALOG_ANCHOR is GONE → deploy needs a stock-chunk restore before re-apply.
