@@ -139,3 +139,9 @@ Q-2026-06-22T16-15-00Z asking the two precise unknowns: (A) do T1/T2 variants al
 effort work natively (→ no patch, T3 is pure runtime test)? (B) if a patch is needed, is it a
 body `thinking.budget_tokens` field or an `anthropic-beta` header, with exact per-effort values +
 the cc body variable in 8202.js? Box NOT checked.
+
+---
+## iter-009 — 2026-06-22
+Task: A suffixed variant (e.g. `cc/claude-opus-4-8-xhigh`) returns a correct streamed completion, with extended thinking actually engaged, AND tool-calls still work.
+Result: question_raised
+Notes: Empirical test (oracle-directed) confirmed cc/claude-opus-4-8-xhigh → 404 (suffix reaches Anthropic). Diagnosed root cause: live 8202.js was UNPATCHED for Part B (catalog=patched, transform=MISSING). Deployed apply-claude-effort.js to box, ran it (transform 8202.js: patched, backup written), restarted 9Router Windows service. RE-TESTED: STILL 404 — the `a`-arg suffix-strip in transformRequest does not affect the upstream model name. Raised blocking question Q-2026-06-22T17-00-00Z asking where the cc upstream model string actually comes from (likely b.model/encoder h.yI chunk 48788, mirroring the cx b.model strip at offset 64208). Kept the corrected guardrail lesson (anchor IS correct & present; chunk was just unpatched) to prevent re-spiral. No repo task code changed (deploy is remote).
