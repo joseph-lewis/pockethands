@@ -241,3 +241,10 @@ Notes: Deployed correct repo apply-claude-effort.js (20516 bytes, `function C` r
 - Root cause RELOCATED (Oracle Prime recon): patched body-transform `C` IS loaded & strips suffix into e.model, but upstream still gets full id ⇒ model decided by catalog-resolved id (Part A), NOT by C. Only one 5607.js; NSSM runs cli.js from pkg root (not a wrong-file issue).
 - Recorded guardrail lesson + raised Q-2026-06-22T17-55-00Z (severity blocking): which layer to fix — catalog-mapping vs resolution-strip. Default guess: resolution-strip (smallest, reversible).
 - Live artifact: .homer/iterations/iter-023/5607.live.js (128484 bytes).
+
+### iter-023 (cont.) @ 2026-06-22 18:15
+- Task: Simulated update (transitively blocked by live Part B 404).
+- Result: question_raised (blocking) — Q-2026-06-22T18-15-00Z.
+- SHARPENED root cause (Oracle Prime r19 + worker): `C` @48631 strips suffix AND is the registered cc transform `ai(OPENAI,CLAUDE,C)` @55036 — BUT `.execute(` has 0 hits in 5607.js, so the request-handler chunk (different file) re-injects the catalog-resolved id `claude-opus-4-8-xhigh` onto body.model AFTER C runs. That's why upstream still 404s. Live re-confirmed: suffixed POST=404 (`model: claude-opus-4-8-xhigh`), base POST=200.
+- New Q diverges from prior Q-17-55: asks oracle to choose (1) catalog upstream-model mapping in Part A [default guess, mirrors existing cx behavior] vs (2) new resolution-layer strip (Part C) in the handler chunk. Hard-to-reverse live-prod decision → escalated rather than guessing.
+- Did NOT re-open/re-patch 5607.js (per Prime guardrail lesson). Working tree: only .homer/guardrails.md (durable lesson) + this question/journal. No task code touched.
