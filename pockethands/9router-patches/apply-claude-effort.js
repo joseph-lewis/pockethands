@@ -275,9 +275,7 @@ const CC_TRANSFORM_REPLACEMENT =
   'for(let cs of["none","low","medium","high","xhigh","max"])' +
   'if(a.endsWith("-"+cs)){a=a.slice(0,-(cs.length+1));__ceff=cs;break}' +
   'let d=new Map,e={model:a,max_tokens:(0,v.M)(b),stream:c};' +
-  'if(__ceff&&b&&typeof b==="object"&&!b.thinking){' +
-  'let __cb={none:0,low:1024,medium:8192,high:24576,xhigh:32768,max:128000}[__ceff];' +
-  'if(__cb>0)e.thinking={type:"enabled",budget_tokens:__cb}}';
+  'if(__ceff&&b&&typeof b==="object"&&!b.output_config){e.output_config={effort:__ceff}}';
 
 function patchTransform(content) {
   if (content.includes(SENTINEL_B)) {
