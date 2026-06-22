@@ -220,18 +220,124 @@ suffix-strip already happens in the resolver — confirm it strips for `cc` too
    returns a real streamed response WITH thinking AND still tool-calls. This is the
    single most important correctness test.
 
-4. **`-ultracode` / "workflows":** Determine whether the Anthropic effort beta
-   (`effort-2025-11-24`) actually supports an "ultracode" / workflow-launching
-   level, or whether that's a Codex-only / Cursor-only concept. If Anthropic has no
-   such level, DO NOT fabricate one — document it and expose only the levels
-   Anthropic genuinely supports (likely: none/low/medium/high, possibly an
-   `xhigh`→high alias). If it DOES exist, wire it. Either way, report the finding.
+4. (was Q4 — RESOLVED, see F3/F4 below: Anthropic effort is GA `output_config`;
+   ultracode is a Claude-Code *client* setting, not an API level. See F4 for how
+   to handle `-ultracode`.)
 
-5. **Effort level set for Claude:** decide the suffix set. Proposed (subject to
-   Q4): `-none`, `-low`, `-medium`, `-high`, `-xhigh` (xhigh may alias to high if
-   Anthropic caps there), plus optionally `-max` (max budget) and `-ultracode`
-   (only if real). Apply to: opus-4-8, opus-4-7, sonnet-4-6, haiku-4-5-20251001
-   (and keep it data-driven so fable/mythos can be added later in one line).
+## AUTHORITATIVE ANTHROPIC EFFORT FACTS (researched 2026-06-22 from platform.claude.com — use these)
+
+### F3 — Effort is GA `output_config.effort`; the beta header is OBSOLETE
+
+Anthropic's effort parameter is **generally available** — **no beta header needed**.
+The `effort-2025-11-24` header in the cc provider's catalog is now legacy/no-op
+(migration guide explicitly says "Remove `effort-2025-11-24`"). The real request
+shape is:
+
+```json
+{ "model":"claude-opus-4-8", "thinking":{"type":"adaptive"},
+  "output_config":{"effort":"xhigh"}, "messages":[...] }
+```
+
+⇒ For the `cc` provider, the variant transform should emit
+`output_config:{effort:<level>}` (the `claude-adaptive` format 9Router already has
+in chunk 5607.js) — NOT a raw `budget_tokens` block, and NOT rely on the beta
+header. `effort` REPLACES `budget_tokens` on these models.
+
+**Per-family valid levels (enforce these; reject/alias the rest):**
+| Family | low | medium | high | xhigh | max |
+|---|---|---|---|---|---|
+| `claude-opus-4-8`   | ✅ | ✅ | ✅ (default) | ✅ | ✅ |
+| `claude-opus-4-7`   | ✅ | ✅ | ✅ (default) | ✅ | ✅ |
+| `claude-opus-4-6`   | ✅ | ✅ | ✅ (default) | ❌ | ✅ |
+| `claude-sonnet-4-6` | ✅ | ✅ | ✅ (default) | ❌ | ✅ |
+| `claude-opus-4-5-…` | ✅ | ✅ | ✅ (default) | ❌ | ❌ |
+| `claude-haiku-4-5-…`| ⚠️ verify — Haiku effort support is uncertain; if unsupported, expose NO effort variants for haiku (or only the ones a live probe accepts). |
+
+`high` == the model default == "equivalent to not setting the parameter." So a
+`-high` suffix is effectively a no-op alias of the base model (still worth listing
+for completeness/clarity). **Do NOT** invent xhigh/max for families that lack them
+— either omit that variant for that family, or alias it down (e.g. sonnet `-xhigh`
+→ `high`) and SAY SO in the model's display name. Validate against a live
+`/v1/chat/completions` probe per family; Anthropic returns a validation error for
+an unsupported level, which is the empirical source of truth.
+
+### F4 — `ultracode` is a CLIENT setting, not an API effort level
+
+`/effort ultracode` (Claude Code CLI v2.1.154+, Opus 4.8 only) = **`xhigh` API
+effort + a system-prompt permission that lets Claude auto-orchestrate Dynamic
+Workflows** (parallel sub-agent swarms). At the raw Anthropic **API** level there
+is NO `effort:"ultracode"` value — sending one is a validation error.
+
+**Therefore `cc/claude-opus-4-8-ultracode` can be built, but with caveats:**
+- It must send `output_config:{effort:"xhigh"}` (NOT a literal "ultracode" effort),
+  PLUS inject the workflow-orchestration standing-permission instruction into the
+  system prompt (this is exactly what Claude Code does, and what OpenClaude issue
+  #1551 documents replicating).
+- **Whether Dynamic Workflows actually FIRE through 9Router is UNVERIFIED** and must
+  be tested live. Dynamic Workflows are a Claude *Code* client/runtime feature; a
+  raw-API router (9Router's `cc` OAuth path) may or may not surface the workflow
+  orchestration engine. If a live test shows workflows DON'T fan out through the
+  router, then `-ultracode` reduces to "xhigh + a workflow-encouraging system
+  prompt" — STILL useful, but document the limitation honestly. Do NOT claim
+  workflow fan-out works without a passing live test.
+- `-ultracode` is **Opus-4.8-only** (older models silently fall back to high) — only
+  add the variant for opus-4-8.
+
+### Q5 (UPDATED) — Effort suffix set for Claude
+
+Per F3/F4, the suffix set is **data-driven per family**:
+- opus-4-8: `-low -medium -high -xhigh -max -ultracode`
+- opus-4-7: `-low -medium -high -xhigh -max`
+- opus-4-6 / sonnet-4-6: `-low -medium -high -max`  (no xhigh)
+- opus-4-5: `-low -medium -high`
+- haiku-4-5: effort variants ONLY if a live probe confirms support; else none.
+Keep the per-family level table in ONE place in `apply-claude-effort.js` so
+fable-5 / mythos-5 (which DO support xhigh/max per Anthropic's table) can be added
+in one line when they return.
+
+## UI / UX — how the variants surface on the dashboard (NEW — Phase 2)
+
+### F5 — The "Available Models" screen is CATALOG-DRIVEN (good news)
+
+The 9Router dashboard's provider-detail page (Providers → Claude Code → "Available
+Models") renders its model cards from the provider catalog `models:[]` array
+**merged with** the user's `settings.customModels` (stored in the SQLite `kv` /
+settings store; the "+ Add Model" button writes there; there is also a
+`modelAliases` kv scope). **Verified 2026-06-22** against chunks 4185.js / 7686.js.
+
+⇒ **Because the list is catalog-driven, the Part-A catalog patch ALONE makes the
+new variants appear here automatically** — `cc/claude-opus-4-8-xhigh` etc. show up
+as new cards next to the base models, no separate UI code required for them to be
+*visible* and copy-pasteable. This satisfies the minimum bar ("show what effort
+models are available").
+
+### Phase 2 UX polish (do AFTER the backend variants are live & verified)
+
+The bare catalog approach lists each variant as its own flat card, which is
+functional but noisy (opus-4-8 becomes 6 cards). Optional, additive UX
+improvements — implement via the SAME idempotent patch overlay, gated behind a
+flag so they NEVER block the backend win:
+
+1. **Display-name clarity (cheap, high value):** give each variant a friendly
+   `name` so the card reads e.g. "Claude Opus 4.8 — xhigh (long-horizon)" /
+   "… — max (no token cap)" / "… — ultracode (xhigh + auto workflows ⚠ experimental)".
+   This is just the `name:` field in each catalog entry — trivial, do it in Phase 1.
+2. **Grouping / effort selector (nice-to-have):** if feasible without forking the
+   React bundle, group a model's effort variants under the base card with an effort
+   dropdown/segmented control instead of N separate cards. This is a CLIENT chunk
+   (`static/chunks/505-*.js` + the provider-detail component) change and is the
+   most fragile part to patch in a minified bundle — treat as STRETCH. If it can't
+   be done cleanly via anchored patching, SKIP it and rely on #1 (clear names) +
+   the flat list. Do not fork/rebuild the Next.js app.
+3. **`modelAliases` route (investigate):** 9Router already has a `modelAliases` kv
+   scope. If aliases let a single displayed model carry an effort selector or map a
+   friendly id → `base+effort`, that may be a cleaner, more update-proof surface
+   than editing the React component. Investigate; use if it's simpler.
+
+**UI guardrails:** the screen must keep working exactly as today if the Phase-2
+polish is skipped or fails — the flat (named) variant cards are the guaranteed
+baseline. Never break the existing provider page, round-robin/sticky controls, or
+the "Add Model"/"Disable All" buttons.
 
 ## Required deliverable — the patch-overlay system (survives updates + restarts)
 
@@ -292,6 +398,17 @@ the Windows host:
 - [ ] Timestamped backup exists and a documented revert restores stock behavior.
 - [ ] No other provider (cx/kr/kc/cl/gh) is affected.
 - [ ] Patch source + runbook committed to this repo.
+- [ ] **UI:** the new variants appear on the dashboard "Available Models" screen
+      (Providers → Claude Code) with CLEAR display names (effort level + a hint),
+      and the existing provider page / round-robin+sticky controls / Add-Model /
+      Disable-All all still work. (Grouping/effort-dropdown is STRETCH — not
+      required to pass.)
+- [ ] **ultracode:** `cc/claude-opus-4-8-ultracode` exists, sends `effort:"xhigh"`
+      + the workflow-permission system prompt, returns a valid streamed completion;
+      AND the run REPORTS (from a live test) whether Dynamic Workflows actually fan
+      out through 9Router or whether it degrades to "xhigh + workflow-encouraging
+      prompt only". Either outcome passes — but the finding must be documented, not
+      assumed.
 
 ## Test plan
 
@@ -319,7 +436,12 @@ the Windows host:
 - DO NOT brick the bundle: if an anchor is missing (upstream changed the minified
   output), ABORT the patch with a clear message and leave the stock bundle intact —
   the server must still start un-patched rather than fail.
-- DO NOT hardcode a fake "ultracode" thinking level unless Anthropic genuinely
+- DO NOT send a literal `effort:"ultracode"` to the API — it's not a valid API
+  level (validation error). `-ultracode` = `effort:"xhigh"` + workflow system
+  prompt (Opus-4.8 only). See F4.
+- DO NOT send `effort:"xhigh"`/`"max"` to families that don't support them (F3
+  table) — omit the variant or alias down with a clear display name.
+- (legacy) DO NOT hardcode a fake "ultracode" thinking level unless Anthropic genuinely
   supports it — verify first (Q4).
 - Keep all changes Claude-only (`cc` provider) for now.
 - Commit overlay/patch source to git BEFORE any restart/redeploy (repo is source
