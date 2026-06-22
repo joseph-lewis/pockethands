@@ -237,30 +237,47 @@ function patchCatalog(content) {
 // the provider-id check ever drifts. Base (un-suffixed) cc models are untouched too
 // (no suffix match → no change → byte-identical pre-patch behavior).
 
-// Stable, unique anchor: the per-attempt buildUrl call at the top of the loop.
-// We insert the strip BEFORE this `let q=...` so cleaned `a` reaches every sink.
-const CC_TRANSFORM_ANCHOR = 'let q=this.buildUrl(a,c,o,e)';
+// Stable, unique anchor: the Anthropic request-body builder `function C(a,b,c)`.
+// ROOT CAUSE (iter-014 live-bundle recon, per oracle Q-2026-06-22T16-30-00Z):
+// the suffix-strip in `class i.execute()`'s per-attempt loop (the previous
+// `let q=this.buildUrl(a,c,o,e)` anchor) ran TOO LATE — the Anthropic request
+// body is assembled by `function C(a,b,c){let d=new Map,e={model:a,...}}` which
+// runs UPSTREAM of execute(). By the time execute() strips `a`, the body `b`
+// already carries `model:claude-opus-4-8-xhigh`, so the upstream Anthropic POST
+// 404s on the un-stripped id. `C(a,b,c)` is the SINGLE, UNIQUE (count=1) emit
+// site for the Anthropic body's `model` field (verified: it builds e.messages in
+// Anthropic role shape + e.tools=[{functionDeclarations}]) — Anthropic-only by
+// construction, so no provider id is needed in the gate.
+//
+// Verbatim live anchor (5607.js, ~offset 48631):
+//   function C(a,b,c){let d=new Map,e={model:a,max_tokens:(0,v.M)(b),stream:c};
+const CC_TRANSFORM_ANCHOR =
+  'function C(a,b,c){let d=new Map,e={model:a,max_tokens:(0,v.M)(b),stream:c};';
 
-// The injected strip+map. cc-gated; matches an explicit known suffix on a
-// "claude-" model; strips it off `a` and expresses the effort as the ANTHROPIC-
-// NATIVE thinking block on the request body (b.thinking), NOT b.reasoning_effort.
+// The injected strip+map, spliced at the very TOP of `C(a,b,c)` so the cleaned
+// model id flows into `e={model:a,...}` and the thinking block lands on the SAME
+// body object `e` that is POSTed to Anthropic. Gated on an explicit known suffix
+// on a "claude-" model (base/un-suffixed cc models => no match => byte-identical
+// behavior; non-Anthropic providers never reach C()). We express the effort as
+// the ANTHROPIC-NATIVE thinking block (e.thinking), NOT reasoning_effort —
 // Anthropic's API has no `reasoning_effort` field on the cc / Claude-Code-OAuth
-// path — setting it leaks straight upstream and 400s with
-// `reasoning_effort: Extra inputs are not permitted` (observed live 2026-06-22).
-// Per PRD §F2 the engine consumes the "claude-budget" format
-// thinking:{type:"enabled",budget_tokens:N}; we set it directly using 9Router's
-// own budget map. `none` => pass-through (set nothing). We respect a thinking
-// block the caller already supplied. Wrapped in SENTINEL_B for idempotency; kept
-// as a single statement block so it splices cleanly before `let q=...`.
+// path; setting it 400s with `reasoning_effort: Extra inputs are not permitted`
+// (observed live 2026-06-22). Per PRD §F2 the engine consumes the "claude-budget"
+// format thinking:{type:"enabled",budget_tokens:N}. `none` => pass-through (set
+// nothing). We respect a thinking block already on the inbound body `b`. Wrapped
+// in SENTINEL_B for idempotency; a single statement block spliced after the
+// opener so `e` is in scope when we mutate it.
 const CC_TRANSFORM_REPLACEMENT =
+  'function C(a,b,c){' +
   SENTINEL_B +
-  'if(this.provider==="claude"&&typeof a==="string"&&a.startsWith("claude-"))' +
+  'let __ceff=null;' +
+  'if(typeof a==="string"&&a.startsWith("claude-"))' +
   'for(let cs of["none","low","medium","high","xhigh","max"])' +
-  'if(a.endsWith("-"+cs)){a=a.slice(0,-(cs.length+1));' +
-  'if(b&&typeof b==="object"&&!b.thinking){' +
-  'let cb={none:0,low:1024,medium:8192,high:24576,xhigh:32768,max:128000}[cs];' +
-  'if(cb>0)b.thinking={type:"enabled",budget_tokens:cb}}break}' +
-  'let q=this.buildUrl(a,c,o,e)';
+  'if(a.endsWith("-"+cs)){a=a.slice(0,-(cs.length+1));__ceff=cs;break}' +
+  'let d=new Map,e={model:a,max_tokens:(0,v.M)(b),stream:c};' +
+  'if(__ceff&&b&&typeof b==="object"&&!b.thinking){' +
+  'let __cb={none:0,low:1024,medium:8192,high:24576,xhigh:32768,max:128000}[__ceff];' +
+  'if(__cb>0)e.thinking={type:"enabled",budget_tokens:__cb}}';
 
 function patchTransform(content) {
   if (content.includes(SENTINEL_B)) {

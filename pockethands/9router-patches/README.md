@@ -15,10 +15,14 @@ missing for Claude is:
 - **Part A — catalog:** the `cc` provider's `models:[...]` array (chunks `7234.js`
   and `9022.js`) doesn't *list* the suffixed variant ids, so they never show up in
   `GET /v1/models`.
-- **Part B — transform:** the `cc` provider's `transformRequest` passes the raw
-  model name upstream without re-expressing the effort suffix as
-  `reasoning_effort`, so even if you *typed* a suffixed id by hand the budget engine
-  wouldn't fire reliably.
+- **Part B — transform:** the `cc` provider's Anthropic request-body builder
+  (`function C(a,b,c)` in `5607.js`) emits `{model:a,...}` with the raw suffixed
+  model id. Part B re-anchors there (NOT in `execute()`/`buildUrl`, which run too
+  late — the body is already built upstream): it strips the effort suffix off the
+  model id AND sets the Anthropic-native thinking block
+  `e.thinking={type:"enabled",budget_tokens:N}` on the SAME body object that is
+  POSTed upstream. (We do NOT emit `reasoning_effort` — Anthropic's cc path 400s
+  on it: `reasoning_effort: Extra inputs are not permitted`.)
 
 This patch adds both, mirroring the existing Codex mechanism, **without touching any
 other provider** (`cx/kr/kc/cl/gh` untouched) and **without changing base-model
