@@ -183,3 +183,9 @@ Notes: MAJOR advance past iters 005-009 (which all chased 8202.js). Verified liv
   only inside processChunk on a real write). Prime takeover (round 13) fixed a /bin/sh
   process-substitution syntax error (`diff <(...)`) that spiraled the worker — the patch
   itself was correct, only the comparison syntax was wrong; durable lesson recorded.
+
+---
+## iter-012 — 2026-06-22
+- **Task:** Simulated update (`npm i -g 9router` then restart) → variants come back automatically via the start-time patch hook. Logins/usage DB untouched.
+- **Result:** question_raised
+- **What happened:** Diagnosed the live deploy state of instance #1 (:20128). It is an NSSM service named `9Router` (NOT a scheduled task / launcher.cmd), launching `node ...\9router\cli.js --port 20128 --host 0.0.0.0 --no-browser --skip-update --tray` under the Administrator profile. No start-time hook (launcher.cmd) exists yet. Found TWO live-vs-repo inconsistencies that make a naive live `npm i -g 9router` dangerous: (1) deployed `C:\9router-patches\apply-claude-effort.js` is STALE (17,983 bytes, `TRANSFORM_CHUNKS=['8202.js']` dead path) vs repo's correct 5607.js version (18,761 bytes); (2) a live POST to `cc/claude-opus-4-8-xhigh` returns HTTP 404 (Part B broken live) despite T3 being checked. Raised blocking question Q-2026-06-22T18-00-00Z asking the oracle to confirm the safe deploy sequence + NSSM repoint mechanism + whether a real `npm i -g` on prod is acceptable vs a chunk-restore simulation. Default guess: deploy correct 5607.js script + launcher.cmd matching exact live cli.js command + NSSM repoint, verify suffixed POST=200, simulate update via stock-chunk restore (avoid real npm i -g version bump that could shift anchors and brick the live host).
