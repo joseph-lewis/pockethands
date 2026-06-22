@@ -68,3 +68,13 @@
   (opus-4-8/opus-4-7/sonnet-4-6/haiku-4-5-20251001 × -none/-low/-medium/-high/-xhigh/-max).
   Base 7 models unchanged. Two Prime takeovers fired on false-positive SSH-preamble
   spiral detection; each SSH call was distinct successful work.
+
+### iter-004 @ 2026-06-22 14:31
+- Task picked: Base `cc/claude-opus-4-8` behaves IDENTICALLY to pre-patch (same default effort/thinking — confirmed by request capture, not assumption).
+- Result: success
+- Tests: pass (live-base-regression.js 6/6 assertions vs production :20128; static patch.test.js still pass; config test gate `true`)
+- Lint: pass (config lint gate `true`; node --check on new file)
+- Sentinel: skipped (not exposed to Homer runner)
+- Files changed: pockethands/9router-patches/test/live-base-regression.js, pockethands/9router-patches/test/live-base-regression.capture.json
+- Commit: see below
+- Notes: Live capture of cc/claude-opus-4-8 → HTTP 200, model echoes un-suffixed, NO reasoning/thinking blocks ⇒ pass-through confirmed (F1). FINDING: suffixed cc/claude-opus-4-8-high returns 404 (literal suffix passed upstream) — Part B transform not firing; recorded as guardrail for next box.

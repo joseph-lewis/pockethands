@@ -1,0 +1,36 @@
+{
+  "capturedAt": "2026-06-22T04:30:07.975Z",
+  "request": {
+    "model": "cc/claude-opus-4-8",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Reply with exactly the single word: pong"
+      }
+    ],
+    "max_tokens": 64,
+    "stream": false
+  },
+  "status": 200,
+  "response": {
+    "id": "chatcmpl-msg_014RkpiYtBaKy2Y5aTfZqx4U",
+    "object": "chat.completion",
+    "created": 1782102607,
+    "model": "claude-opus-4-8",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "pong"
+        },
+        "finish_reason": "stop"
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 2043,
+      "completion_tokens": 4,
+      "total_tokens": 2047
+    }
+  }
+}

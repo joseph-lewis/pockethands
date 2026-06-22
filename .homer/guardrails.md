@@ -129,6 +129,23 @@ medium,high,xhigh,max}` (+ sonnet/haiku) appear ALONGSIDE the 7 base models;
 then capture NSSM AppStderr for the exact JS error before any further edit. Only
 check the tracker box once /v1/models returns 200 WITH variants.
 
+### 2026-06-22 LESSON — owner: worker iter-004: base regression DONE; but Part B (suffix-strip transform) is NOT firing
+Base-model regression (tracker box 2) is verified+checked: a live capture of
+`cc/claude-opus-4-8` (test/live-base-regression.js) returns HTTP 200, model echoes
+un-suffixed `claude-opus-4-8`, NO reasoning_content/reasoning/thinking blocks ⇒
+pass-through confirmed (F1). Capture saved to test/live-base-regression.capture.json.
+**CRITICAL FINDING FOR THE NEXT BOX (suffixed-variant streamed+thinking test):** a
+live POST to `cc/claude-opus-4-8-high` returns **HTTP 404** with upstream error
+`[claude/claude-opus-4-8-high] [404]: model: claude-opus-4-8-high`. This means the
+catalog (Part A) is live but the request TRANSFORM (Part B, chunk 8202.js suffix-
+strip → effort/thinking) is NOT actually stripping the suffix for `cc` — the literal
+`-high` name is passed straight to Anthropic, which has no such model. So the
+8202.js transform anchor was patched but the cc path doesn't reach it (or the
+inserted strip code isn't executing). The next iter MUST fix the cc transform so
+`-<level>` is stripped + re-expressed as thinking BEFORE the upstream call, then
+re-verify a suffixed variant returns 200 with thinking engaged. Until then the
+suffixed variants 404 — do NOT check the suffixed-variant box.
+
 ### 2026-06-22 LESSON — owner: Oracle Prime: PATCH IS NOW LIVE — first tracker box (variants in /v1/models) is SATISFIED
 The SENTINEL_A/SENTINEL_B-corrected patch was applied LIVE this iter and works.
 Sequence that succeeded (each SSH call is distinct work, NOT a spiral — the
