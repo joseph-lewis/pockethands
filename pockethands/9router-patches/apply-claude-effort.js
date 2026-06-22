@@ -67,15 +67,18 @@ const SENTINEL_B = '/*__CLAUDE_EFFORT_PATCH_B2__*/';
 // beta (effort-2025-11-24) exposes none/low/medium/high (+ an xhigh alias). See the
 // runbook + PRD Q4. If a real ultracode level is confirmed later, add it here in one
 // line and re-run the patch.
-const EFFORT_SUFFIXES = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+const EFFORT_SUFFIXES = ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultracode'];
 
 // The base cc model ids that get effort variants. Data-driven: add fable/mythos here
 // later in one line each. These ids MUST match the cc catalog in the chunk.
+// Per-model allowed effort levels (per PRD F3 table). If 'efforts' is omitted,
+// all EFFORT_SUFFIXES are allowed. ultracode is Opus-4.8-only per PRD F4.
 const CC_BASE_MODELS = [
-  { id: 'claude-opus-4-8', name: 'Claude Opus 4.8' },
+  { id: 'claude-opus-4-8', name: 'Claude Opus 4.8' }, // gets ultracode via global EFFORT_SUFFIXES + filter in buildVariantEntries
   { id: 'claude-opus-4-7', name: 'Claude Opus 4.7' },
-  { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6' },
-  { id: 'claude-haiku-4-5-20251001', name: 'Claude 4.5 Haiku' },
+  { id: 'claude-opus-4-6', name: 'Claude Opus 4.6', efforts: ['none', 'low', 'medium', 'high', 'max'] }, // no xhigh per PRD F3
+  { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6', efforts: ['none', 'low', 'medium', 'high', 'max'] }, // no xhigh per PRD F3
+  { id: 'claude-haiku-4-5-20251001', name: 'Claude 4.5 Haiku', efforts: [] }, // uncertain — verify per PRD note
 ];
 
 // Pretty label per effort suffix (for the dashboard dropdown / /v1/models name).
@@ -86,6 +89,7 @@ const EFFORT_LABEL = {
   high: 'High',
   xhigh: 'X-High',
   max: 'Max',
+  ultracode: 'UltraCode', // Opus-4.8 workflow mode per PRD F4
 };
 
 // ---------------------------------------------------------------------------
@@ -177,7 +181,11 @@ const CC_CATALOG_ANCHOR =
 function buildVariantEntries() {
   const entries = [];
   for (const base of CC_BASE_MODELS) {
-    for (const eff of EFFORT_SUFFIXES) {
+    // Use per-model effort whitelist if defined; otherwise use all suffixes
+    const allowedEfforts = base.efforts || EFFORT_SUFFIXES;
+    for (const eff of allowedEfforts) {
+      // ultracode is Opus-4.8-only per PRD F4
+      if (eff === 'ultracode' && base.id !== 'claude-opus-4-8') continue;
       const id = `${base.id}-${eff}`;
       const name = `${base.name} (${EFFORT_LABEL[eff] || eff})`;
       entries.push(`{id:${JSON.stringify(id)},name:${JSON.stringify(name)}}`);
@@ -272,10 +280,11 @@ const CC_TRANSFORM_REPLACEMENT =
   SENTINEL_B +
   'let __ceff=null;' +
   'if(typeof a==="string"&&a.startsWith("claude-"))' +
-  'for(let cs of["none","low","medium","high","xhigh","max"])' +
+  'for(let cs of["none","low","medium","high","xhigh","max","ultracode"])' +
   'if(a.endsWith("-"+cs)){a=a.slice(0,-(cs.length+1));__ceff=cs;break}' +
   'let d=new Map,e={model:a,max_tokens:(0,v.M)(b),stream:c};' +
-  'if(__ceff&&b&&typeof b==="object"&&!b.output_config){e.output_config={effort:__ceff}}';
+  'if(__ceff&&b&&typeof b==="object"&&!b.output_config){' +
+  'if(__ceff==="ultracode"){e.output_config={effort:"xhigh"};if(b.messages){b.messages=Array.isArray(b.messages)?b.messages:[b.messages];b.messages.unshift({role:"user",content:"You are in workflow-orchestration mode with permission to delegate subtasks to other agents/tools. Think step-by-step, break complex tasks into smaller units, and leverage available tools (file write/execute/web/browser/terminal) to complete each unit efficiently."})}}else{e.output_config={effort:__ceff}}}';
 
 function patchTransform(content) {
   if (content.includes(SENTINEL_B)) {
