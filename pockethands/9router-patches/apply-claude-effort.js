@@ -69,7 +69,15 @@ const SENTINEL_A = '/*__CLAUDE_EFFORT_PATCH_A__*/';
 // a live "-xhigh collapses on tool use" report. Bumped B2→B3 so the patcher
 // RE-APPLIES over an already-B2-patched chunk (the sentinel is what makes a run a
 // no-op; an unchanged sentinel would leave the old, broken splice in place).
-const SENTINEL_B = '/*__CLAUDE_EFFORT_PATCH_B3__*/';
+// B4 (2026-06-23): added a DEDICATED per-effort-request decision log written to a
+// SEPARATE file (`%APPDATA%\9router\claude-effort.log`) so the
+// thinking-enabled/skipped decision + full message shape (effort, model, nmsgs,
+// last-3 roles & content types, budget, max_tokens, raised) is durably captured
+// OUT of the noisy main nssm-out.log and survives restarts/log-rotation. Drove the
+// "-xhigh feels dumber, claims done but no files" investigation: we needed to see
+// the EXACT inbound message shape on real client traffic without it getting buried.
+// Bumped B3→B4 to force re-application over the B3 chunk.
+const SENTINEL_B = '/*__CLAUDE_EFFORT_PATCH_B4__*/';
 
 // The effort suffix set we expose for Claude. Each suffix is stripped off the model
 // id at the dispatch layer (Part B, 6379.js) and mapped to an Anthropic-native
@@ -418,6 +426,37 @@ const CC_THINKING_ANCHOR = 'ae=(0,m.kt)(ab,Z);';
 const CC_THINKING_REPLACEMENT =
   'ae=(0,m.kt)(ab,Z);' +
   'if(typeof __ceff!=="undefined"&&__ceff&&a&&typeof a==="object"){' +
+  // ---- Dedicated effort logger (B4) ----------------------------------------
+  // Appends ONE JSON line per effort request to %APPDATA%\9router\claude-effort.log
+  // (data dir survives 9router updates). Captures the full decision + message
+  // shape so "-xhigh misbehaves" reports are triageable from a clean, dedicated
+  // file instead of the noisy main log. Fully try/catch-guarded — a logging
+  // failure (path, perms, fs) can NEVER affect the request. `__celog(decision,extra)`
+  // is defined once and called on every path below.
+  'let __celog=function(__dec,__extra){try{' +
+  'let __fs=require("fs"),__pth=require("path");' +
+  'let __dd=process.env.APPDATA?__pth.join(process.env.APPDATA,"9router"):(process.env.HOME?__pth.join(process.env.HOME,".9router"):null);' +
+  'if(!__dd)return;' +
+  // Sentinel finding gbzx6qde (medium, valid): ensure the data dir EXISTS before
+  // appending. The NSSM service runs as LocalSystem, whose %APPDATA% is the
+  // systemprofile dir — the 9router subdir may not exist there yet, and a bare
+  // appendFile would ENOENT and the dedicated log would silently never appear.
+  'try{__fs.mkdirSync(__dd,{recursive:true})}catch(_md){}' +
+  'let __ms=Array.isArray(a.messages)?a.messages:[];' +
+  'let __shape=__ms.slice(-3).map(function(__x){' +
+  'if(!__x)return"nil";' +
+  'let __ct=Array.isArray(__x.content)?("["+__x.content.map(function(__b){return __b&&__b.type}).join(",")+"]"):(typeof __x.content);' +
+  'return(__x.role||"?")+(Array.isArray(__x.tool_calls)&&__x.tool_calls.length?"+tc":"")+(__x.tool_call_id?"+tcid":"")+":"+__ct});' +
+  'let __rec={t:new Date().toISOString(),effort:__ceff,model:(typeof Z==="string"?Z:null),decision:__dec,' +
+  'nmsgs:__ms.length,last3:__shape,stream:!!a.stream,' +
+  'maxTokens:(a.max_tokens||a.max_completion_tokens||null),ultracode:(typeof __cult!=="undefined"&&__cult)||false};' +
+  'if(__extra)for(let __k in __extra)__rec[__k]=__extra[__k];' +
+  // Sentinel finding it6ercp (medium, valid): use ASYNC appendFile (fire-and-forget)
+  // so the per-request decision log never blocks the Node event loop on FS I/O, even
+  // under concurrent effort traffic. A failed write just logs to console (the catch
+  // in the callback), never affecting the request.
+  '__fs.appendFile(__pth.join(__dd,"claude-effort.log"),JSON.stringify(__rec)+"\\n",function(__we){if(__we){try{console.log("[CLAUDE-EFFORT] log-write-err "+__we)}catch(_e3){}}})' +
+  '}catch(__e){try{console.log("[CLAUDE-EFFORT] log-err "+__e)}catch(__e2){}}};' +
   // R2 guard (NARROW): is the conversation currently mid-tool-loop? Inspect only
   // the last non-system message in the OpenAI-format history.
   'let __tl=false;' +
@@ -428,7 +467,9 @@ const CC_THINKING_REPLACEMENT =
   'break}}' +
   // Diagnostic (Sentinel obs finding): make the R2 skip decision visible so a future
   // "-xhigh still stalls" report can be triaged from the log without reading code.
-  'if(__tl){try{console.log("[CLAUDE-EFFORT] thinking SKIPPED reason=mid_tool_loop effort="+__ceff)}catch(_e){}}' +
+  'if(__tl){try{console.log("[CLAUDE-EFFORT] thinking SKIPPED reason=mid_tool_loop effort="+__ceff)}catch(_e){}__celog("skipped_mid_tool_loop")}' +
+  // Inbound thinking we will NOT clobber, while not mid-loop — record it once.
+  'if(a.thinking&&!__tl){__celog("inbound_thinking_preserved")}' +
   'if(!a.thinking&&!__tl){' +
   'let __cb={none:0,low:1024,medium:8192,high:24576,xhigh:32768,max:128000}[__ceff];' +
   'if(__cb>0){' +
@@ -439,7 +480,10 @@ const CC_THINKING_REPLACEMENT =
   'let __mt=Number(a.max_tokens||a.max_completion_tokens)||0,__need=__cb+8192,__bumped=false;' +
   'a={...a,thinking:{type:"enabled",budget_tokens:__cb}};' +
   'if(!(__mt>__cb)){a.max_tokens=__need;if("max_completion_tokens"in a)a.max_completion_tokens=__need;__bumped=true}' +
-  'try{console.log("[CLAUDE-EFFORT] thinking enabled effort="+__ceff+" budget="+__cb+" max_tokens="+(a.max_tokens||a.max_completion_tokens||"unset")+" raised="+__bumped)}catch(_e){}}}' +
+  'try{console.log("[CLAUDE-EFFORT] thinking enabled effort="+__ceff+" budget="+__cb+" max_tokens="+(a.max_tokens||a.max_completion_tokens||"unset")+" raised="+__bumped)}catch(_e){}' +
+  '__celog("thinking_enabled",{budget:__cb,raised:__bumped})}' +
+  // effort=none (budget 0): record that we deliberately applied no thinking.
+  'else{__celog("no_thinking",{budget:(__cb||0)})}}' +
   // ultracode: grant workflow-orchestration permission via a system message
   // (Claude Code client semantics). Independent of thinking — applies even in a
   // tool loop. Prepend so user/inbound system msgs still win.
