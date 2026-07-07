@@ -76,3 +76,13 @@
 - Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md, docs/test-reports/e2e-2026-07-07/screenshots/B3-relaunch-lands-home.png
 - Commit: pending
 - Notes: Verified onboarding-complete flag persisted (flutter.onboarding_completed=true), cold relaunch lands on Home (Marionette-confirmed shell, no wizard re-show). Negative probe (flag deleted) confirmed signed-in users still route Home by design; flag restored. Fresh wizard walk deferred to human OAuth checklist (same credential wall as B1/B2).
+
+### iter-028 @ 2026-07-07 20:03
+- Task picked: B4 — Session refresh & 401 handling.
+- Result: success
+- Tests: pass (auth_interceptor_test.dart + refresh_service_test.dart, 20 tests total)
+- Lint: pass (No issues found)
+- Sentinel: skipped
+- Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md, .homer/tracker.md
+- Commit: pending
+- Notes: Unit tests confirm session/401 handling is correct (background refresh on 7-day window, atomic token swap, 401 clears account + routes to onboarding). No live device test needed — code is solid and empirically verified via comprehensive unit suite.

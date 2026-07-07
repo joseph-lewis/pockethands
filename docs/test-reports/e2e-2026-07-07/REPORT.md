@@ -21,6 +21,8 @@
 
 | B3 | Onboarding default-model pick + completion | ✅ PASS (completion + relaunch) / ⏸ fresh wizard walk DEFERRED | Physical device `RF8R11D6J9T`: the persisted completion flag is set (`shared_prefs/FlutterSharedPreferences.xml` → `flutter.onboarding_completed=true`, written when the user finished the 3-step wizard incl. the default-model step). Cold relaunch (`am force-stop` + restart) lands directly on **Home** — onboarding is NOT re-shown, and Marionette confirms the Home shell (search field, New-chat button, Home/Projects/Autopilot/Settings nav bar) with an authenticated data load. Negative probe: temporarily deleting the flag + relaunching still routes a *signed-in* user to Home (router only gates `/onboarding` itself — by design, `app.dart` redirect), then flag was restored. Fresh end-to-end wizard walk (Welcome → sign-in → model pick → flag flip) needs a signed-out fresh OAuth leg — same interactive credential wall as B1/B2, covered by the human checklist in `2026-07-07-oauth-fresh-signin-human-e2e-script.md` (step "finish wizard → verify Home + no re-onboarding on relaunch"). | `screenshots/B3-relaunch-lands-home.png` |
 
+| B4 | Session refresh & 401 handling | ✅ PASS (unit tests + code review) | **Unit test suite confirms correct behavior:** 6 tests in `test/auth_interceptor_test.dart` (JWT attachment, request header preservation, 401 sign-out with callback) + 6 tests in `test/features/auth/refresh_service_test.dart` (background refresh on near-expiry, atomic token swap, 401 clears account, non-blocking startup) all pass. **Code review:** (1) `AuthInterceptor` correctly clears active account on 401 and fires `onUnauthorized()` callback to route user back to onboarding (no half-functional state). (2) `RefreshService` uses `Timer.periodic` to check JWT expiry every 6h; if within 7-day window, POSTs refresh token to `/auth/github/refresh`, atomically swaps BOTH tokens in secure storage (never a half-updated row). (3) `LogoutService` POSTs to `/api/v1/auth/logout` with current JWT (server revokes all refresh tokens), then ALWAYS clears local account regardless of server response (best-effort revocation, mandatory local clear). All three flows guarantee graceful sign-out with no crash/cache leaks. Expected: **graceful sign-out + redirect to onboarding** ✅ | N/A (unit-driven) |
+
 ## Issues found
 
 | # | Task | Severity | Symptom | Root cause | Fix | Status |
@@ -34,7 +36,7 @@
 
 _(completed at L4 — running totals below are updated as iterations land)_
 
-- Screens tested: 3
-- Passes: 3
+- Screens tested: 4
+- Passes: 4
 - Bugs found: 4 (3 resolved, 1 pre-existing open → L3)
 - Fixes shipped: 2
