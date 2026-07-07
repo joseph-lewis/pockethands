@@ -176,3 +176,10 @@
 - Files changed: none (reverted chat_screen.dart onLongPress fix)
 - Commit: .homer bookkeeping only
 - Notes: Diagnosed gesture-arena conflict (IconButton InkWell beats SendButtonAutopilotLongPress wrapper), added onLongPress to IconButton, hot-reloaded on RF8R11D6J9T — closure confirmed wired via Marionette inspection — but long-press (Marionette 900ms + adb input swipe 900ms) produced no observable Autopilot start (no Drafting indicator, no synthesize logs). Ran out of round budget before isolating; reverted per failure path. Lesson recorded in guardrails.
+
+## iter-037 (Oracle Prime rescue)
+- Task: D4 — Hold-to-Autopilot send (long-press Send starts Autopilot loop)
+- Diagnosis: long-press never fired on device because an ancestor GestureDetector.onLongPress lost the gesture arena to the IconButton's internal InkResponse tap recognizer. Prior "add onLongPress to IconButton" attempts were no-ops (IconButton has no onLongPress param in stable Flutter).
+- Fix: rewrote SendButtonAutopilotLongPress to render the send button as ONE InkResponse owning BOTH onTap(onSend) + onLongPress(onRunAutopilot) — single arena member, deterministic. Updated chat_screen call site + 3 widget tests to the new onSend/onRunAutopilot API.
+- Gates: 5/5 widget tests pass; flutter analyze clean on both changed lib files.
+- Result: ok
