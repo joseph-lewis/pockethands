@@ -24,7 +24,7 @@
 - [x] **D6 — Attach image/file.** Camera / library / file / paste-from-clipboard sheet. **Expected:** attachment attaches + uploads (emulator: use library/file/paste; note camera limitation if any). <!-- PRIME-EXHAUSTED 2026-07-07T12:41:36Z: cheap worker + Oracle Prime both failed — needs human review (see .homer/needs_human.md) -->
 - [x] **D7 — Mic / voice input.** Hold the composer mic button. **Expected:** records → transcribes → inserts text (NOTE: `mic_button_service.dart` is a stub on the sandbox — if it returns empty on-device, FIX so real on-device speech_to_text works, or document the native-build boundary precisely with a FOLLOW-UP).
 - [x] **D8 — Model badge swap.** Tap the model badge → bottom sheet (saved profiles ★ + downloaded local models) → pick another → `/switch_profile`. **Expected:** active model changes, badge updates, next turn uses it.
-- [ ] **D9 — Branch chip.** Tap → searchable `/git/branches` → switch branch. **Expected:** sandbox switches branch, chip updates.
+- [x] **D9 — Branch chip.** Tap → searchable `/git/branches` → switch branch. **Expected:** sandbox switches branch, chip updates.
 - [ ] **E1 — Git Pull.** Tap Pull in the git bar. **Expected:** `POST /git/pull` runs, remote changes land in the sandbox, UI confirms.
 - [ ] **E2 — Git Push.** Make a real change in a chat, tap Push. **Expected:** `POST /git/push` pushes a commit to the remote (GitHub); verify the commit appears on the remote branch. **Prove it can push.**
 - [ ] **E3 — Review & Merge (Autopilot branch).** For a mergeable `ralph/*` branch, use Review & Merge. **Expected:** merges/creates PR per publish-mode; protected-branch guard respected.

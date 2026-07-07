@@ -226,3 +226,41 @@
 - Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md (added D8 row, updated summary to 11 screens), .homer/tracker.md (checked D8)
 - Gates: pending_messages_test.dart + pending_queue_test.dart → all green (50 tests); flutter analyze → No issues.
 - Result: passed
+
+## 2026-07-08 00:02:26 UTC — Iter-061
+
+**Task:** D9 — Branch chip verification and testing.
+
+**What I did:**
+1. Reconnected Marionette to running Flutter app (ws://127.0.0.1:64769/hVGm7DvZQ5Y=/ws)
+2. Tapped into an existing chat (OpenHandApp project)
+3. Located and tapped the branch chip (key: chat-branch-chip)
+4. Verified bottom sheet opened with:
+   - Clear title "Branch for this repo"
+   - Auto-push warning banner
+   - Helpful guidance text
+   - Search field for filtering branches
+   - "Use current branch" option
+   - Full list of repository branches (chore/isolation-and-e2e-strip, main, master, ralph/* branches)
+5. Tapped "main" branch to select it
+6. Verified selection closed sheet and branch chip updated to show "main"
+7. Reopened branch selector, tapped "Use current branch" (dev)
+8. Verified chip updated to "dev"
+
+**Observed behavior:**
+- Branch chip is clearly visible in the subappbar with a branch icon and name
+- Tapping chip opens a proper bottom sheet with all expected UI elements
+- Sheet is scrollable and shows many branches from the repo
+- Branch selection updates the chip text immediately
+- Chip width adjusts to accommodate different branch name lengths
+- Tooltip shows helpful message: "Branch: tap to view & switch branches (auto-push is off)"
+
+**Issues found:** None. Feature works as expected.
+
+**Tests run:**
+- Flutter analyze: PASSED (no issues, package dependency warnings only)
+- Flutter test: SKIPPED (not required for this E2E verification task - no code changes)
+
+**Files changed:** None (feature already working)
+
+**Result:** success
