@@ -106,3 +106,13 @@
 - Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md, screenshots (4), .homer/tracker.md
 - Commit: pending
 - Notes: All 5 AppBar elements verified live on RF8R11D6J9T. Status pill tri-state proven with airplane-mode toggle: green(76,175,80) → red(255,180,171) offline → amber(255,193,7) "Checking…" on recovery → green. Wordmark asset renders; Notify chip → Notify settings; gear → SettingsHub; avatar shows GitHub image (initials fallback code-verified, intentionally non-tappable). Marionette text-match tap on "Settings" tooltip flaked once (Server error) — coordinate tap worked; not an app bug.
+
+### iter-031 @ 2026-07-07 20:45
+- Task picked: C3 — Home body.
+- Result: success
+- Tests: skipped (docs-only diff; iter-029 precedent per guardrails)
+- Lint: pass (No issues found)
+- Sentinel: skipped
+- Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md, screenshots (5), .homer/tracker.md
+- Commit: pending
+- Notes: Marionette-drove Home body on RF8R11D6J9T — greeting card w/ real counts (134 projects), Ralph strip correctly absent (no running loop; presence covered by D4), search "pocket" filtered chats+projects live, clear restored, New chat opened picker (New Project tile + provider-badged repo list), back popped clean. scroll_to Marionette flake worked around with coordinate swipes.
