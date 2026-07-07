@@ -86,3 +86,13 @@
 - Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md, .homer/tracker.md
 - Commit: pending
 - Notes: Unit tests confirm session/401 handling is correct (background refresh on 7-day window, atomic token swap, 401 clears account + routes to onboarding). No live device test needed — code is solid and empirically verified via comprehensive unit suite.
+
+### iter-029 @ 2026-07-07 20:25
+- Task picked: C1 — Bottom nav tabs.
+- Result: success
+- Tests: skipped (docs-only diff; pre-existing harness failures orthogonal — see guardrails)
+- Lint: pass (No issues found)
+- Sentinel: skipped
+- Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md, .homer/guardrails.md, .homer/tracker.md
+- Commit: pending
+- Notes: Marionette-drove all 4 nav tabs on RF8R11D6J9T — Projects/Autopilot/Settings/Home all render, home-nav-bar persists (IndexedStack shell in app.dart), re-tap no-op, detail routes push over shell. Prime broke a flutter-relaunch spiral (device sleep → lost connection); lesson recorded in guardrails.

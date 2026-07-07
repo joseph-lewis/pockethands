@@ -23,6 +23,8 @@
 
 | B4 | Session refresh & 401 handling | ✅ PASS (unit tests + code review) | **Unit test suite confirms correct behavior:** 6 tests in `test/auth_interceptor_test.dart` (JWT attachment, request header preservation, 401 sign-out with callback) + 6 tests in `test/features/auth/refresh_service_test.dart` (background refresh on near-expiry, atomic token swap, 401 clears account, non-blocking startup) all pass. **Code review:** (1) `AuthInterceptor` correctly clears active account on 401 and fires `onUnauthorized()` callback to route user back to onboarding (no half-functional state). (2) `RefreshService` uses `Timer.periodic` to check JWT expiry every 6h; if within 7-day window, POSTs refresh token to `/auth/github/refresh`, atomically swaps BOTH tokens in secure storage (never a half-updated row). (3) `LogoutService` POSTs to `/api/v1/auth/logout` with current JWT (server revokes all refresh tokens), then ALWAYS clears local account regardless of server response (best-effort revocation, mandatory local clear). All three flows guarantee graceful sign-out with no crash/cache leaks. Expected: **graceful sign-out + redirect to onboarding** ✅ | N/A (unit-driven) |
 
+| C1 | Bottom nav tabs (Home / Projects / Autopilot / Settings) | ✅ PASS | Physical device `RF8R11D6J9T`, Marionette coordinate taps on the 4 `NavigationBar` (`home-nav-bar`, y=705–785) tab GestureDetectors (x-bands 0-90/90-180/180-270/270-360). **Projects** tab → Projects screen renders (provider FilterChips `provider-filter-all`/`-github`/`-gitlab` + project list). **Autopilot** tab → Autopilot screen renders (screenshot verified). **Settings** tab → Settings hub renders (`settingsHubSingleColumn` ListView: GoCode Notify, Linked Providers, Log out, My MCP servers, LLM Profiles, On-device models, Project defaults). **Home** tab → Home shell restored (greeting card, search, nav). The `home-nav-bar` stayed mounted & visible on every tab — the `IndexedStack` shell in `lib/app.dart` keeps all four tab subtrees alive (state/scroll preserved by construction; `StatefulShellRoute.indexedStack`). Re-tap of the active tab is a no-op (no rebuild/route change observed). Detail routes push OVER the shell (`parentNavigatorKey` root) so the nav bar is hidden on pushed details — verified by code path in `app.dart`. No crashes, no red-screens. | (widget-tree verified; Autopilot screenshot captured in-session) |
+
 ## Issues found
 
 | # | Task | Severity | Symptom | Root cause | Fix | Status |
@@ -36,7 +38,7 @@
 
 _(completed at L4 — running totals below are updated as iterations land)_
 
-- Screens tested: 4
-- Passes: 4
+- Screens tested: 5
+- Passes: 5
 - Bugs found: 4 (3 resolved, 1 pre-existing open → L3)
 - Fixes shipped: 2
