@@ -156,3 +156,13 @@
 - Files changed: .homer/guardrails.md, .homer/journal.md only
 - Commit: homer(iter-035) lesson-only
 - Notes: Long-press on composer-autopilot-long-press (600ms, 1000ms marionette; 900ms adb hold) never triggered _startAutopilot on RF8R11D6J9T — composer text persisted, no roof banner/pill, no synthesize call. canSend was true (send onPressed non-null). Suspect IconButton InkWell winning the gesture arena over the wrapping GestureDetector onLongPress, or harness long-press not recognized. Lesson recorded: next iter isolate via /autopilot slash cmd and + sheet entry. Also observed pre-existing defunct-element exception spam from ChatEventsController._pollOnce (disposed screen keeps polling).
+
+### iter-036 @ 2026-07-07 21:35
+- Task picked: D4 — Hold-to-Autopilot send.
+- Result: failed
+- Tests: n/a (change reverted)
+- Lint: n/a (change reverted)
+- Sentinel: skipped
+- Files changed: none (chat_screen.dart Tooltip fix reverted)
+- Commit: none
+- Notes: Diagnosed IconButton `tooltip:` long-press recognizer as likely gesture-arena thief; applied manual-trigger Tooltip wrap + hot rebuild on RF8R11D6J9T; Marionette long_press (key match 900ms, coord 324,426 1200ms) still did NOT start Autopilot — composer text intact, no synth call, no logs. E2E expectation failed → guardrail FAIL, reverted. Lesson recorded with next-step debug plan (debugPrint in onLongPress + composer-subtree widget test before device run).
