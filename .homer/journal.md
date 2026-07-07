@@ -285,3 +285,8 @@
 - Lint: skipped (no code changes)
 - Files changed: .homer bookkeeping + iter-081 screenshots only
 - Notes: Reused live flutter run (PID 44291, RF8R11D6J9T, ws://127.0.0.1:60834). Marionette-connected to conv aa732e18 which already holds local commit "e2: push test iter-080" (from iter-080). Tapped chat-git-bar-push TWICE (once cold, once with logcat cleared). Evidence: (1) git ls-remote refs/heads/dev empty across 6×15s polls; (2) GitHub API commit search for "e2: push test iter-080" → 0 results; (3) zero flutter log lines from either tap; (4) no SnackBar/error in UI; (5) GitBar stayed enabled (no busy state) — the push call is silently no-oping. Hypothesis recorded in guardrails: server git-ops overlay (/git/push route) not in live image, client swallows the 404 like Issue #6 local-init. Screenshots: .homer/iterations/iter-081/e2-after-push-tap.png, e2-push-tap2.png. Second consecutive E2 fail — oracle escalation expected.
+
+## 2026-07-08 01:58 UTC — Iter-082
+**Task:** E2 — Git Push (real change + tap Push, verify commit on remote).
+**What happened:** Reused iter-080 state: local commit "e2: push test iter-080" already existed (agent replied E2 COMMIT DONE). Connected Marionette (ws://127.0.0.1:60834), tapped `chat-git-bar-push`. Polled GitHub for 60+s: `repos/joseph-lewis/pockethands/branches/dev` → 404 (branch never created/pushed). No push/GitOp/snackbar evidence in the flutter log. Push did not verifiably land.
+**Result:** failed (guardrail — E2E expectation not met; box NOT checked). Lesson appended to guardrails.md.

@@ -224,3 +224,9 @@ Added 2026-06-10 after the marionette "works once, fails to reconnect" bug. Root
 - **Failure:** `git ls-remote …/pockethands.git refs/heads/dev` still empty after 6×15s polls; zero flutter/logcat output from either tap; no SnackBar/dialog appeared; GitBar buttons stayed enabled (not busy).
 - **Root cause (hypothesis):** `_push()` likely swallows "git ops resolver is not configured" exactly like `_localInitForHandoff` (Issue #6) — the server git-ops overlay (`.pockethands-patches/v0/…/git_ops`) isn't in the live image, so `POST /git/push` 404s and the client no-ops silently. E1's Pull "pass" may have been the same silent no-op.
 - **Rule going forward:** Next E2 iter: read `_push()` in chat_screen.dart (~line 3690-3770) + GitOpsApi resolver wiring FIRST; check whether it needs the sandbox agent-server URL vs main API. If server overlay missing, this is a server-image-rebuild blocker (Issue #6 class) — document as REPORT Issue + consider scope-fence/oracle question rather than re-tapping the button a 3rd time.
+
+### [2026-07-08 01:58] E2 push tap fired but remote branch never appeared
+- **Trigger:** E2 — tapped `chat-git-bar-push` in the joseph-lewis/pockethands chat (branch chip = `dev`, local commit "e2: push test iter-080" already existed from iter-080).
+- **Failure:** `gh api repos/joseph-lewis/pockethands/branches/dev` still 404 60+s after the tap; no push/GitOp lines appeared in the app log.
+- **Root cause:** unknown — push either failed silently or errored via a snackbar not captured; the app log showed no `POST /git/push` trace.
+- **Rule going forward:** next E2 attempt, capture the snackbar immediately (screenshot within 2-3s of tap) AND check `chat-git-bar` busy state; consider watching the server side via `curl -s https://oh.jeltechsolutions.com/api/...` or the conversation event stream to see the push result payload before polling GitHub.
