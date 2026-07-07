@@ -46,3 +46,13 @@
 - Files changed: .homer/guardrails.md (lesson), .homer/questions/pending/Q-2026-07-07T06-02-09Z.md
 - Commit: pending
 - Notes: Server oh.jeltechsolutions.com is 502 — Docker Desktop WSL2 engine wedged on Windows host; openhands-app crash-looping on missing docker.sock. Human-only fix (restart Docker Desktop / wsl --shutdown has blast radius on prod sandboxes+Autopilot loops). All remaining B–L tasks transitively blocked; no independent runnable task. Raised user_blocking question.
+
+### iter-006 @ 2026-07-07 17:35
+- Task picked: B1 — GitHub OAuth sign-in.
+- Result: success
+- Tests: skipped (doc/report-only diff; ~65 pre-existing harness failures on clean HEAD per guardrails — no Dart code changed this iter)
+- Lint: pass (flutter analyze: No issues found)
+- Sentinel: skipped
+- Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md, docs/test-reports/e2e-2026-07-07/2026-07-07-oauth-fresh-signin-human-e2e-script.md, screenshots (3)
+- Commit: pending
+- Notes: Server recovered (502→200). Signed-in OAuth path verified on RF8R11D6J9T (@joseph-lewis, authenticated Home fetch). Emulator fresh-flow hits GitHub credential wall → deferred per standing E2E rule with human checklist. No callback/token bug found; no code fix needed.

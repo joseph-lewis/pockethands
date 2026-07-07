@@ -16,6 +16,7 @@
 | ID | Screen / Flow | Result | Notes | Screenshot |
 |----|---------------|--------|-------|------------|
 | A1 | Build & launch → onboarding Welcome | ✅ PASS | App boots clean, no red-screen; Marionette connected and returned widget tree. Required copying gitignored `google-services.json` into worktree. | `screenshots/A1-boot-onboarding-welcome.png` |
+| B1 | GitHub OAuth sign-in | ✅ PASS (existing session) / ⏸ fresh-flow DEFERRED | Server recovered from the iter-004 502 (now HTTP 200). Physical device `RF8R11D6J9T`: app is signed in as `@joseph-lewis` with a working GitHub JWT — Home screen loads and performs an authenticated fetch ("0 chats active · 134 projects"), proving the OAuth callback → JWT → API pipeline is healthy end-to-end. No callback/redirect/token-capture bug observed. Emulator `emulator-5554` fresh-flow leg: tapping "Sign in with GitHub" correctly opens a Chrome Custom Tab → `oh.jeltechsolutions.com` → GitHub authorize page renders its **username/password login form** (emulator Chrome has no GitHub session) — an interactive credential wall the unattended loop must not brute-force. Deferred per standing rule; manual checklist in `2026-07-07-oauth-fresh-signin-human-e2e-script.md`. | `screenshots/B1-home-signed-in-github-jwt.png`, `screenshots/B1-emulator-signin-screen.png`, `screenshots/B1-emulator-github-login-wall.png` |
 
 ## Issues found
 
@@ -24,12 +25,13 @@
 | 1 | A1 | minor (build env) | `gradle :app:processDebugGoogleServices` failed — `google-services.json` missing | File is gitignored, absent from fresh worktree | Copied from main checkout `pockethands/android/app/google-services.json` (stays gitignored) | ✅ resolved |
 | 2 | A1 | minor (lint) | `flutter analyze` warnings on redundant manual DAO getters | Duplicated generated getters in `app_database.g.dart` | Removed redundant getters in `lib/core/cache/app_database.dart` + 2 trivial test-lint fixes | ✅ resolved (iter-002 commit) |
 | 3 | pre-existing | major (test harness) | ~65 `flutter test` failures on clean HEAD: `ServicesBinding … WidgetsFlutterBinding.ensureInitialized()` | Missing `ensureInitialized()` in several test mains (project_detail_screen, chat_screen, ralph_archives_screen, web_install/*, settings/*, apk_install/*) | Deferred — to be resolved at L3 (full regression gate) | ⏳ open |
+| 4 | B1 | major (infra, resolved externally) | `https://oh.jeltechsolutions.com` returned HTTP 502 during iter-004/005 — all server-backed flows blocked | Docker Desktop WSL2 engine wedged on the Windows host (`/var/run/docker.sock` unreachable in WSL); `openhands-app` crash-looped | Human restarted Docker Desktop (per iter-004 `user_blocking` question); server now HTTP 200 | ✅ resolved |
 
 ## Summary
 
 _(completed at L4 — running totals below are updated as iterations land)_
 
-- Screens tested: 1
-- Passes: 1
-- Bugs found: 3 (2 resolved, 1 pre-existing open → L3)
+- Screens tested: 2
+- Passes: 2
+- Bugs found: 4 (3 resolved, 1 pre-existing open → L3)
 - Fixes shipped: 2
