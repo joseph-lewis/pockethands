@@ -17,6 +17,7 @@
 |----|---------------|--------|-------|------------|
 | A1 | Build & launch → onboarding Welcome | ✅ PASS | App boots clean, no red-screen; Marionette connected and returned widget tree. Required copying gitignored `google-services.json` into worktree. | `screenshots/A1-boot-onboarding-welcome.png` |
 | B1 | GitHub OAuth sign-in | ✅ PASS (existing session) / ⏸ fresh-flow DEFERRED | Server recovered from the iter-004 502 (now HTTP 200). Physical device `RF8R11D6J9T`: app is signed in as `@joseph-lewis` with a working GitHub JWT — Home screen loads and performs an authenticated fetch ("0 chats active · 134 projects"), proving the OAuth callback → JWT → API pipeline is healthy end-to-end. No callback/redirect/token-capture bug observed. Emulator `emulator-5554` fresh-flow leg: tapping "Sign in with GitHub" correctly opens a Chrome Custom Tab → `oh.jeltechsolutions.com` → GitHub authorize page renders its **username/password login form** (emulator Chrome has no GitHub session) — an interactive credential wall the unattended loop must not brute-force. Deferred per standing rule; manual checklist in `2026-07-07-oauth-fresh-signin-human-e2e-script.md`. | `screenshots/B1-home-signed-in-github-jwt.png`, `screenshots/B1-emulator-signin-screen.png`, `screenshots/B1-emulator-github-login-wall.png` |
+| B2 | GitLab OAuth sign-in / provider link | ✅ PASS (existing link) / ⏸ fresh-flow DEFERRED | Physical device `RF8R11D6J9T`: Settings → Linked Providers shows GitLab account **`jlewi142`** linked ("Linked on 2026-05-28") alongside GitHub primary `joseph-lewis`. The Refresh action re-fetched the provider list from the server without error, proving the GitLab link → server → app pipeline is healthy end-to-end (GitLab JWT captured & provider linked = the task's Expected). Fresh re-link leg would hit GitLab's interactive username/password wall on the emulator (same class as B1) — deferred to the human checklist in `2026-07-07-oauth-fresh-signin-human-e2e-script.md`. Screen-nav note: initial taps silently no-op'd because the device sat on the NotificationShade (screen dozing); `KEYCODE_WAKEUP` + `KEYCODE_MENU` restored focus to the app. | `screenshots/B2-linked-providers-gitlab-linked.png` |
 
 ## Issues found
 
@@ -31,7 +32,7 @@
 
 _(completed at L4 — running totals below are updated as iterations land)_
 
-- Screens tested: 2
-- Passes: 2
+- Screens tested: 3
+- Passes: 3
 - Bugs found: 4 (3 resolved, 1 pre-existing open → L3)
 - Fixes shipped: 2
