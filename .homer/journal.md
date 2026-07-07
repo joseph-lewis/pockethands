@@ -126,3 +126,13 @@
 - Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md, screenshots/D1-chat-open-branch-chip-ready.png
 - Commit: pending
 - Notes: Live E2E via Marionette on RF8R11D6J9T: New chat → picked joseph-lewis/homer-skill → ChatScreen, warmup pill → SSE READY in 22.2s (full status ladder logged), branch chip mounted. Cosmetic Issue #5: branch sheet free-text fallback when repo identity not yet resolved (by-design guard in chat_branch_chip.dart).
+
+### iter-033 @ 2026-07-07 21:10
+- Task picked: D2 — Local-first "New Project".
+- Result: success
+- Tests: pass (no Dart code changed — docs/report only; lint gate green)
+- Lint: pass (No issues found)
+- Sentinel: skipped
+- Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md, .homer/tracker.md, .homer/guardrails.md
+- Commit: pending
+- Notes: Live Marionette drive on RF8R11D6J9T: New Project → straight to ChatScreen (conv 2494e18f), sandbox READY via SSE (warmup +19671ms), GitBar localFirst push path present for later publish. `local-init skipped: git ops resolver is not configured` is expected graceful degradation (server git-ops overlay not deployed) — logged as Issue #6. Prime takeover broke a 6-round stall; guardrail lesson recorded.
