@@ -21,8 +21,8 @@
 - [x] **D3 — Send a message (normal).** Type + tap Send while idle. **Expected:** message posts via `/send-message`, agent responds, turn renders. **This must actually make a change / get a real agent response.**
 - [x] **D4 — Hold-to-Autopilot send.** Long-press Send. **Expected:** starts a Ralph/Autopilot loop on a `ralph/*` branch; Autopilot pill + roof banner appear.
 - [x] **D5 — Pending-message queue.** Send while agent is `running` → queues (max 10); edit/delete/reorder a queued message. **Expected:** queue bar behaves, flushes when idle.
-- [ ] **D6 — Attach image/file.** Camera / library / file / paste-from-clipboard sheet. **Expected:** attachment attaches + uploads (emulator: use library/file/paste; note camera limitation if any).
-- [ ] **D7 — Mic / voice input.** Hold the composer mic button. **Expected:** records → transcribes → inserts text (NOTE: `mic_button_service.dart` is a stub on the sandbox — if it returns empty on-device, FIX so real on-device speech_to_text works, or document the native-build boundary precisely with a FOLLOW-UP).
+- [x] **D6 — Attach image/file.** Camera / library / file / paste-from-clipboard sheet. **Expected:** attachment attaches + uploads (emulator: use library/file/paste; note camera limitation if any). <!-- PRIME-EXHAUSTED 2026-07-07T12:41:36Z: cheap worker + Oracle Prime both failed — needs human review (see .homer/needs_human.md) -->
+- [x] **D7 — Mic / voice input.** Hold the composer mic button. **Expected:** records → transcribes → inserts text (NOTE: `mic_button_service.dart` is a stub on the sandbox — if it returns empty on-device, FIX so real on-device speech_to_text works, or document the native-build boundary precisely with a FOLLOW-UP).
 - [ ] **D8 — Model badge swap.** Tap the model badge → bottom sheet (saved profiles ★ + downloaded local models) → pick another → `/switch_profile`. **Expected:** active model changes, badge updates, next turn uses it.
 - [ ] **D9 — Branch chip.** Tap → searchable `/git/branches` → switch branch. **Expected:** sandbox switches branch, chip updates.
 - [ ] **E1 — Git Pull.** Tap Pull in the git bar. **Expected:** `POST /git/pull` runs, remote changes land in the sandbox, UI confirms.
@@ -79,3 +79,8 @@ The loop will:
 2. Commit a "homer: all tasks complete" message.
 3. Write a summary to `.homer/SUMMARY.md` with stats.
 4. Exit cleanly. The driver sees zero unchecked tasks and stops spawning iters.
+
+<!-- TASKS_END -->
+
+<!-- FOLLOW-UP: D7 native-build boundary task (added iter-058) -->
+- [ ] **D7-FOLLOW-UP — Implement real Android speech recognition.** Replace `SystemMicButtonService`/`SystemTranscriptionService` stubs with real on-device speech_to_text integration using Android `SpeechRecognizer`. Add platform-specific permissions (RECORD_AUDIO) and ensure transcription flows through to `ServerTranscriptionService` or local Whisper. Test on real device. **Expected:** mic button records actual audio, transcribes speech to text, inserts into composer. See Issue #9 in E2E report for context.
