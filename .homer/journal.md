@@ -136,3 +136,13 @@
 - Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md, .homer/tracker.md, .homer/guardrails.md
 - Commit: pending
 - Notes: Live Marionette drive on RF8R11D6J9T: New Project → straight to ChatScreen (conv 2494e18f), sandbox READY via SSE (warmup +19671ms), GitBar localFirst push path present for later publish. `local-init skipped: git ops resolver is not configured` is expected graceful degradation (server git-ops overlay not deployed) — logged as Issue #6. Prime takeover broke a 6-round stall; guardrail lesson recorded.
+
+### iter-034 @ 2026-07-07 21:05
+- Task picked: D3 — Send a message (normal).
+- Result: success
+- Tests: skipped (report/tracker-only diff; pre-existing harness failures orthogonal — per guardrails)
+- Lint: pass (No issues found)
+- Sentinel: skipped
+- Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md (+screenshot), .homer/tracker.md
+- Commit: pending
+- Notes: Marionette-drove a real send in the D2 local-first chat on RF8R11D6J9T: first POST hit the 30s client deadline (rollback+retry UX worked perfectly — logged Issue #7 minor), retry post-ok in 18.9s, agent replied "Done. I created HELLO_GOCODE.md..." with the exact file content — real change + real agent turn rendered. D3 Expected fully met.
