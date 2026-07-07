@@ -146,3 +146,13 @@
 - Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md (+screenshot), .homer/tracker.md
 - Commit: pending
 - Notes: Marionette-drove a real send in the D2 local-first chat on RF8R11D6J9T: first POST hit the 30s client deadline (rollback+retry UX worked perfectly — logged Issue #7 minor), retry post-ok in 18.9s, agent replied "Done. I created HELLO_GOCODE.md..." with the exact file content — real change + real agent turn rendered. D3 Expected fully met.
+
+### iter-035 @ 2026-07-07 21:15
+- Task picked: D4 — Hold-to-Autopilot send.
+- Result: failed
+- Tests: n/a (no code changed; E2E gate failed first)
+- Lint: n/a
+- Sentinel: skipped
+- Files changed: .homer/guardrails.md, .homer/journal.md only
+- Commit: homer(iter-035) lesson-only
+- Notes: Long-press on composer-autopilot-long-press (600ms, 1000ms marionette; 900ms adb hold) never triggered _startAutopilot on RF8R11D6J9T — composer text persisted, no roof banner/pill, no synthesize call. canSend was true (send onPressed non-null). Suspect IconButton InkWell winning the gesture arena over the wrapping GestureDetector onLongPress, or harness long-press not recognized. Lesson recorded: next iter isolate via /autopilot slash cmd and + sheet entry. Also observed pre-existing defunct-element exception spam from ChatEventsController._pollOnce (disposed screen keeps polling).
