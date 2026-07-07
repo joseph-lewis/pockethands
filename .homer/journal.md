@@ -218,3 +218,11 @@
 - Gates: pending_messages_test.dart + pending_queue_test.dart → all green (50+ tests); flutter analyze on changed file → No issues.
 - Report: added D5 row + Issue #8 to docs/test-reports/e2e-2026-07-07/REPORT.md; summary → 9 screens/9 pass, 8 bugs (4 resolved), 3 fixes shipped.
 - Result: passed
+
+## iter-060 — 2026-07-07 23:32 UTC
+- Task: D8 — Model badge swap (ChatScreen AppBar badge → bottom sheet picker → switch model → badge updates)
+- Did: Connected Marionette to RF8R11D6J9T (ws://127.0.0.1:59313/dk6TroK2aTY=/ws). Opened chat aa732e18... from Home. Tapped model badge (chat-model-badge, an ActionChip). Bottom sheet "Switch model" opened with unified-model-picker key, grouped by provider (Cloud, per-lane sections). Model entries (model-entry-server-*) show display name + full model ID + lane badge with colored pill. Tapped opus → toast "Switched to opus" → dialog closed → back to chat with badge reflecting new selection. Badge positioned between branch chip and Git bar.
+- Observed: Model switching works correctly — badge opens picker, picker lists models with lane badges, selection updates active model + badge, UI responsive. No crash/red-screen.
+- Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md (added D8 row, updated summary to 11 screens), .homer/tracker.md (checked D8)
+- Gates: pending_messages_test.dart + pending_queue_test.dart → all green (50 tests); flutter analyze → No issues.
+- Result: passed

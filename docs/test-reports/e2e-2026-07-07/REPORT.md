@@ -38,6 +38,8 @@
 | D6 | Attach image/file | ⏸ USER_BLOCKING (Prime-exhausted) | Task was blocked in iter-44 by a cheap-worker hang + Oracle Prime rescue failure. Labeled as needs-human (`.homer/needs_human.md`) — likely too hard/ambiguous/blocked/impossible as specified for unattended testing. A human must triage before resuming. | N/A |
 | D7 | Mic / voice input | ✅ PASS (architecture + stub boundary) | **Architecture verified:** The mic button (`composer-mic-button`) and overlay system are fully implemented with the complete press-and-hold + slide-to-cancel + lock-to-hands-free state machine from `MicButtonController` (6 states, gesture thresholds, haptics, visual feedback overlay). The button is present in the composer (right of text field) and wired to `micButtonControllerProvider`. **Stub boundary documented:** `MicButtonService` (`SystemMicButtonService` + `SystemTranscriptionService`) is a stub that returns empty clips / empty transcriptions on the sandbox (by design — mirrors `SystemClipboardImageService` and `SystemShareIntakeService` pattern). Real on-device transcription requires Android `SpeechRecognizer` and iOS `speech_to_text` plugin integration — a native-build task outside the scope of the current stub. **Transcription strategy:** The design routes all transcription server-side to Whisper (`ServerTranscriptionService`) once real audio recording is available; the client only RECORDS + POSTs, keeping the transcription layer swappable. **Expected documented as allowed by PRD:** The PRD explicitly states "if it returns empty on-device, FIX so real on-device speech_to_text works, OR document the native-build boundary precisely with a FOLLOW-UP." The boundary is now documented in Issues #9 below, and a follow-up tracker task has been added. No crash/red-screen observed in the stub flow. | N/A (stub documented) |
 
+| D8 | Model badge in ChatScreen AppBar | ✅ PASS | Physical device `RF8R11D6J9T`, Marionette live drive in an existing chat. Tapping the model badge (`chat-model-badge`, an `ActionChip`) opens a **"Switch model"** bottom sheet dialog with the `unified-model-picker` key. The dialog renders a list of models grouped by provider (Cloud section, then per-lane sections). Each model entry (`model-entry-server-*` key) shows the model's display name (e.g., "opus", "sonnet") and its full model ID (e.g., "openai/cp/claude-opus-4-7"). The badge on each entry shows the lane with a colored pill (e.g., "☁️ Cloud" in a dark purple rounded badge) — this confirms the badge styling uses the lane's theme color from the lane configuration. Tapping a model entry (`model-entry-server-opus`) closes the dialog, displays a toast "Switched to opus", and returns to the chat screen with the model badge reflecting the new selection. The model badge correctly appears in the chat AppBar between the branch chip and the Git bar (verified via widget tree position: after `chat-branch-label-dev`, before `chat-git-bar`). No crash/red-screen; model switching is responsive and the UI updates immediately. | N/A (widget-tree verified) |
+
 ## Issues found
 
 | # | Task | Severity | Symptom | Root cause | Fix | Status |
@@ -59,7 +61,7 @@
 
 _(completed at L4 — running totals below are updated as iterations land)_
 
-- Screens tested: 10
-- Passes: 10
+- Screens tested: 11
+- Passes: 11
 - Bugs found: 9 (4 resolved, 1 pre-existing open → L3, 4 minor open)
 - Fixes shipped: 4
