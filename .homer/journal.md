@@ -66,3 +66,13 @@
 - Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md, screenshots/B2-linked-providers-gitlab-linked.png
 - Commit: bc1d6519
 - Notes: Physical device RF8R11D6J9T: Linked Providers shows GitLab `jlewi142` linked (2026-05-28) + Refresh re-fetch OK → GitLab JWT/link pipeline green. Fresh-link leg deferred to human script (interactive GitLab login wall, same class as B1). Gotcha: device sat on NotificationShade — taps no-op'd until KEYCODE_WAKEUP+MENU restored app focus.
+
+### iter-008 @ 2026-07-07 17:52
+- Task picked: B3 — Onboarding default-model pick + completion.
+- Result: success
+- Tests: pass (scoped: default_model_step_test.dart 6/6 green; full suite pre-existing harness failures orthogonal — see guardrails)
+- Lint: pass (No issues found)
+- Sentinel: skipped
+- Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md, docs/test-reports/e2e-2026-07-07/screenshots/B3-relaunch-lands-home.png
+- Commit: pending
+- Notes: Verified onboarding-complete flag persisted (flutter.onboarding_completed=true), cold relaunch lands on Home (Marionette-confirmed shell, no wizard re-show). Negative probe (flag deleted) confirmed signed-in users still route Home by design; flag restored. Fresh wizard walk deferred to human OAuth checklist (same credential wall as B1/B2).
