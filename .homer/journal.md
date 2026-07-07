@@ -116,3 +116,13 @@
 - Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md, screenshots (5), .homer/tracker.md
 - Commit: pending
 - Notes: Marionette-drove Home body on RF8R11D6J9T — greeting card w/ real counts (134 projects), Ralph strip correctly absent (no running loop; presence covered by D4), search "pocket" filtered chats+projects live, clear restored, New chat opened picker (New Project tile + provider-badged repo list), back popped clean. scroll_to Marionette flake worked around with coordinate swipes.
+
+### iter-032 @ 2026-07-07 20:50
+- Task picked: D1 — New chat under a repo.
+- Result: success
+- Tests: skipped (docs-only diff: REPORT.md + screenshot + tracker; no lib/ changes — E2E drive was the gate per self-review rule)
+- Lint: pass (flutter analyze — No issues found)
+- Sentinel: skipped
+- Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md, screenshots/D1-chat-open-branch-chip-ready.png
+- Commit: pending
+- Notes: Live E2E via Marionette on RF8R11D6J9T: New chat → picked joseph-lewis/homer-skill → ChatScreen, warmup pill → SSE READY in 22.2s (full status ladder logged), branch chip mounted. Cosmetic Issue #5: branch sheet free-text fallback when repo identity not yet resolved (by-design guard in chat_branch_chip.dart).
