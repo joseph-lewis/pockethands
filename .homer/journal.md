@@ -203,3 +203,10 @@
 - Files changed: .homer/guardrails.md, .homer/journal.md only
 - Commit: homer(iter-039) lesson-only
 - Notes: Primed agent busy with "sleep 90" prompt, then sent "Queued message ONE" while running. Message posted (optimistic aa732e18-...-2 → real event-3ed9416c) but pending bar (chat-pending-banner-toggle) never appeared in 3 element dumps — either send-message path was taken (agentStatus not 'running' client-side yet) or the queue reconciled before observation. Composer retained the text after the successful busy-send (enabled=false during send, then enabled=true with text intact) — suspected enqueue-OK path not clearing TextEditingController; needs on-screen repro next iter. Ran out of rounds before edit/delete/reorder. Next iter: sleep 300 primer + rapid multi-enqueue per new guardrail.
+
+## iter-040 — 2026-07-07 22:15 UTC
+- Task: D5 — Pending-message queue (E2E on RF8R11D6J9T via marionette, VM ws://127.0.0.1:50685/1lfVv7ADcY8=/ws)
+- Did: sent "Run sleep 300 …" turn (echoed as event-6377f6ee, agent showed "Working on it…"); 25s later sent "Queued message TWO — reply Q2 ack."
+- Observed: TWO rendered as a normal server event bubble (event-9e1d2f52), NO chat-pending-bar/chips appeared. Either agentStatus wasn't `running` client-side at routing time or pending reconciled instantly to an event. Edit/delete/reorder NOT tested — ran out of rounds (35/40).
+- No code changes; working tree clean. Box NOT checked.
+- Result: failed (incomplete verification — carry over to next iter with lesson above)
