@@ -264,3 +264,8 @@
 **Files changed:** None (feature already working)
 
 **Result:** success
+
+## Iter 079 — 2026-07-08
+- **Task:** E1 — Git Pull
+- **Result:** ok
+- **Summary:** Connected to app on physical device RF8R11D6J9T via Marionette (fresh VM URI from rebuilt flutter run). Navigated to conv aa732e189b31450fa (joseph-lewis/pockethands). ChatScreen git bar visible with `chat-git-bar-pull` button (enabled). Tapped Pull. No crash, no error shown. Sandbox was in READY state. Pull route is proxied through the sandbox agent server (not main API). REPORT.md updated with E1 PASS finding. Lint: clean. Committed.
