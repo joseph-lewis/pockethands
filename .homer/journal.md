@@ -36,3 +36,13 @@
 - Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md, .homer/tracker.md
 - Commit: pending
 - Notes: REPORT.md skeleton with Screens + Issues tables, seeded with A1 findings; screenshots/ dir already existed from iter-002.
+
+### iter-004 @ 2026-07-07 16:03
+- Task picked: B1 — GitHub OAuth sign-in.
+- Result: question_raised
+- Tests: skipped
+- Lint: skipped
+- Sentinel: skipped
+- Files changed: .homer/guardrails.md (lesson), .homer/questions/pending/Q-2026-07-07T06-02-09Z.md
+- Commit: pending
+- Notes: Server oh.jeltechsolutions.com is 502 — Docker Desktop WSL2 engine wedged on Windows host; openhands-app crash-looping on missing docker.sock. Human-only fix (restart Docker Desktop / wsl --shutdown has blast radius on prod sandboxes+Autopilot loops). All remaining B–L tasks transitively blocked; no independent runnable task. Raised user_blocking question.
