@@ -212,3 +212,9 @@ Added 2026-06-10 after the marionette "works once, fails to reconnect" bug. Root
 - On-device emulator live-drive of the busy-window is timing-fragile (agent turn
   resolves before a 2nd send stages) — treat the widget suites as authoritative for D5,
   not a Marionette busy-window capture.
+
+### [2026-07-08 01:45] E2 Git Push — setup burned the iter budget; resume from mid-state next time
+- **Trigger:** E2 — tap Push after a real sandbox commit (conversation aa732e189b31450fa0411664e7406c9f).
+- **Failure:** Ran out of rounds before verifying the pushed ref. State reached: agent replied "E2 COMMIT DONE" (local commit exists in sandbox, HELLO_GOCODE.md), Push button (key `chat-git-bar-push`) WAS tapped, but `git ls-remote https://github.com/joseph-lewis/pockethands.git refs/heads/dev` still returned empty ~60s later. Chat branch chip shows `dev`; remote had NO dev branch beforehand.
+- **Root cause:** Long conversation-agent round-trips (90s+ each) + one lost send (first composer-send tap didn't fire; message stayed in composer — re-tap worked). Also `flutter run` had to be relaunched (fresh VM URI ws://127.0.0.1:60834/1mdOy2wsIIE=/ws, likely stale now).
+- **Rule going forward:** For E2, do NOT redo the commit step — the sandbox commit already exists. Next iter: relaunch/connect Marionette, open chat aa732e18…, tap `chat-git-bar-push`, watch for a push result snackbar AND poll `git ls-remote … refs/heads/dev` for up to 3 min (server push may be slow or may target a different ref — check the GitBar/snackbar text for the actual branch). After tapping send, ALWAYS re-read the composer to confirm the text actually left the field.

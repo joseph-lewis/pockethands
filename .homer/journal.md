@@ -269,3 +269,11 @@
 - **Task:** E1 — Git Pull
 - **Result:** ok
 - **Summary:** Connected to app on physical device RF8R11D6J9T via Marionette (fresh VM URI from rebuilt flutter run). Navigated to conv aa732e189b31450fa (joseph-lewis/pockethands). ChatScreen git bar visible with `chat-git-bar-pull` button (enabled). Tapped Pull. No crash, no error shown. Sandbox was in READY state. Pull route is proxied through the sandbox agent server (not main API). REPORT.md updated with E1 PASS finding. Lint: clean. Committed.
+
+### iter-080 @ 2026-07-08
+- Task: E2 — Git Push (make a real change in a chat, tap Push, verify POST /git/push lands on GitHub)
+- Result: failed
+- Tests: skipped (no code changes)
+- Lint: skipped (no code changes)
+- Files changed: .homer bookkeeping only
+- Notes: Relaunched flutter run on RF8R11D6J9T, Marionette-connected. Sent commit instruction to conversation aa732e18…; agent replied "E2 COMMIT DONE" (HELLO_GOCODE.md committed in sandbox, commit msg "e2: push test iter-080", NOT pushed). Tapped chat-git-bar-push. git ls-remote refs/heads/dev still empty ~60s after tap — could not confirm push landed before round cap. First composer-send tap silently no-oped (text stayed in field); second tap sent. Next iter should resume at the push-verify step per guardrail lesson.
