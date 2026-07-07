@@ -290,3 +290,11 @@
 **Task:** E2 — Git Push (real change + tap Push, verify commit on remote).
 **What happened:** Reused iter-080 state: local commit "e2: push test iter-080" already existed (agent replied E2 COMMIT DONE). Connected Marionette (ws://127.0.0.1:60834), tapped `chat-git-bar-push`. Polled GitHub for 60+s: `repos/joseph-lewis/pockethands/branches/dev` → 404 (branch never created/pushed). No push/GitOp/snackbar evidence in the flutter log. Push did not verifiably land.
 **Result:** failed (guardrail — E2E expectation not met; box NOT checked). Lesson appended to guardrails.md.
+
+### iter-082 (Oracle Prime rescue) @ 2026-07-08
+- Task: E2 — Git Push (verify POST /git/push lands commit on GitHub remote)
+- Result: question_raised (user_blocking)
+- Tests: skipped (no code changes — E2E infra task)
+- Lint: skipped (no code changes)
+- Files changed: .homer/guardrails.md (durable lesson) + .homer/questions/pending/Q-20260707T160101Z.md
+- Notes: Oracle Prime rescue of 3× cheap-worker failure. Connected Marionette (ws://127.0.0.1:60834), conv joseph-lewis/pockethands branch dev, local commit "e2: push test iter-080" present, push button ENABLED. Tapped chat-git-bar-push → 20s later GitHub branches/dev still HTTP 404. 4th consecutive deterministic fail with zero snackbar / zero busy-state / zero log line. Diagnosis: Flutter client code is provably correct (GitOpsApi.push throws GitOpException → _push shows SnackBar on any non-2xx); silence + 404 means the request never reaches a server that actually pushes to GitHub. Root blocker = server-side /git/push overlay deployment AND/OR sandbox git-remote push credentials — external WSL infra Homer's worktree cannot deploy or verify. NOT a client-code task; re-tapping Push cannot fix it. Raised user_blocking Q for a human to verify deployed route + sandbox creds. Recorded guardrail so cheap worker stops re-spiraling on Push taps.
