@@ -277,3 +277,11 @@
 - Lint: skipped (no code changes)
 - Files changed: .homer bookkeeping only
 - Notes: Relaunched flutter run on RF8R11D6J9T, Marionette-connected. Sent commit instruction to conversation aa732e18…; agent replied "E2 COMMIT DONE" (HELLO_GOCODE.md committed in sandbox, commit msg "e2: push test iter-080", NOT pushed). Tapped chat-git-bar-push. git ls-remote refs/heads/dev still empty ~60s after tap — could not confirm push landed before round cap. First composer-send tap silently no-oped (text stayed in field); second tap sent. Next iter should resume at the push-verify step per guardrail lesson.
+
+### iter-081 @ 2026-07-08
+- Task: E2 — Git Push (verify POST /git/push lands commit on GitHub remote)
+- Result: failed
+- Tests: skipped (no code changes)
+- Lint: skipped (no code changes)
+- Files changed: .homer bookkeeping + iter-081 screenshots only
+- Notes: Reused live flutter run (PID 44291, RF8R11D6J9T, ws://127.0.0.1:60834). Marionette-connected to conv aa732e18 which already holds local commit "e2: push test iter-080" (from iter-080). Tapped chat-git-bar-push TWICE (once cold, once with logcat cleared). Evidence: (1) git ls-remote refs/heads/dev empty across 6×15s polls; (2) GitHub API commit search for "e2: push test iter-080" → 0 results; (3) zero flutter log lines from either tap; (4) no SnackBar/error in UI; (5) GitBar stayed enabled (no busy state) — the push call is silently no-oping. Hypothesis recorded in guardrails: server git-ops overlay (/git/push route) not in live image, client swallows the 404 like Issue #6 local-init. Screenshots: .homer/iterations/iter-081/e2-after-push-tap.png, e2-push-tap2.png. Second consecutive E2 fail — oracle escalation expected.
