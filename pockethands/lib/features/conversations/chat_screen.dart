@@ -4514,12 +4514,7 @@ class _ComposerState extends ConsumerState<Composer> {
                           onRunAutopilot: state.canSend
                               ? () => unawaited(_startAutopilot())
                               : null,
-                          child: IconButton(
-                            key: const ValueKey('composer-send-button'),
-                            tooltip: 'Send (hold to run on Autopilot)',
-                            icon: const Icon(Icons.send),
-                            onPressed: state.canSend ? _send : null,
-                          ),
+                          onSend: state.canSend ? _send : null,
                         ),
                 ),
               ],

@@ -19,7 +19,7 @@
 - [x] **D1 — New chat under a repo.** From the New Chat picker, pick a GitHub repo → branch picker → land in ChatScreen; sandbox warms in background. **Expected:** chat opens, branch chip shows the picked branch, sandbox reaches READY.
 - [x] **D2 — Local-first "New Project".** Pick "New Project" → straight to ChatScreen; sandbox `git init`s on warmup. **Expected:** local project usable, push-provider drawer available for later publish.
 - [x] **D3 — Send a message (normal).** Type + tap Send while idle. **Expected:** message posts via `/send-message`, agent responds, turn renders. **This must actually make a change / get a real agent response.**
-- [ ] **D4 — Hold-to-Autopilot send.** Long-press Send. **Expected:** starts a Ralph/Autopilot loop on a `ralph/*` branch; Autopilot pill + roof banner appear.
+- [x] **D4 — Hold-to-Autopilot send.** Long-press Send. **Expected:** starts a Ralph/Autopilot loop on a `ralph/*` branch; Autopilot pill + roof banner appear.
 - [ ] **D5 — Pending-message queue.** Send while agent is `running` → queues (max 10); edit/delete/reorder a queued message. **Expected:** queue bar behaves, flushes when idle.
 - [ ] **D6 — Attach image/file.** Camera / library / file / paste-from-clipboard sheet. **Expected:** attachment attaches + uploads (emulator: use library/file/paste; note camera limitation if any).
 - [ ] **D7 — Mic / voice input.** Hold the composer mic button. **Expected:** records → transcribes → inserts text (NOTE: `mic_button_service.dart` is a stub on the sandbox — if it returns empty on-device, FIX so real on-device speech_to_text works, or document the native-build boundary precisely with a FOLLOW-UP).
