@@ -193,3 +193,13 @@
 - Files changed: .homer/guardrails.md, .homer/journal.md only
 - Commit: homer(iter-038) lesson-only
 - Notes: Reused D3 chat → send failed (Sandbox not found — idle TTL reaped), Restart-and-continue failed ("no repo for 2494e18f… — cannot restart"). Created a FRESH chat on joseph-lewis/pockethands and sent "run sleep 90" task, but sandbox boot + queue exercise couldn't fit in remaining round budget. Next iter: open the newest pockethands chat from recents (may already be running) and drive the queue immediately.
+
+### iter-039 @ 2026-07-07 22:03
+- Task picked: D5 — Pending-message queue.
+- Result: failed
+- Tests: n/a (no code changes)
+- Lint: n/a (no code changes)
+- Sentinel: skipped
+- Files changed: .homer/guardrails.md, .homer/journal.md only
+- Commit: homer(iter-039) lesson-only
+- Notes: Primed agent busy with "sleep 90" prompt, then sent "Queued message ONE" while running. Message posted (optimistic aa732e18-...-2 → real event-3ed9416c) but pending bar (chat-pending-banner-toggle) never appeared in 3 element dumps — either send-message path was taken (agentStatus not 'running' client-side yet) or the queue reconciled before observation. Composer retained the text after the successful busy-send (enabled=false during send, then enabled=true with text intact) — suspected enqueue-OK path not clearing TextEditingController; needs on-screen repro next iter. Ran out of rounds before edit/delete/reorder. Next iter: sleep 300 primer + rapid multi-enqueue per new guardrail.
