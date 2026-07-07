@@ -25,6 +25,8 @@
 
 | C1 | Bottom nav tabs (Home / Projects / Autopilot / Settings) | ✅ PASS | Physical device `RF8R11D6J9T`, Marionette coordinate taps on the 4 `NavigationBar` (`home-nav-bar`, y=705–785) tab GestureDetectors (x-bands 0-90/90-180/180-270/270-360). **Projects** tab → Projects screen renders (provider FilterChips `provider-filter-all`/`-github`/`-gitlab` + project list). **Autopilot** tab → Autopilot screen renders (screenshot verified). **Settings** tab → Settings hub renders (`settingsHubSingleColumn` ListView: GoCode Notify, Linked Providers, Log out, My MCP servers, LLM Profiles, On-device models, Project defaults). **Home** tab → Home shell restored (greeting card, search, nav). The `home-nav-bar` stayed mounted & visible on every tab — the `IndexedStack` shell in `lib/app.dart` keeps all four tab subtrees alive (state/scroll preserved by construction; `StatefulShellRoute.indexedStack`). Re-tap of the active tab is a no-op (no rebuild/route change observed). Detail routes push OVER the shell (`parentNavigatorKey` root) so the nav bar is hidden on pushed details — verified by code path in `app.dart`. No crashes, no red-screens. | (widget-tree verified; Autopilot screenshot captured in-session) |
 
+| C2 | Home AppBar chrome (status pill / wordmark / Notify chip / gear / avatar) | ✅ PASS | Physical device `RF8R11D6J9T`, Marionette + screenshot pixel probes at the compact pill's center (logical ≈26,57). **Status pill tri-state proven against real reachability:** baseline online → **green** RGB(76,175,80); `cmd connectivity airplane-mode enable` → **red/error** RGB(255,180,171) within ~35 s; airplane-mode off → transitional **amber** "Checking…" RGB(255,193,7) while the 30 s probe re-runs (`kServerPillProbeInterval`) → settles back to **green**. Full green→red→amber→green cycle captured. **GoCode wordmark:** `GoCodeWordmark` image asset (`assets/brand/gocode_wordmark.png`, present, 130 KB) renders as the AppBar title (screenshot crop). **Notify chip:** visible (account has ≥1 connected agent); tap (`notify-home-chip`) → Notify settings screen (`notify-settings-list`, "Connected to GoCode" health card) ✅; self-hide-at-0-agents is the same `connectedAgentCountProvider` gate code-verified in `notify_home_affordance.dart` (collapses to zero-size on 0/loading/error). **Settings gear:** tap → SettingsHub pushed (`settingsHubSingleColumn`) ✅, back returns Home. **Avatar:** renders the GitHub avatar image (pixel probe at ≈331,57 shows photo pixels, not flat initials disc); `ActiveAccountAvatar` falls back to initials via `onForegroundImageError` + initials child (code-verified). Note: the avatar is intentionally non-interactive (`Semantics(button:false)`, no tap handler) — it's an identity indicator, not a nav target. One flake: a text-matched Marionette tap on "Settings" errored (`Server error`) — coordinate tap on the gear (≈288,57) worked; ambiguity of text-matching an icon tooltip, not an app bug. | `screenshots/C2-home-appbar.png`, `screenshots/C2-appbar-crop.png`, `screenshots/C2-appbar-offline.png`, `screenshots/C2-appbar-online-green.png` |
+
 ## Issues found
 
 | # | Task | Severity | Symptom | Root cause | Fix | Status |
@@ -38,7 +40,7 @@
 
 _(completed at L4 — running totals below are updated as iterations land)_
 
-- Screens tested: 5
-- Passes: 5
+- Screens tested: 6
+- Passes: 6
 - Bugs found: 4 (3 resolved, 1 pre-existing open → L3)
 - Fixes shipped: 2

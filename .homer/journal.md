@@ -96,3 +96,13 @@
 - Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md, .homer/guardrails.md, .homer/tracker.md
 - Commit: pending
 - Notes: Marionette-drove all 4 nav tabs on RF8R11D6J9T — Projects/Autopilot/Settings/Home all render, home-nav-bar persists (IndexedStack shell in app.dart), re-tap no-op, detail routes push over shell. Prime broke a flutter-relaunch spiral (device sleep → lost connection); lesson recorded in guardrails.
+
+### iter-030 @ 2026-07-07 20:45
+- Task picked: C2 — Home AppBar chrome.
+- Result: success
+- Tests: skipped (report/tracker-only diff; no Dart code changed — ~65 pre-existing harness failures on clean HEAD per guardrails, deferred to L3)
+- Lint: pass (flutter analyze: No issues found)
+- Sentinel: skipped
+- Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md, screenshots (4), .homer/tracker.md
+- Commit: pending
+- Notes: All 5 AppBar elements verified live on RF8R11D6J9T. Status pill tri-state proven with airplane-mode toggle: green(76,175,80) → red(255,180,171) offline → amber(255,193,7) "Checking…" on recovery → green. Wordmark asset renders; Notify chip → Notify settings; gear → SettingsHub; avatar shows GitHub image (initials fallback code-verified, intentionally non-tappable). Marionette text-match tap on "Settings" tooltip flaked once (Server error) — coordinate tap worked; not an app bug.
