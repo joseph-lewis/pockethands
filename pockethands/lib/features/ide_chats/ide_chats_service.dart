@@ -41,6 +41,14 @@ class IdeChatMessage {
         content: (json['content'] as String?) ?? '',
         ts: json['ts'] as String?,
       );
+
+  /// Round-trips through [fromJson] — used to persist the transcript in the
+  /// on-device [IdeChatCache] (D4.1 offline / instant-resume).
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'role': role,
+        'content': content,
+        if (ts != null) 'ts': ts,
+      };
 }
 
 /// A summary row in the IDE-chats list.
@@ -162,6 +170,26 @@ class IdeChatDetail {
       synced: json['synced'] as bool?,
     );
   }
+
+  /// Round-trips through [fromJson] (same snake_case wire keys the server uses)
+  /// — used to persist the full transcript in the on-device [IdeChatCache] so a
+  /// previously-opened IDE chat previews instantly and works OFFLINE (D4.1).
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'external_chat_id': externalChatId,
+        'source': source,
+        'status': status,
+        'messages': [for (final m in messages) m.toJson()],
+        if (project != null) 'project': project,
+        if (title != null) 'title': title,
+        if (workspacePath != null) 'workspace_path': workspacePath,
+        if (updatedAt != null) 'updated_at': updatedAt!.toIso8601String(),
+        'autopilot': autopilot,
+        if (repoKey != null) 'repo_key': repoKey,
+        if (repoLabel != null) 'repo_label': repoLabel,
+        if (gitProvider != null) 'git_provider': gitProvider,
+        if (branch != null) 'branch': branch,
+        if (synced != null) 'synced': synced,
+      };
 }
 
 /// Result of a list call.

@@ -435,6 +435,72 @@ class MicButtonController extends StateNotifier<MicButtonState> {
     _startTicker();
   }
 
+  /// Tap-to-toggle entry point (PRD §7.4 "tap to start / tap to
+  /// stop", Wispr-style). A quick tap on the mic button routes
+  /// here instead of [onPressStart] so users who tap rather than
+  /// press-and-hold still get voice input. Semantics:
+  ///
+  ///   idle            → request permission, start recorder, and
+  ///                     jump straight to [MicState.lockedHandsFree]
+  ///                     so the overlay shows tappable Stop / Cancel
+  ///                     buttons (a tap can't hold, so hands-free is
+  ///                     the only coherent target state).
+  ///   recording /     → stop + transcribe + append (a second tap
+  ///   cancelArmed /     ends the take, mirroring tap-to-stop).
+  ///   lockedHandsFree
+  ///   transcribing    → ignored (a take is already finishing).
+  ///
+  /// Reuses the exact start / stop / transcribe internals as the
+  /// press-and-hold path so there is one recording lifecycle, not
+  /// two — the only difference is the resting phase + which haptic
+  /// fires.
+  Future<void> onToggleTap() async {
+    if (_disposed) return;
+    final phase = state.phase;
+    if (phase == MicState.transcribing) return;
+    if (phase == MicState.recording ||
+        phase == MicState.cancelArmed ||
+        phase == MicState.lockedHandsFree) {
+      // Second tap → finish the take.
+      await _stopAndTranscribe();
+      return;
+    }
+    // First tap → start. Mirror onPressStart's gate + start guards.
+    final granted = await _gate.request();
+    if (_disposed) return;
+    if (!granted) {
+      state = state.copyWith(permissionDenied: true);
+      _emit(const MicEffectPermissionDenied());
+      return;
+    }
+    try {
+      await _recorder.start();
+    } on MicButtonException catch (e) {
+      if (_disposed) return;
+      state = state.copyWith(lastError: e.message);
+      _emit(MicEffectError(e.message));
+      return;
+    } catch (e) {
+      if (_disposed) return;
+      state = state.copyWith(lastError: e.toString());
+      _emit(MicEffectError(e.toString()));
+      return;
+    }
+    if (_disposed) {
+      unawaited(_recorder.cancel());
+      return;
+    }
+    _startedAtMs = _clock.nowMs();
+    // Tap mode rests in lockedHandsFree (no finger held) so the
+    // overlay surfaces explicit Stop / Cancel tap targets.
+    state = const MicButtonState(
+      phase: MicState.lockedHandsFree,
+      elapsedMs: 0,
+    );
+    _haptics.recordStart();
+    _startTicker();
+  }
+
   /// Update the drag delta. Drives the cancel/lock threshold
   /// transitions. No effect when not currently in `recording` or
   /// `cancelArmed` (e.g. fired late after a lock).
@@ -637,7 +703,7 @@ final micButtonControllerProvider = AutoDisposeStateNotifierProvider.family<
     MicButtonController, MicButtonState, String>((ref, conversationId) {
   return MicButtonController(
     recorder: ref.watch(micButtonServiceProvider),
-    transcriber: ref.watch(transcriptionServiceProvider),
+    transcriber: ref.watch(transcriptionServiceProvider(conversationId)),
     gate: ref.watch(micPermissionGateProvider),
   );
 });

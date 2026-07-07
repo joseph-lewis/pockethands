@@ -247,6 +247,44 @@ class CommitMessageSettings {
       );
 }
 
+/// Branded native desktop-notification prefs (GOCODE_NOTIFY_DESKTOP PRD §3).
+/// ON by default — installing the CLI opts the computer into local banners,
+/// controlled by the SAME server-synced blob as the phone push so a toggle here
+/// flips the computer banner too. `enabled == false` silences the local banner
+/// without touching the phone push.
+class DesktopSettings {
+  const DesktopSettings({
+    this.enabled = true,
+    this.sound = true,
+  });
+
+  final bool enabled;
+  final bool sound;
+
+  factory DesktopSettings.fromJson(Object? json) {
+    final m = json is Map ? json : const <String, dynamic>{};
+    const d = DesktopSettings();
+    return DesktopSettings(
+      enabled: _asBool(m['enabled'], d.enabled),
+      sound: _asBool(m['sound'], d.sound),
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'enabled': enabled,
+        'sound': sound,
+      };
+
+  DesktopSettings copyWith({
+    bool? enabled,
+    bool? sound,
+  }) =>
+      DesktopSettings(
+        enabled: enabled ?? this.enabled,
+        sound: sound ?? this.sound,
+      );
+}
+
 /// The full Notify settings blob (PRD §3.4). Parsing is forgiving so that an
 /// unknown server shape degrades to defaults rather than crashing.
 class NotifySettings {
@@ -257,6 +295,7 @@ class NotifySettings {
     this.quietHours = const QuietHours(),
     this.autoPush = const AutoPushSettings(),
     this.commitMessage = const CommitMessageSettings(),
+    this.desktop = const DesktopSettings(),
   });
 
   final int version;
@@ -267,6 +306,7 @@ class NotifySettings {
   final QuietHours quietHours;
   final AutoPushSettings autoPush;
   final CommitMessageSettings commitMessage;
+  final DesktopSettings desktop;
 
   /// Conservative defaults — identical to the server/CLI fresh blob (§3.4).
   factory NotifySettings.defaults() => const NotifySettings();
@@ -282,6 +322,7 @@ class NotifySettings {
       quietHours: QuietHours.fromJson(m['quiet_hours']),
       autoPush: AutoPushSettings.fromJson(m['auto_push']),
       commitMessage: CommitMessageSettings.fromJson(m['commit_message']),
+      desktop: DesktopSettings.fromJson(m['desktop']),
     );
   }
 
@@ -292,6 +333,7 @@ class NotifySettings {
         'quiet_hours': quietHours.toJson(),
         'auto_push': autoPush.toJson(),
         'commit_message': commitMessage.toJson(),
+        'desktop': desktop.toJson(),
       };
 
   NotifySettings copyWith({
@@ -301,6 +343,7 @@ class NotifySettings {
     QuietHours? quietHours,
     AutoPushSettings? autoPush,
     CommitMessageSettings? commitMessage,
+    DesktopSettings? desktop,
   }) =>
       NotifySettings(
         version: version ?? this.version,
@@ -309,6 +352,7 @@ class NotifySettings {
         quietHours: quietHours ?? this.quietHours,
         autoPush: autoPush ?? this.autoPush,
         commitMessage: commitMessage ?? this.commitMessage,
+        desktop: desktop ?? this.desktop,
       );
 }
 

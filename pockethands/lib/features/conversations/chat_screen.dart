@@ -52,7 +52,10 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/cache/cache_scope.dart';
 import '../../core/connectivity/connectivity_controller.dart';
+import '../../core/diagnostics/perf_log.dart';
 import 'package:path_provider/path_provider.dart';
+import '../ide_chats/resume_seed.dart';
+import '../ide_chats/resume_summarizer.dart';
 import '../local_models/chat_routing.dart';
 import '../local_models/local_ask_agent.dart';
 import '../local_models/llama_cpp_inference_engine.dart'
@@ -182,6 +185,34 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
         }
       },
     );
+    // Defunct-listener flood fix (2026-06-18): this provider is `autoDispose`.
+    // When the screen is popped (notably the Continue-in-GoCode handoff, which
+    // pushes a NEW ChatScreen over this one), the watching ConsumerElements go
+    // *defunct synchronously*, but Riverpod DEFERS the provider's `dispose()`
+    // past the current frame. An in-flight 2s poll that resolves inside that
+    // window calls `state = …`, which synchronously notifies the now-defunct
+    // ConsumerElement → `markNeedsBuild` on a defunct element assertion
+    // (the hundreds of identical `_lifecycleState != defunct` crashes in the
+    // logs). `onCancel` fires the INSTANT the last listener detaches — i.e. at
+    // the START of that window, well before the deferred `dispose()` — so
+    // flipping `_paused` here makes [_apply] drop the late batch instead of
+    // notifying a dead element. `onResume` clears it if the provider is
+    // re-listened before disposal (kept-alive re-entry).
+    _ref.onCancel(() {
+      _paused = true;
+      // Stop the wasted work immediately: abort the in-flight fetch and the
+      // pending 2s tick. Both are cheap to re-arm on resume.
+      _inflight?.cancel();
+      _scheduled?.cancel();
+      _scheduled = null;
+    });
+    _ref.onResume(() {
+      if (_disposed) return;
+      _paused = false;
+      // Re-listened before disposal — repaint promptly rather than waiting on a
+      // timer we just cancelled.
+      _pollOnce();
+    });
     // Kick off the first poll immediately — don't make the user wait
     // 2s to see the backlog. Subsequent polls are scheduled by
     // [_scheduleNext].
@@ -195,6 +226,20 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
   Timer? _scheduled;
   ProviderSubscription<ConnectivityStatus>? _connectivitySub;
   bool _disposed = false;
+
+  /// True between the last listener detaching (`onCancel`) and either the
+  /// provider being re-listened (`onResume`) or fully disposed. While paused,
+  /// [_apply] drops poll results instead of writing `state` — writing would
+  /// notify the just-unmounted (defunct) ConsumerElement and crash. See the
+  /// `onCancel`/`onResume` wiring in the constructor for the full rationale.
+  bool _paused = false;
+
+  /// Open response-timing span: started when the agent transitions into
+  /// `running` (first sign the server picked up the turn) and closed when it
+  /// settles back to idle / awaiting-input / error. Measures end-to-end
+  /// "time the agent spent responding" as seen by the client. Null when the
+  /// agent is not currently working.
+  PerfSpan? _responseSpan;
 
   /// Monotonic counter for optimistic-message ids — every add gets a
   /// unique `optimistic-N` so the value-equality check against
@@ -603,7 +648,7 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
     final cached = await _ref
         .read(eventsRepositoryProvider)
         .cached(scope: scope, conversationId: conversationId);
-    if (_disposed || cached.isEmpty) return;
+    if (_disposed || _paused || cached.isEmpty) return;
     // The poll already returned a batch → it owns the (fresher) transcript.
     if (state.events.isNotEmpty) return;
     DateTime? cursor = state.lastCursor;
@@ -636,7 +681,7 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
   Future<void> _hydrateLocal() async {
     final scope = _ref.read(cacheScopeProvider);
     if (scope == null) {
-      if (_disposed) return;
+      if (_disposed || _paused) return;
       state = state.copyWith(bootstrapping: false);
       return;
     }
@@ -662,7 +707,7 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
     final rows = await _ref
         .read(localChatRepositoryProvider)
         .hydrate(scope, conversationId);
-    if (_disposed) return;
+    if (_disposed || _paused) return;
     state = state.copyWith(
       events: <ConversationEvent>[
         for (final e in rows)
@@ -712,7 +757,7 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
   }
 
   Future<void> _pollOnce() async {
-    if (_disposed) return;
+    if (_disposed || _paused) return;
     // T-L6b2: a `local:` conversation never has a server transcript — belt-and-
     // braces guard so a stray caller (e.g. [refresh]) can't fire a 404-looping
     // server fetch for an on-device chat. The constructor already skips the
@@ -748,7 +793,13 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
     // mid-flight). Writing `state` here would notify a now-defunct Consumer
     // Element → `markNeedsBuild` on a defunct element assertion. Re-check so a
     // late batch is dropped instead of crashing the frame.
-    if (_disposed) return;
+    //
+    // `_paused` covers the autoDispose deferred-teardown window: the last
+    // ConsumerElement has unmounted (so notifying it would assert) but Riverpod
+    // hasn't run `dispose()` yet, so `_disposed` is still false. Dropping the
+    // batch here is safe — a re-listen repaints from the merged event list on
+    // the next poll; a dispose makes the batch moot anyway.
+    if (_disposed || _paused) return;
     switch (result) {
       case EventsUnauthorized():
         state = state.copyWith(
@@ -766,6 +817,7 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
       case EventsOk(:final items):
         final merged = _mergeEvents(state.events, items);
         DateTime? cursor = state.lastCursor;
+        final AgentStatus prevStatus = state.agentStatus;
         AgentStatus status = state.agentStatus;
         for (final e in items) {
           final t = e.timestamp;
@@ -824,12 +876,44 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
           agentStatus: status,
           clearError: true,
         );
+        // Response-cycle timing: emit a perf span for how long the agent spent
+        // "running" between user turns — i.e. server response time as observed
+        // by the client poll. idle/awaiting → running opens it; running →
+        // anything-else closes it.
+        _trackResponseTiming(prevStatus, status);
         // T-C6: persist the freshly-merged transcript for offline re-open. Only
         // when this batch actually brought new events (an empty poll is a
         // no-op) and unawaited so the cache write never blocks the chat.
         if (items.isNotEmpty) {
           unawaited(_persistTranscript(merged));
         }
+    }
+  }
+
+  /// Open/close [_responseSpan] on agent-status transitions so each agent
+  /// response cycle gets a `chat.response` timing line. Called from [_apply]
+  /// with the status BEFORE and AFTER applying the latest poll batch.
+  void _trackResponseTiming(AgentStatus prev, AgentStatus next) {
+    if (prev == next) return;
+    final startedWorking =
+        prev != AgentStatus.running && next == AgentStatus.running;
+    final stoppedWorking =
+        prev == AgentStatus.running && next != AgentStatus.running;
+    if (startedWorking) {
+      // Don't leak a prior span if we somehow missed the close edge.
+      _responseSpan?.stop(phase: 'superseded');
+      _responseSpan = PerfLog.start('chat.response', fields: {
+        'conv': _shortConv(conversationId),
+      });
+    } else if (stoppedWorking) {
+      // `error` closes as a failure so a failed agent run is visible in the
+      // [PERF] stream; idle/awaiting-input close as a normal `done`.
+      if (next == AgentStatus.error) {
+        _responseSpan?.fail('agent error', phase: 'error');
+      } else {
+        _responseSpan?.stop(phase: next.name);
+      }
+      _responseSpan = null;
     }
   }
 
@@ -855,7 +939,7 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
   }
 
   void _scheduleNext() {
-    if (_disposed) return;
+    if (_disposed || _paused) return;
     if (state.unauthorized) return; // No point polling — auth is gone.
     // T-C8 FOLLOW-UP: don't arm the 2s timer while offline — the connectivity
     // listener re-kicks [_pollOnce] on the offline→online edge, which re-arms
@@ -870,6 +954,12 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
   @override
   void dispose() {
     _disposed = true;
+    // Close any open response span so a chat torn down mid-agent-run records
+    // that the run was abandoned (visible in [PERF]) rather than leaking.
+    if (_responseSpan != null) {
+      _responseSpan!.stop(phase: 'screen-closed');
+      _responseSpan = null;
+    }
     _scheduled?.cancel();
     _scheduled = null;
     _inflight?.cancel();
@@ -999,6 +1089,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// dependency (the first send still recovers via "Restart & continue").
   Future<void> _maybeWarmExistingChat() async {
     if (!mounted) return;
+    // Local-lane guard (2026-06-20): a chat bound to an on-device model NEVER
+    // touches a server sandbox. Warming one would boot a Docker sandbox the
+    // local lane never uses AND surface the "Warming up your sandbox…" pill on
+    // a chat that runs entirely on-device. Skip warmup for any chat whose
+    // selected profile is local (the badge's default-rebind / reopen-hydrate
+    // both set this before the post-frame warm-on-open runs).
+    final selProfile =
+        ref.read(selectedModelProfileProvider(widget.conversationId));
+    if (selProfile?.kind == ProfileKind.local) {
+      debugPrint('[ChatScreen] warm-on-open: local lane — skipping warmup for '
+          '${widget.conversationId}');
+      return;
+    }
     // D5.2 (offline break-fix): warming spins up a server-side sandbox, which
     // is pointless and noisy when the device has no network path. Skip warmup
     // entirely when offline — recovery-on-send still kicks warmup once the user
@@ -1181,6 +1284,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         }
       });
     }
+
     // PRD §6.4: re-theme the whole chat page to Autopilot's orange brand while a
     // loop is LIVE for this conversation. The Agent⇄Autopilot toggle is gone
     // (Phase 5), so the orange chrome is re-keyed off "is an Autopilot loop
@@ -1360,15 +1464,59 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   Widget _body(BuildContext context, ChatEventsState s, bool loopActive) {
     if (s.unauthorized) return const _ChatUnauthorized();
-    if (s.bootstrapping) return const _ChatLoading();
+    // Continue-in-GoCode resume (2026-06-18): when this chat was promoted from
+    // a read-only IDE transcript, render that transcript as read-only history
+    // bubbles at the TOP — so a resumed chat scrolls back/forth exactly like an
+    // existing conversation, with an empty composer for the next question. The
+    // transcript is NOT re-sent as bubbles; it's display-only here and folded
+    // into the model's context once, on the user's first send (see
+    // [_consumeResumeContext]). The seed survives only until real server events
+    // arrive — once the agent's reply lands the real transcript takes over.
+    final seed = ref.watch(resumeSeedProvider(widget.conversationId));
+    final allSeeded = _seededHistoryEvents(seed);
+    // Paginate: render only the most-recent window of seeded turns so the chat
+    // opens fast and the auto-scroll lands at the bottom reliably (measuring 30
+    // bubbles, not 300). Older turns are revealed by the "Load earlier messages"
+    // header (see [_MessageList.hasMoreSeeded] / [onLoadEarlier]).
+    final hasMoreSeeded = allSeeded.length > _seededVisibleCount;
+    final seededHistory = hasMoreSeeded
+        ? allSeeded.sublist(allSeeded.length - _seededVisibleCount)
+        : allSeeded;
+
+    // INSTANT-OPEN (2026-06-18): the resume seed is already in memory the moment
+    // "Continue in GoCode" is tapped (the preview page had the full transcript).
+    // Do NOT hide it behind the bootstrapping spinner — that spinner waits for
+    // the first server events poll, which for a brand-new conversation does not
+    // return until the sandbox finishes booting/cloning (~20s). When we have
+    // seeded history we paint it immediately and let live events stream in on
+    // top; only fall back to the full-screen loader when there is genuinely
+    // nothing to show yet (no seed AND still bootstrapping).
+    if (s.bootstrapping && seededHistory.isEmpty) {
+      return const _ChatLoading();
+    }
+    // One-time observability for the instant-resume win (Sentinel zp3qn): log
+    // when we paint the seeded transcript BEFORE the first server poll returns,
+    // so we can confirm in production that a resumed chat opens instantly rather
+    // than waiting ~20s for the sandbox-boot poll. Guarded so it fires once.
+    if (s.bootstrapping && seededHistory.isNotEmpty && !_loggedInstantResume) {
+      _loggedInstantResume = true;
+      debugPrint(
+        '[ChatScreen] instant-resume: painted ${seededHistory.length}/'
+        '${allSeeded.length} seeded history bubble(s) for '
+        '${widget.conversationId} before first events poll '
+        '(paginated; skipped the bootstrapping spinner)',
+      );
+    }
     // Combine server events (already-confirmed) with any still-pending
     // optimistic user bubbles (PRD §7.4 tracker "Optimistic UI") —
     // optimistic rows render after the server rows so the user sees
     // their just-sent message at the bottom of the list, just like
     // a real one.
+
     final messages = <ConversationEvent>[
+      ...seededHistory,
       for (final e in s.events)
-        if (e.isRenderableMessage || e.isQuestionRound) e,
+        if (e.isRenderableMessage || e.isQuestionRound) _stripResumeEcho(e),
       for (final e in s.optimistic)
         if (e.isRenderableMessage) e,
     ];
@@ -1384,7 +1532,104 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return _MessageList(
       messages: messages,
       conversationId: widget.conversationId,
+      // Pagination of the imported transcript (resume only): when older seeded
+      // turns are hidden, the list shows a "Load earlier messages" header that
+      // reveals another page. `seededShown` lets the list keep the viewport
+      // stable when a page is prepended (so loading older history doesn't yank
+      // the user away from where they were reading).
+      hasMoreSeeded: hasMoreSeeded,
+      seededShown: seededHistory.length,
+      onLoadEarlier: hasMoreSeeded
+          ? () => setState(() {
+              _seededVisibleCount += _kSeededPageSize;
+            })
+          : null,
     );
+  }
+
+  /// Memoised result of [_seededHistoryEvents]. The resume seed is effectively
+  /// immutable for the life of the screen, but `_body()` runs on EVERY events
+  /// poll (~every 2s) — without this cache we'd re-trim + re-allocate the whole
+  /// transcript into `ConversationEvent`s on each rebuild (Sentinel dwb2m: O(n)
+  /// work in build). We key the cache on the seed instance so it recomputes
+  /// only if the seed identity ever changes, and reuse the same list otherwise.
+  ResumeSeed? _seededHistoryCacheKey;
+  List<ConversationEvent> _seededHistoryCache = const <ConversationEvent>[];
+
+  /// One-shot latch so the instant-resume observability log (see [_body]) fires
+  /// once per screen, not on every poll-driven rebuild.
+  bool _loggedInstantResume = false;
+
+  /// How many of the (tail-most) seeded history bubbles are currently rendered.
+  /// A long imported IDE transcript (Cursor chats can be hundreds of records)
+  /// is paginated so the resumed chat OPENS fast and reliably lands at the
+  /// bottom: we render only the most-recent [_kSeededPageSize] turns first, with
+  /// a "Load earlier messages" header that prepends another page on demand
+  /// (scroll-up-to-load-more). Materialising/laying-out the whole transcript at
+  /// once was the cause of both the slow open AND the "disappears when it scrolls
+  /// down" symptom (the auto-scroll had to measure every tall bubble before it
+  /// could settle). Grows by [_kSeededPageSize] per tap; never shrinks.
+  int _seededVisibleCount = _kSeededInitialPage;
+
+  /// Initial number of seeded tail-messages shown on open (the "last part of the
+  /// chat", where the user left off). Sized so the bottom-anchor settles fast.
+  static const int _kSeededInitialPage = 30;
+
+  /// How many older seeded messages each "Load earlier messages" tap reveals.
+  static const int _kSeededPageSize = 30;
+
+  /// Build read-only display events from a [ResumeSeed] so a resumed
+  /// Continue-in-GoCode chat shows its imported transcript as scrollable
+  /// history bubbles. Returns an empty list when there's no seed. Ids are
+  /// `resume-seed-<i>` so they never collide with real server event ids.
+  /// Memoised per seed instance (see [_seededHistoryCache]) so the O(n)
+  /// materialisation runs once, not on every poll-driven rebuild.
+  List<ConversationEvent> _seededHistoryEvents(ResumeSeed? seed) {
+    if (seed == null || seed.isEmpty) return const <ConversationEvent>[];
+    // Reuse the cached materialisation when the seed instance is unchanged.
+    if (identical(seed, _seededHistoryCacheKey)) return _seededHistoryCache;
+    final out = <ConversationEvent>[];
+    var i = 0;
+    for (final m in seed.messages) {
+      final content = m.content.trim();
+      if (content.isEmpty) continue;
+      out.add(ConversationEvent(
+        id: 'resume-seed-${i++}',
+        kind: ConversationEventKind.message,
+        role: _resumeRole(m.role),
+        text: content,
+      ));
+    }
+    final result = List<ConversationEvent>.unmodifiable(out);
+    _seededHistoryCacheKey = seed;
+    _seededHistoryCache = result;
+    return result;
+  }
+
+  MessageRole _resumeRole(String role) {
+    switch (role) {
+      case 'user':
+        return MessageRole.user;
+      case 'assistant':
+      case 'agent':
+        return MessageRole.assistant;
+      case 'system':
+        return MessageRole.system;
+      default:
+        return MessageRole.unknown;
+    }
+  }
+
+  /// Strip the hidden resume-context block (if any) from a server-echoed user
+  /// message so the bubble shows just what the user typed — not the giant
+  /// transcript we prepended as model context on the first resumed send. No-op
+  /// for every ordinary event (no sentinels present).
+  ConversationEvent _stripResumeEcho(ConversationEvent e) {
+    final t = e.text;
+    if (t == null || !t.contains(kResumeContextOpen)) return e;
+    final stripped = stripResumeContext(t);
+    if (stripped == t) return e;
+    return e.copyWith(text: stripped);
   }
 }
 
@@ -1544,6 +1789,18 @@ final composerControllerProvider =
     >((ref, conversationId) {
       return ComposerController(ref: ref, conversationId: conversationId);
     });
+
+/// Short conversation id for the [PerfLog] send lines.
+String _shortConv(String id) => id.length <= 8 ? id : id.substring(0, 8);
+
+/// Human-readable label for a non-Ok send result, for the [PerfLog] ERROR
+/// field (so failed sends surface in the same timing stream).
+String _sendResultLabel(SendMessageResult result) => switch (result) {
+      SendMessageUnauthorized() => 'unauthorized',
+      SendMessageBusy(:final message) => 'busy: $message',
+      SendMessageError(:final message) => message,
+      SendMessageOk() => 'ok',
+    };
 
 class ComposerController extends StateNotifier<ComposerState> {
   ComposerController({required Ref ref, required this.conversationId})
@@ -1749,7 +2006,13 @@ class ComposerController extends StateNotifier<ComposerState> {
   /// AND we already have [kPendingMessagesLimit] pendings on screen
   /// — the server would 429 anyway and the local cap gives the user
   /// immediate feedback.
-  Future<SendOutcome?> send() async {
+  /// [prefixContext] (Continue-in-GoCode resume, 2026-06-18): hidden context
+  /// prepended to the text actually SENT to the model on the FIRST send of a
+  /// resumed chat (the imported IDE transcript, or a summary of it). It is NOT
+  /// shown in the optimistic user bubble — the user only sees what they typed;
+  /// the transcript is already visible as read-only history above. Null/empty
+  /// for every ordinary send.
+  Future<SendOutcome?> send({String? prefixContext}) async {
     if (_disposed) return null;
     final trimmed = state.text.trim();
     final attachments = state.attachments;
@@ -1769,7 +2032,19 @@ class ComposerController extends StateNotifier<ComposerState> {
     // file the user attached). The order is: file chips first,
     // then a blank line, then the user's typed text. When no text
     // was typed, the file-chip lines stand alone.
-    final outgoingText = composeOutgoingTextWithFiles(trimmed, files);
+    final composed = composeOutgoingTextWithFiles(trimmed, files);
+
+    // The optimistic bubble shows ONLY the user's composed text. The hidden
+    // resume context (if any) is wrapped in zero-width sentinels and prepended
+    // to what we SEND/QUEUE so the model gets the prior transcript as
+    // background — while the chat UI strips the sentinel block from the echoed
+    // event so the bubble the user sees is just their text (the transcript is
+    // already shown as read-only history above).
+    final ctx = prefixContext?.trim();
+    final outgoingText = (ctx != null && ctx.isNotEmpty)
+        ? wrapResumeContextForSend(ctx, composed)
+        : composed;
+    final bubbleText = composed;
 
     final chatNotifier = _ref.read(
       chatEventsControllerProvider(conversationId).notifier,
@@ -1794,9 +2069,19 @@ class ComposerController extends StateNotifier<ComposerState> {
     // is a defensive fall-through.
     final isBusy = chatState.agentStatus == AgentStatus.running;
     if (isBusy && attachments.isEmpty) {
-      return _enqueuePending(outgoingText, chatNotifier, chatState);
+      return _enqueuePending(
+        outgoingText,
+        chatNotifier,
+        chatState,
+        bubbleText: bubbleText,
+      );
     }
-    return _sendImmediate(outgoingText, attachments, chatNotifier);
+    return _sendImmediate(
+      outgoingText,
+      attachments,
+      chatNotifier,
+      bubbleText: bubbleText,
+    );
   }
 
   /// Immediate-send path. Same behaviour the composer has always
@@ -1807,8 +2092,13 @@ class ComposerController extends StateNotifier<ComposerState> {
   Future<SendOutcome?> _sendImmediate(
     String trimmed,
     List<PickedAttachment> attachments,
-    ChatEventsController chatNotifier,
-  ) async {
+    ChatEventsController chatNotifier, {
+    String? bubbleText,
+  }) async {
+    // The optimistic bubble shows what the USER typed ([bubbleText]); the POST
+    // carries [trimmed] (which may have hidden resume context prepended). They
+    // are identical for ordinary sends.
+    final shownText = (bubbleText ?? trimmed);
     // T-C9 offline outbox: when the device is CONFIRMED offline, don't even
     // attempt the network — buffer the prompt durably and show it as a queued
     // bubble. The OutboxFlusher delivers it on reconnect. Image attachments are
@@ -1821,8 +2111,18 @@ class ComposerController extends StateNotifier<ComposerState> {
         );
         return null;
       }
-      return _enqueueOffline(trimmed, chatNotifier);
+      return _enqueueOffline(trimmed, chatNotifier, bubbleText: shownText);
     }
+
+    // Times the server-lane send: optimistic bubble → warmup wait → POST
+    // accepted. The warmup wait (`_awaitWarmupIfPending`) is usually the
+    // dominant cost for a resumed/new chat's FIRST send; this span splits it
+    // from the POST so you can tell "slow because the sandbox was booting" from
+    // "slow because the POST itself was slow".
+    final span = PerfLog.start('chat.send', fields: {
+      'conv': _shortConv(conversationId),
+      'attach': attachments.length,
+    });
 
     final cancel = CancelToken();
     _inflight = cancel;
@@ -1834,59 +2134,192 @@ class ComposerController extends StateNotifier<ComposerState> {
     // are about to send so the bubble shows the picked image
     // immediately.
     final optimisticId = chatNotifier.addOptimisticUserMessage(
-      trimmed,
+      shownText,
       imageUrls: <String>[for (final a in attachments) a.toDataUrl()],
     );
+    span.mark('optimistic-shown');
 
-    final service = _ref.read(sendMessageServiceProvider);
-    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
-    final result = await service.send(
-      baseUrl: baseUrl,
-      conversationId: conversationId,
-      text: trimmed,
-      attachments: attachments,
-      cancelToken: cancel,
+    // Exception-safety net for the perf span. `service.send()` returns a typed
+    // result and never throws, and `_awaitWarmupIfPending` only reads providers
+    // — but if EITHER ever throws unexpectedly (e.g. a disposed provider read),
+    // the explicit stop/fail calls below would be skipped and the span would
+    // leak with no terminal `[PERF]` line. This try/catch guarantees the throw
+    // still lands in the perf stream as an ERROR line (the user explicitly asked
+    // "are errors logged?") before rethrowing. `stop`/`fail` are idempotent, so
+    // the normal explicit closes inside the try stay authoritative.
+    try {
+      // Continue-in-GoCode race gate (2026-06-18): the conversation is created
+      // server-side ONLY by the background warmup's `stream-start`. A resumed
+      // synced chat opens with an empty composer and paints its transcript
+      // instantly (no bootstrapping spinner) — so the user can hit Send within
+      // ~1s, while the sandbox boot routinely takes 20–60s. Without this gate
+      // the POST 404s with "Conversation not found". Wait here for the in-flight
+      // warmup to reach READY before the POST. Works for ALL model types on the
+      // server lane (local-lane sends never reach _sendImmediate — they
+      // self-create in drift, see _sendLocalTurn).
+      //
+      // FAIL-SOFT by design: this only WAITS; it never hard-blocks the POST. If
+      // the warmup fails/times out we still fall through and POST. That
+      // preserves the "warming is an optimisation, never a hard dependency"
+      // contract (`_maybeWarmExistingChat`): an EXISTING live chat whose
+      // warm-on-open re-warm fails must still send (the conversation already
+      // exists server-side). A genuinely-uncreated conversation will then 404,
+      // which `_errorState` maps to the "Restart & continue" reaped recovery.
+      // No-op (zero latency) when no warmup was ever started for this id.
+      await _awaitWarmupIfPending(cancel);
+      span.mark('warmup-waited');
+      if (_disposed) {
+        span.stop(phase: 'disposed');
+        return null;
+      }
+      if (cancel.isCancelled) {
+        span.stop(phase: 'cancelled');
+        chatNotifier.removeOptimistic(optimisticId);
+        _inflight = null;
+        state = state.copyWith(isSending: false);
+        return null;
+      }
+
+      span.mark('post-start');
+      final service = _ref.read(sendMessageServiceProvider);
+      final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+      final result = await service.send(
+        baseUrl: baseUrl,
+        conversationId: conversationId,
+        text: trimmed,
+        attachments: attachments,
+        cancelToken: cancel,
+      );
+
+      if (_disposed) {
+        span.stop(phase: 'disposed-after-post');
+        return SendOutcome.fromImmediate(result);
+      }
+      _inflight = null;
+      // Close the send span with the POST outcome. A non-Ok result lands in the
+      // [PERF] stream as an ERROR line (answers "do these logs show errors?").
+      if (result is SendMessageOk) {
+        span.stop(phase: 'post-ok');
+      } else {
+        span.fail(_sendResultLabel(result), phase: 'post-failed');
+      }
+
+      switch (result) {
+        case SendMessageOk():
+          state = const ComposerState();
+          // T13b: the POST was accepted but the bubble is still optimistic
+          // until a poll echoes it. Arm a send-timeout so that if the echo
+          // never arrives (server normalised the text / errored / polling
+          // halted) the bubble flips to Failed+Retry instead of sticking
+          // greyed forever. Reconciliation cancels this timer.
+          chatNotifier.armOptimisticTimeout(optimisticId);
+          // Trigger an immediate poll so the just-sent message and the
+          // agent's first reply appear without waiting for the next
+          // scheduled tick. The optimistic bubble will be reconciled
+          // against the server event by [ChatEventsController._apply].
+          unawaited(chatNotifier.refresh());
+        case SendMessageUnauthorized():
+          chatNotifier.removeOptimistic(optimisticId);
+          state = state.copyWith(
+            isSending: false,
+            lastError: 'Your session expired. Please sign in again.',
+          );
+        case SendMessageBusy(:final message):
+          chatNotifier.removeOptimistic(optimisticId);
+          state = _errorState(message);
+        case SendMessageError(:final message):
+          chatNotifier.removeOptimistic(optimisticId);
+          // T-C9: if the send failed because the link dropped (device now
+          // confirmed offline) buffer it to the outbox instead of surfacing a
+          // dead-end error — it flushes on reconnect. Only for text-only sends
+          // (attachments aren't buffered offline; see _sendImmediate guard).
+          if (attachments.isEmpty &&
+              _ref.read(connectivityControllerProvider).isOffline) {
+            return _enqueueOffline(
+              trimmed,
+              chatNotifier,
+              bubbleText: shownText,
+            );
+          }
+          state = _errorState(message);
+      }
+      return SendOutcome.fromImmediate(result);
+    } catch (e, st) {
+      // Unexpected throw (not a typed SendMessageResult). Make sure it lands in
+      // the [PERF] stream as an ERROR line before propagating, so a crash on the
+      // send path still leaves a timing+error breadcrumb. Idempotent — a no-op
+      // if the span was already closed by one of the branches above.
+      span.fail(e, phase: 'threw');
+      // Also emit the stack trace as a separate debug line so an unexpected
+      // crash here is actually diagnosable (the [PERF] line only carries the
+      // error string). Debug-only — `debugPrint` is a no-op in release.
+      debugPrint('[PERF] chat.send threw — stack:\n$st');
+      rethrow;
+    }
+  }
+
+  /// Wait (fail-soft) for the conversation's background warmup (`stream-start`)
+  /// to reach READY before a server-lane send POSTs. NEVER hard-blocks — it only
+  /// delays the POST until the sandbox/conversation is live (or the warmup ends
+  /// terminally / a ceiling elapses), then returns so the caller proceeds.
+  ///
+  /// Why this exists (Continue-in-GoCode race, 2026-06-18): a resumed synced
+  /// chat (and any optimistic new chat) is created server-side ONLY by the
+  /// background warmup. The chat screen paints instantly, so a manual send can
+  /// race ahead of the boot and 404 with "Conversation not found". This applies
+  /// the SAME readiness wait the launcher's carried first-message uses to the
+  /// user's MANUAL first send.
+  ///
+  /// Fast no-op for the common case: if no warmup was ever kicked for this id
+  /// (`!warm.started`) — an already-live conversation — return immediately, zero
+  /// added latency. Likewise returns the instant warmup is already READY or has
+  /// already ended (failed). On failure/timeout we deliberately fall through so
+  /// the POST still happens (warming is an optimisation, not a hard dependency).
+  Future<void> _awaitWarmupIfPending(CancelToken cancel) async {
+    final notifier = _ref.read(
+      sandboxWarmupControllerProvider(conversationId).notifier,
+    );
+    // No warmup was ever started for this id → ordinary live conversation,
+    // don't wait. (The default family state is `warming`, indistinguishable by
+    // phase, so we MUST consult `started` here, not the phase.)
+    if (!notifier.started) return;
+    var w = _ref.read(sandboxWarmupControllerProvider(conversationId));
+    if (w.isReady || w.isFailed) return;
+
+    debugPrint(
+      '[ChatScreen] send waiting on warmup for $conversationId — '
+      'holding POST until sandbox READY',
     );
 
-    if (_disposed) return SendOutcome.fromImmediate(result);
-    _inflight = null;
-
-    switch (result) {
-      case SendMessageOk():
-        state = const ComposerState();
-        // T13b: the POST was accepted but the bubble is still optimistic
-        // until a poll echoes it. Arm a send-timeout so that if the echo
-        // never arrives (server normalised the text / errored / polling
-        // halted) the bubble flips to Failed+Retry instead of sticking
-        // greyed forever. Reconciliation cancels this timer.
-        chatNotifier.armOptimisticTimeout(optimisticId);
-        // Trigger an immediate poll so the just-sent message and the
-        // agent's first reply appear without waiting for the next
-        // scheduled tick. The optimistic bubble will be reconciled
-        // against the server event by [ChatEventsController._apply].
-        unawaited(chatNotifier.refresh());
-      case SendMessageUnauthorized():
-        chatNotifier.removeOptimistic(optimisticId);
-        state = state.copyWith(
-          isSending: false,
-          lastError: 'Your session expired. Please sign in again.',
+    // Poll the family-keyed warmup state to a terminal phase. Same 60s ceiling
+    // and 1s cadence as restartAndContinue so the two paths behave identically.
+    // The warmup pill (mounted for handoff chats) shows the live "Booting
+    // sandbox / Cloning repo…" progress during this wait, and the composer keeps
+    // `isSending: true` so the send button stays a spinner — that IS the
+    // "starting up / server responding" feedback for the first send.
+    const maxWaits = 60; // ~60 * 1s = 60s ceiling
+    for (var i = 0; i < maxWaits; i++) {
+      if (_disposed || cancel.isCancelled) return;
+      w = _ref.read(sandboxWarmupControllerProvider(conversationId));
+      if (w.isReady) {
+        debugPrint(
+          '[ChatScreen] warmup READY for $conversationId — releasing held send',
         );
-      case SendMessageBusy(:final message):
-        chatNotifier.removeOptimistic(optimisticId);
-        state = _errorState(message);
-      case SendMessageError(:final message):
-        chatNotifier.removeOptimistic(optimisticId);
-        // T-C9: if the send failed because the link dropped (device now
-        // confirmed offline) buffer it to the outbox instead of surfacing a
-        // dead-end error — it flushes on reconnect. Only for text-only sends
-        // (attachments aren't buffered offline; see _sendImmediate guard).
-        if (attachments.isEmpty &&
-            _ref.read(connectivityControllerProvider).isOffline) {
-          return _enqueueOffline(trimmed, chatNotifier);
-        }
-        state = _errorState(message);
+        return;
+      }
+      if (w.isFailed) {
+        debugPrint(
+          '[ChatScreen] warmup FAILED for $conversationId while holding send '
+          '(${w.errorMessage}) — POSTing anyway (fail-soft)',
+        );
+        return;
+      }
+      await Future<void>.delayed(const Duration(seconds: 1));
     }
-    return SendOutcome.fromImmediate(result);
+    debugPrint(
+      '[ChatScreen] warmup TIMEOUT (${maxWaits}s) holding send for '
+      '$conversationId — POSTing anyway (fail-soft)',
+    );
   }
 
   /// T-C9 offline-enqueue. Buffer [trimmed] in the durable outbox and show it as
@@ -1897,8 +2330,9 @@ class ComposerController extends StateNotifier<ComposerState> {
   /// the prompt is now durably queued).
   Future<SendOutcome?> _enqueueOffline(
     String trimmed,
-    ChatEventsController chatNotifier,
-  ) async {
+    ChatEventsController chatNotifier, {
+    String? bubbleText,
+  }) async {
     final scope = _ref.read(cacheScopeProvider);
     final repo = _ref.read(outboxRepositoryProvider);
     final queued = await repo.countForConversation(scope, conversationId);
@@ -1927,7 +2361,7 @@ class ComposerController extends StateNotifier<ComposerState> {
       );
       return null;
     }
-    chatNotifier.addPendingMessage(trimmed, isOffline: true);
+    chatNotifier.addPendingMessage(bubbleText ?? trimmed, isOffline: true);
     state = const ComposerState();
     return null;
   }
@@ -1950,7 +2384,15 @@ class ComposerController extends StateNotifier<ComposerState> {
     // Keep the user's typed text in the field so "Restart & continue" can
     // re-send it once the fresh sandbox is warm (the optimistic bubble was
     // already removed by the caller).
-    if (SendMessageService.isSandboxNotFoundError(message)) {
+    //
+    // The same recovery applies to a bare "Conversation not found" (the
+    // Continue-in-GoCode race, 2026-06-18): the resumed chat's first send beat
+    // the background warmup that creates the conversation server-side. The
+    // _awaitWarmupIfPending gate below normally prevents this, but if the
+    // warmup failed/never fired we still land here — and "Restart & continue"
+    // re-runs the warmup and re-sends, which is exactly the right recovery.
+    if (SendMessageService.isSandboxNotFoundError(message) ||
+        SendMessageService.isConversationNotFoundError(message)) {
       return state.copyWith(
         isSending: false,
         lastError: kReapedSandboxMessage,
@@ -2113,8 +2555,9 @@ class ComposerController extends StateNotifier<ComposerState> {
   Future<SendOutcome?> _enqueuePending(
     String trimmed,
     ChatEventsController chatNotifier,
-    ChatEventsState chatState,
-  ) async {
+    ChatEventsState chatState, {
+    String? bubbleText,
+  }) async {
     // Local cap: PRD §4.4 says the server holds at most 10 queued
     // messages. We track local pendings (the ones we've added since
     // the chat opened, not yet reconciled). If we already have the
@@ -2134,8 +2577,10 @@ class ComposerController extends StateNotifier<ComposerState> {
     state = state.copyWith(isSending: true, clearError: true);
 
     // Drop the ghost bubble into the pending bar BEFORE awaiting
-    // the POST so the user sees their queued message immediately.
-    final pendingId = chatNotifier.addPendingMessage(trimmed);
+    // the POST so the user sees their queued message immediately. The ghost
+    // shows the USER's text ([bubbleText]); the POST carries [trimmed] (which
+    // may include hidden resume context).
+    final pendingId = chatNotifier.addPendingMessage(bubbleText ?? trimmed);
 
     final service = _ref.read(pendingMessagesServiceProvider);
     final baseUrl = _ref.read(serverConfigProvider).baseUrl;
@@ -2469,6 +2914,53 @@ class _LocalThinkingBubble extends StatelessWidget {
   }
 }
 
+/// Inline "responding…" indicator for the CLOUD (server) lane (2026-06-18).
+/// Shown the instant a `/send-message` POST is accepted and cleared the moment
+/// the agent reports a real state (the StatusPill takes over) or the safety
+/// timer fires. Mirrors [_LocalThinkingBubble] so both lanes give the user the
+/// same "typing…" feedback between Send and the first reply/error — closing the
+/// dead gap that felt like "nothing's happening" on a freshly-resumed chat
+/// whose sandbox is still warming.
+class _CloudThinkingBubble extends StatelessWidget {
+  const _CloudThinkingBubble();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      liveRegion: true,
+      label: 'Assistant is responding',
+      child: Padding(
+        key: const ValueKey('cloud-thinking-bubble'),
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const _TypingDots(),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    'Working on it…',
+                    style: TextStyle(color: scheme.onSurfaceVariant),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// A small three-dot "typing" animation (each dot fades in/out on a staggered
 /// loop). Pure-Flutter, no package; self-contained so it can be reused by any
 /// "the assistant is composing a reply" affordance.
@@ -2581,6 +3073,30 @@ class _ComposerState extends ConsumerState<Composer> {
   /// hits the wall-clock cap.
   bool _localThinking = false;
 
+  /// Cloud-lane "server is responding…" typing indicator (2026-06-18). Set the
+  /// instant a server-lane send is accepted (`/send-message` 2xx) and cleared
+  /// the moment the agent's real state arrives — `running` (the StatusPill takes
+  /// over), `awaiting_input`/`error`/`paused`/`finished`, or a new assistant
+  /// event lands. Mirrors [_localThinking] for the cloud lane so the user always
+  /// gets "typing…" feedback between hitting Send and the first reply/error,
+  /// across ALL model types (local AND cloud). Without it there's a dead gap
+  /// after the optimistic bubble while the server boots/queues the turn — which
+  /// felt like "nothing's happening" on a freshly-resumed (Continue-in-GoCode)
+  /// chat whose sandbox is still warming.
+  bool _cloudThinking = false;
+
+  /// Wall-clock safety timer for [_cloudThinking]. Armed when the bubble is
+  /// shown; if no real agent state arrives within the ceiling (a turn that
+  /// `finished` faster than a poll, a silently-dropped turn, etc.) it force-
+  /// clears the bubble so it can never stick forever.
+  Timer? _cloudThinkingTimer;
+
+  /// Continue-in-GoCode resume (2026-06-18): latch so the imported-transcript
+  /// CONTEXT is folded into the model's input exactly once — on the FIRST send
+  /// of a resumed chat. The display seed (read-only history bubbles) persists
+  /// for the screen's lifetime regardless; only the hidden context is one-shot.
+  bool _resumeContextConsumed = false;
+
   /// True while the Stage-2 auto-routing classifier round-trip is in flight
   /// (PRD §3.1 / R3). Drives the subtle send-affordance spinner so a send that
   /// is being classified looks like it's working — never blocks beyond the 12s
@@ -2654,6 +3170,8 @@ class _ComposerState extends ConsumerState<Composer> {
 
   @override
   void dispose() {
+    // Cloud-lane "responding…" safety timer (2026-06-18).
+    _cloudThinkingTimer?.cancel();
     _focusNode.removeListener(_syncComposerActive);
     _textController.dispose();
     _focusNode.dispose();
@@ -2694,12 +3212,21 @@ class _ComposerState extends ConsumerState<Composer> {
         .read(localChatTitleProvider.notifier)
         .set(widget.conversationId, deriveLocalChatTitle(composerText));
 
+    // Continue-in-GoCode resume (2026-06-18): on the FIRST send of a chat that
+    // was promoted from a read-only IDE transcript, build the hidden context
+    // (full transcript when it fits, else a summary of the earlier part + the
+    // recent slice) and consume the one-shot seed so later sends are normal.
+    // Runs BEFORE lane routing so both the server and local lanes get it. Never
+    // throws — a summary failure degrades to the recent-slice context.
+    final resumeContext = await _consumeResumeContext();
+    if (!mounted) return;
+
     // D3.1: local-lane routing. If the user selected a local model, route to
     // LocalAskAgent + LocalChatRepository — no server POST.
     final selProfile = ref.read(selectedModelProfileProvider(widget.conversationId));
     final localOn = await ref.read(localModelEnabledProvider.future);
     if (mounted && resolveChatLane(selProfile, localModelEnabled: localOn) == ChatLane.local) {
-      await _sendLocalTurn(composerText, selProfile!);
+      await _sendLocalTurn(composerText, selProfile!, resumeContext: resumeContext);
       return;
     }
 
@@ -2717,7 +3244,7 @@ class _ComposerState extends ConsumerState<Composer> {
 
     switch (route) {
       case AutopilotRoute.agent:
-        await _sendAgentTurn(notifier);
+        await _sendAgentTurn(notifier, resumeContext: resumeContext);
       case AutopilotRoute.autopilotAuto:
         await _autoFireAutopilot(composerText.trim());
       case AutopilotRoute.autopilotSuggest:
@@ -2725,6 +3252,89 @@ class _ComposerState extends ConsumerState<Composer> {
         // yet; the user's tap on the chip ("Run on Autopilot" / "Just chat")
         // resolves it.
         setState(() => _pendingSuggestionReason = reason);
+    }
+  }
+
+  /// Build + consume the one-shot Continue-in-GoCode resume context for this
+  /// chat's FIRST send. Returns null when there's no staged seed (every
+  /// ordinary chat). Reads the [resumeSeedProvider] seed, builds the budgeted
+  /// context (summarizing the earlier part via the on-device engine when the
+  /// transcript is too big — works offline AND online), then clears the seed so
+  /// it's used exactly once. Never throws: any summarizer failure degrades to
+  /// the recent-slice context.
+  Future<String?> _consumeResumeContext() async {
+    if (_resumeContextConsumed) return null; // one-shot: first send only
+    final seed = ref.read(resumeSeedProvider(widget.conversationId));
+    if (seed == null || seed.isEmpty) return null;
+
+    String? summary;
+    if (resumeNeedsSummary(
+      sourceLabel: seed.sourceLabel,
+      messages: seed.messages,
+      title: seed.title,
+    )) {
+      // Summarize the earlier part with the on-device engine (offline-capable).
+      // Best-effort: if no engine is loadable or it fails, summary stays null
+      // and buildResumeContext falls back to the recent-slice form.
+      summary = await _summarizeEarlier(seed);
+    }
+    if (!mounted) return null;
+
+    final context = buildResumeContext(
+      sourceLabel: seed.sourceLabel,
+      messages: seed.messages,
+      title: seed.title,
+      summary: summary,
+    );
+
+    // One-shot the CONTEXT (so later sends are normal) but KEEP the display
+    // seed: the imported transcript stays visible as read-only history for the
+    // life of the screen (server events only carry the NEW turns; drift only
+    // holds the clean local turns). The latch — not nulling the provider — is
+    // what makes the context fire exactly once while history persists.
+    _resumeContextConsumed = true;
+    return context.isEmpty ? null : context;
+  }
+
+  /// Summarize the earlier portion of a resume seed via the on-device engine.
+  /// Returns null on any failure (no engine, native binding absent, timeout) so
+  /// the caller degrades gracefully. Builds a throwaway engine bound to the
+  /// user's currently-selected local model when one exists; otherwise returns
+  /// null immediately (no local model → no offline summary; the recent-slice
+  /// context still gives the model the resume point).
+  Future<String?> _summarizeEarlier(ResumeSeed seed) async {
+    final earlier = resumeEarlierMessages(messages: seed.messages);
+    if (earlier.isEmpty) return null;
+
+    // Need a local model to load an engine for summarization. Use this chat's
+    // selected profile's local model when present (the offline / local-LLM
+    // case). No on-device model → no summary; the recent-slice context still
+    // gives the model the resume point (graceful degrade).
+    final selProfile =
+        ref.read(selectedModelProfileProvider(widget.conversationId));
+    final modelId = selProfile?.localModelId;
+    if (modelId == null) return null;
+    LocalInferenceEngine? engine;
+    var done = false;
+    try {
+      final manager = await ref.read(modelManagerServiceProvider.future);
+      if (!mounted) return null;
+      final buildEngine = ref.read(localInferenceEngineBuilderProvider);
+      engine = buildEngine(modelPath: manager.ggufFileFor(modelId).path);
+      final summary = await summarizeEarlierTranscript(
+        engine: engine,
+        earlier: earlier,
+      );
+      done = true;
+      return summary;
+    } catch (_) {
+      return null;
+    } finally {
+      if (done && engine is LlamaCppInferenceEngine) {
+        try {
+          await engine.dispose();
+        } catch (_) {}
+      }
     }
   }
 
@@ -2743,7 +3353,11 @@ class _ComposerState extends ConsumerState<Composer> {
   /// the engine generates, bounds the whole turn with [_localTurnTimeout], and
   /// surfaces any failure as a SnackBar + restored composer text instead of a
   /// silent forever-grey bubble.
-  Future<void> _sendLocalTurn(String text, LlmProfile profile) async {
+  Future<void> _sendLocalTurn(
+    String text,
+    LlmProfile profile, {
+    String? resumeContext,
+  }) async {
     if (!mounted) return;
     final accountId = ref.read(cacheScopeProvider);
     if (accountId == null) return; // no account — bail silently
@@ -2774,11 +3388,15 @@ class _ComposerState extends ConsumerState<Composer> {
     // turn and the user's text is NOT restored (which would let a retry append
     // the same user turn twice). Sentinel s7ad/cx2q.
     var persisted = false;
-    // Engine handle hoisted so the `finally` can always release the native
-    // llama.cpp context — `Future.timeout` does NOT cancel the in-flight native
-    // completion, so without dispose() a timed-out turn would leak a multi-GB
-    // context. Sentinel m175/iztw.
+    // Engine handle hoisted so the `finally` can release the native llama.cpp
+    // context after the turn (Sentinel m175/iztw). Guarded by [generationDone]:
+    // we ONLY dispose once `generateReply`/`ask` has actually RETURNED. On a
+    // TimeoutException the native completion is still running and still owns the
+    // context, so releasing it then would race the in-flight native call
+    // (Sentinel z4xnb91x) — instead we leave the abandoned engine to be GC'd
+    // once its native call finishes.
     LocalInferenceEngine? engine;
+    var generationDone = false;
 
     try {
       // Resolve repoKey from the conversation's persisted metadata.
@@ -2819,10 +3437,19 @@ class _ComposerState extends ConsumerState<Composer> {
       );
 
       // Run the agent under a hard wall-clock cap (see [_localTurnTimeout]).
+      // On a RESUMED chat's first turn, prepend the imported-transcript context
+      // to the question the model sees (so it has the prior conversation as
+      // background) — but persist the user's CLEAN text below, so the saved
+      // transcript shows only what they typed (the imported history is shown as
+      // read-only seed bubbles, not re-persisted).
+      final ctx = resumeContext?.trim();
+      final question = (ctx != null && ctx.isNotEmpty) ? '$ctx\n\n$text' : text;
       final tools = ReadOnlyToolRegistry(rootPath);
       final agent = LocalAskAgent(engine: engine, tools: tools);
       final result =
-          await agent.ask(repoKey, text).timeout(_localTurnTimeout);
+          await agent.ask(repoKey, question).timeout(_localTurnTimeout);
+      // The native completion has returned — disposing its context is now safe.
+      generationDone = true;
 
       final answer = result.answer.trim();
       if (answer.isEmpty) {
@@ -2847,14 +3474,13 @@ class _ComposerState extends ConsumerState<Composer> {
 
       // Persist user + assistant turns ATOMICALLY (single drift transaction) so
       // a failure can never leave the user turn half-written — which would let a
-      // retry append the same user message twice (Sentinel locm1412). Only after
-      // it completes is [persisted] set, so any throw takes the error path with
-      // nothing half-written.
-      final userSeq = DateTime.now().millisecondsSinceEpoch;
+      // retry append the same user message twice (Sentinel locm1412). The seq is
+      // computed inside the transaction from the existing transcript, so it's
+      // monotonic + collision-free. Only after it completes is [persisted] set,
+      // so any throw takes the error path with nothing half-written.
       await repo.appendUserAndAssistantTurn(
         accountId: accountId,
         conversationId: conversationId,
-        userSeq: userSeq,
         userContent: text,
         assistantContent: answer,
       );
@@ -2879,12 +3505,13 @@ class _ComposerState extends ConsumerState<Composer> {
         'On-device reply failed: $e',
       );
     } finally {
-      // Always release the native context, even on timeout (the abandoned
-      // native completion can't be cancelled, but freeing the context stops it
-      // accumulating across sends). Only the concrete native engine holds a
-      // context worth freeing; scripted/unavailable engines are no-ops. Swallow
-      // dispose errors — cleanup must never mask the turn's real outcome.
-      if (engine is LlamaCppInferenceEngine) {
+      // Release the native context ONLY when the generation has returned
+      // ([generationDone]); on a timeout the native call is still running and
+      // owns the context, so we must not free it out from under it (Sentinel
+      // z4xnb91x). Only the concrete native engine holds a context worth
+      // freeing; scripted/unavailable engines are no-ops. Swallow dispose errors
+      // — cleanup must never mask the turn's real outcome.
+      if (generationDone && engine is LlamaCppInferenceEngine) {
         try {
           await engine.dispose();
         } catch (_) {}
@@ -2892,19 +3519,24 @@ class _ComposerState extends ConsumerState<Composer> {
     }
 
     if (!persisted) return; // a catch branch already handled the failure UX.
-    if (!mounted) return;
-    // Success: drop the optimistic bubble and re-hydrate from drift so the
-    // persisted user + assistant turns render (the local lane's source of
-    // truth). reloadLocal lives OUTSIDE the try so a UI-refresh failure here is
-    // never misreported as a failed LLM turn (Sentinel cx2q).
-    chatNotifier.removeOptimistic(optimisticId);
-    setState(() => _localThinking = false);
+    // Success. Re-hydrate from drift FIRST (the local lane's source of truth),
+    // THEN drop the optimistic bubble — so if the reload throws, the optimistic
+    // user bubble stays visible rather than leaving an empty-looking chat until
+    // reopen (Sentinel oc9ngf0/tvhf9e9). reloadLocal lives OUTSIDE the try so a
+    // UI-refresh failure is never misreported as a failed LLM turn (Sentinel
+    // cx2q). The controller can outlive the widget, so reconcile it even if
+    // unmounted; only the setState is mount-gated.
+    var reloaded = false;
     try {
       await chatNotifier.reloadLocal();
+      reloaded = true;
     } catch (_) {
       // The turn IS persisted; a transient reload failure self-heals on the
-      // next hydrate (e.g. reopening the chat). Don't restore composer text.
+      // next hydrate (e.g. reopening the chat). Keep the optimistic bubble so
+      // the user still sees their message. Don't restore composer text.
     }
+    if (reloaded) chatNotifier.removeOptimistic(optimisticId);
+    if (mounted) setState(() => _localThinking = false);
   }
 
   /// Shared local-lane failure path: clear the thinking state, remove the
@@ -2987,8 +3619,11 @@ class _ComposerState extends ConsumerState<Composer> {
   /// The normal turn-by-turn send (Agent mode). Posts the message, then on
   /// a cleared result drops the local draft and re-focuses for fast
   /// follow-up.
-  Future<void> _sendAgentTurn(ComposerController notifier) async {
-    final result = await notifier.send();
+  Future<void> _sendAgentTurn(
+    ComposerController notifier, {
+    String? resumeContext,
+  }) async {
+    final result = await notifier.send(prefixContext: resumeContext);
     if (!mounted) return;
     if (result != null && result.cleared) {
       _textController.clear();
@@ -2996,6 +3631,26 @@ class _ComposerState extends ConsumerState<Composer> {
       unawaited(ref.read(composerDraftStoreProvider).clear(_draftKey));
       // Keep focus so dictation / fast follow-up works naturally.
       _focusNode.requestFocus();
+      // Cloud-lane "responding…" feedback (2026-06-18): the POST was accepted
+      // but the agent hasn't reported `running` yet (sandbox may still be
+      // queuing the turn). Show the typing bubble now; build()'s agentStatus
+      // watcher clears it the moment the real agent state arrives.
+      _showCloudThinking();
+    }
+  }
+
+  /// Show the cloud-lane "responding…" typing bubble and arm its safety timer.
+  /// Idempotent — re-arming the timer on a rapid second send is harmless.
+  void _showCloudThinking() {
+    _cloudThinkingTimer?.cancel();
+    // 45s ceiling: longer than a normal sandbox queue/first-token latency but
+    // short enough that a silently-dropped turn doesn't leave the bubble up.
+    _cloudThinkingTimer = Timer(const Duration(seconds: 45), () {
+      if (!mounted) return;
+      if (_cloudThinking) setState(() => _cloudThinking = false);
+    });
+    if (!_cloudThinking) {
+      setState(() => _cloudThinking = true);
     }
   }
 
@@ -3523,6 +4178,26 @@ class _ComposerState extends ConsumerState<Composer> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(composerControllerProvider(widget.conversationId));
+
+    // Cloud-lane "responding…" auto-clear (2026-06-18): the instant the agent
+    // reports a real non-idle state (running / awaiting input / error / paused)
+    // the StatusPill + message stream take over the feedback, so drop our
+    // interim typing bubble. The `finished` case (→ idle) and any
+    // silently-dropped turn are covered by the wall-clock safety timer armed in
+    // [_showCloudThinking], so the bubble can never stick. ref.listen fires
+    // outside build so this is setState-safe.
+    ref.listen<AgentStatus>(
+      chatEventsControllerProvider(
+        widget.conversationId,
+      ).select((s) => s.agentStatus),
+      (prev, next) {
+        if (_cloudThinking && next != AgentStatus.idle) {
+          _cloudThinkingTimer?.cancel();
+          if (mounted) setState(() => _cloudThinking = false);
+        }
+      },
+    );
+
     // Surface a transient error once. Hide it from state after we've
     // shown it so the next keystroke doesn't re-trigger the SnackBar.
     final err = state.lastError;
@@ -3591,6 +4266,9 @@ class _ComposerState extends ConsumerState<Composer> {
             if (_drafting) const _RalphDraftingBubble(),
             // 2026-06-18: on-device (local-lane) reply-in-progress indicator.
             if (_localThinking) const _LocalThinkingBubble(),
+            // 2026-06-18: cloud-lane (server) "responding…" indicator. Mutually
+            // exclusive with _localThinking (local sends never set it).
+            if (_cloudThinking && !_localThinking) const _CloudThinkingBubble(),
             // PRD §3.4 — inline suggestion chip for the borderline auto-route
             // (`autopilotSuggest`). Held above the composer until the user taps
             // "Run on Autopilot" or "Just chat".
@@ -4492,10 +5170,60 @@ class _PendingQuestionIndicator extends StatelessWidget {
   }
 }
 
+/// "Load earlier messages" header for a resumed (Continue-in-GoCode) chat whose
+/// imported transcript is paginated. Tapping it reveals another page of older
+/// turns (see [_ChatScreenState._seededVisibleCount]). Rendered at index 0 of
+/// the message list only while older seeded turns remain hidden.
+class _LoadEarlierHeader extends StatelessWidget {
+  const _LoadEarlierHeader({super.key, this.onTap});
+
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Center(
+        child: OutlinedButton.icon(
+          onPressed: onTap,
+          icon: const Icon(Icons.history, size: 18),
+          label: const Text('Load earlier messages'),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: scheme.onSurfaceVariant,
+            side: BorderSide(color: scheme.outlineVariant),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _MessageList extends ConsumerStatefulWidget {
-  const _MessageList({required this.messages, required this.conversationId});
+  const _MessageList({
+    required this.messages,
+    required this.conversationId,
+    this.hasMoreSeeded = false,
+    this.seededShown = 0,
+    this.onLoadEarlier,
+  });
   final List<ConversationEvent> messages;
   final String conversationId;
+
+  /// True when older imported-transcript (seeded) turns are still hidden — the
+  /// list renders a "Load earlier messages" header at the top (resume only).
+  final bool hasMoreSeeded;
+
+  /// How many seeded (resume) bubbles are currently in [messages]. Used to keep
+  /// the viewport anchored when a page of OLDER turns is prepended (so "Load
+  /// earlier" doesn't jump the user to the top).
+  final int seededShown;
+
+  /// Reveals another page of older seeded turns. Null when none remain.
+  final VoidCallback? onLoadEarlier;
 
   @override
   ConsumerState<_MessageList> createState() => _MessageListState();
@@ -4526,6 +5254,15 @@ class _MessageListState extends ConsumerState<_MessageList> {
   @override
   void didUpdateWidget(covariant _MessageList oldWidget) {
     super.didUpdateWidget(oldWidget);
+    // Resume pagination: the user tapped "Load earlier messages", so a page of
+    // OLDER seeded turns was prepended. Keep the viewport where they were
+    // reading (anchored to the bottom of the content) instead of letting the
+    // newly-inserted content above shove everything down / jump them to the top.
+    // We restore the same distance-from-bottom after the new rows lay out.
+    if (widget.seededShown > oldWidget.seededShown) {
+      _preserveOffsetAfterPrepend();
+      return;
+    }
     // Messages can arrive asynchronously after the first build (the list may
     // be briefly empty, then filled once events load). If we haven't anchored
     // to the bottom yet and there is now something to show, do the one-shot
@@ -4545,6 +5282,26 @@ class _MessageListState extends ConsumerState<_MessageList> {
         _isAtBottom()) {
       _scheduleStickToBottom();
     }
+  }
+
+  /// Keep the viewport visually stable when a page of OLDER seeded turns is
+  /// prepended (the "Load earlier messages" tap). Content was inserted ABOVE the
+  /// current view, which would otherwise push everything down. We capture the
+  /// pre-prepend distance from the bottom and restore it once the new rows have
+  /// laid out, so the message the user was looking at stays put.
+  void _preserveOffsetAfterPrepend() {
+    if (!_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    final distanceFromBottom = pos.maxScrollExtent - pos.pixels;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      final p = _scrollController.position;
+      final target = (p.maxScrollExtent - distanceFromBottom).clamp(
+        0.0,
+        p.maxScrollExtent,
+      );
+      _scrollController.jumpTo(target);
+    });
   }
 
   void _scheduleInitialJump() {
@@ -4582,13 +5339,33 @@ class _MessageListState extends ConsumerState<_MessageList> {
       // short chat (the extent stabilises immediately).
       final max0 = _scrollController.position.maxScrollExtent;
       _scrollController.jumpTo(max0);
-      // Re-assert the bottom over the next few frames while a long transcript's
-      // tall bubbles finish measuring (extent keeps growing). Track the position
-      // we anchored to so we can tell "layout grew below us" (re-anchor) from
-      // "the user scrolled away to read history" (stop). See [_settleToBottom].
-      _settleToBottom(attemptsLeft: 8, lastExtent: max0, anchoredAt: max0);
+      // Re-assert the bottom over the next several frames while a long
+      // transcript's tall bubbles finish measuring (extent keeps growing). Track
+      // the position we anchored to so we can tell "layout grew below us"
+      // (re-anchor) from "the user scrolled away to read history" (stop). See
+      // [_settleToBottom].
+      _settleToBottom(
+        attemptsLeft: _kSettleMaxFrames,
+        lastExtent: max0,
+        anchoredAt: max0,
+        stableFrames: 0,
+      );
     });
   }
+
+  /// Max post-frame re-anchor attempts for the open-time bottom settle. Sized
+  /// generously (a long resumed transcript with tall markdown/code bubbles can
+  /// take many frames to fully measure) so the viewport never gets stranded in
+  /// an unbuilt/blank region partway down — the "disappears when it scrolls
+  /// down" symptom. Pagination keeps the real frame count far below this.
+  static const int _kSettleMaxFrames = 24;
+
+  /// How many CONSECUTIVE frames the scroll extent must hold steady before we
+  /// consider the layout settled. A single plateau frame is NOT enough — a long
+  /// transcript can momentarily stop growing between measurement batches, and
+  /// stopping there used to strand the user mid-list. Requiring 2 stable frames
+  /// before giving up closes that gap.
+  static const int _kSettleStableFrames = 2;
 
   /// Re-assert the bottom anchor on the next frame, repeating until the scroll
   /// extent stops growing (a long transcript finished laying out) or the bounded
@@ -4606,6 +5383,7 @@ class _MessageListState extends ConsumerState<_MessageList> {
     required int attemptsLeft,
     required double lastExtent,
     required double anchoredAt,
+    required int stableFrames,
   }) {
     if (attemptsLeft <= 0) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -4616,14 +5394,33 @@ class _MessageListState extends ConsumerState<_MessageList> {
       const tolerance = 24.0;
       if (pos.pixels < anchoredAt - tolerance) return;
       final extent = pos.maxScrollExtent;
-      // Extent stable → the transcript finished laying out; done.
-      if (extent <= lastExtent) return;
-      // Layout grew below us → re-anchor to the new bottom.
+      if (extent <= lastExtent) {
+        // Extent didn't grow this frame. It MIGHT be settled — but a long
+        // transcript can plateau for a frame between measurement batches, so
+        // require [_kSettleStableFrames] consecutive stable frames before
+        // giving up. Crucially we ALSO re-pin to the current bottom each stable
+        // frame: if `pixels` drifted off the bottom (a row above re-measured
+        // and shifted us), this pulls us back so we never strand mid-list.
+        if (pos.pixels < extent - tolerance) {
+          _scrollController.jumpTo(extent);
+        }
+        if (stableFrames + 1 >= _kSettleStableFrames) return; // settled
+        _settleToBottom(
+          attemptsLeft: attemptsLeft - 1,
+          lastExtent: extent,
+          anchoredAt: extent,
+          stableFrames: stableFrames + 1,
+        );
+        return;
+      }
+      // Layout grew below us → re-anchor to the new bottom and reset the
+      // stable-frame counter.
       _scrollController.jumpTo(extent);
       _settleToBottom(
         attemptsLeft: attemptsLeft - 1,
         lastExtent: extent,
         anchoredAt: extent,
+        stableFrames: 0,
       );
     });
   }
@@ -4666,13 +5463,23 @@ class _MessageListState extends ConsumerState<_MessageList> {
     // Computed once per build (not per row) so the pending question card can be
     // tagged with `_pendingQuestionKey` for the open-time `ensureVisible`.
     final pendingQuestionIndex = _pendingQuestionIndex(messages);
+    // Resume pagination: a "Load earlier messages" header occupies index 0 when
+    // older seeded turns are still hidden. All message indices shift by 1.
+    final headerCount = widget.hasMoreSeeded ? 1 : 0;
     return ListView.separated(
       controller: _scrollController,
       // Always-scrollable so RefreshIndicator engages even for short
       // lists (matches ProjectDetailScreen).
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
-      itemBuilder: (context, i) {
+      itemBuilder: (context, rawIndex) {
+        if (headerCount == 1 && rawIndex == 0) {
+          return _LoadEarlierHeader(
+            key: const ValueKey('load-earlier-seeded'),
+            onTap: widget.onLoadEarlier,
+          );
+        }
+        final i = rawIndex - headerCount;
         final event = messages[i];
         // A structured `pockethands.question.v1` round renders as an
         // inline answerable card instead of a plain bubble (PRD §4,
@@ -4714,7 +5521,7 @@ class _MessageListState extends ConsumerState<_MessageList> {
         );
       },
       separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemCount: messages.length,
+      itemCount: messages.length + headerCount,
     );
   }
 
@@ -5601,6 +6408,11 @@ class _ComposerMicButtonState extends ConsumerState<_ComposerMicButton> {
       child: GestureDetector(
         key: const ValueKey('composer-mic-button'),
         behavior: HitTestBehavior.opaque,
+        // Tap-to-toggle (Wispr-style): a quick tap starts recording
+        // (resting in hands-free with Stop/Cancel buttons) and a
+        // second tap stops + transcribes. Long-press still drives
+        // the press-and-hold + slide-to-cancel/lock flow below.
+        onTap: widget.enabled ? () => notifier.onToggleTap() : null,
         onLongPressStart: widget.enabled
             ? (details) {
                 _pressOrigin = details.localPosition;

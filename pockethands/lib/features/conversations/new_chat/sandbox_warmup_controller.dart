@@ -26,6 +26,7 @@ import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/diagnostics/perf_log.dart';
 import '../../../core/server/server_config.dart';
 import 'app_conversation_start_task.dart';
 import 'new_app_conversation_service.dart';
@@ -142,6 +143,20 @@ class SandboxWarmupController extends StateNotifier<SandboxWarmupState> {
   bool _abandoned = false;
   bool _started = false;
 
+  /// Timing span for the whole warmup (POST → READY/failed). Opened in
+  /// [warmUp], closed on the first terminal transition. Null until warmup
+  /// starts (and after it ends) so we never double-close.
+  PerfSpan? _warmupSpan;
+
+  /// True once [warmUp] (or [retry]) has actually fired for this id. The default
+  /// state of a freshly-read family provider is `warming`, which is
+  /// INDISTINGUISHABLE from "a real warmup is in-flight" by phase alone — so the
+  /// composer's first-send gate (Continue-in-GoCode race, 2026-06-18) reads this
+  /// to tell "a sandbox boot is genuinely underway, wait for it" apart from "no
+  /// warmup was ever kicked for this id, don't block the send". Reset to false
+  /// by [retry] so a re-warm re-arms the gate.
+  bool get started => _started;
+
   /// Kick off the background warmup exactly once for this id. Calling again
   /// is a no-op (the chat screen rebuilds; we must not re-POST).
   void warmUp({
@@ -155,6 +170,14 @@ class SandboxWarmupController extends StateNotifier<SandboxWarmupState> {
     if (_started) return;
     _started = true;
     _abandoned = false;
+    // Time the full container warmup (POST stream-start → READY). This is one
+    // of the biggest contributors to "why is the first send slow?".
+    _warmupSpan = PerfLog.start('sandbox.warmup', fields: {
+      'conv': _shortId(conversationId),
+      'repo': (selectedRepository?.trim().isEmpty ?? true)
+          ? 'local-first'
+          : 'repo',
+    });
     final request = StartConversationRequest(
       conversationId: conversationId,
       // Null → a local-first (no-repo) warmup: the sandbox boots empty and is
@@ -190,6 +213,8 @@ class SandboxWarmupController extends StateNotifier<SandboxWarmupState> {
     }
     switch (result) {
       case StartConversationUnauthorized():
+        _warmupSpan?.fail('unauthorized', phase: 'unauthorized');
+        _warmupSpan = null;
         state = state.copyWith(
           phase: SandboxWarmupPhase.failed,
           unauthorized: true,
@@ -203,15 +228,25 @@ class SandboxWarmupController extends StateNotifier<SandboxWarmupState> {
         _sub = result.updates.listen(
           (u) {
             if (u.message != null && u.message!.trim().isNotEmpty) {
+              // Each distinct server status line (Booting → Cloning → Running
+              // setup → …) marks the span so you can see WHICH phase is slow.
+              _warmupSpan?.mark('status', fields: {'msg': u.message!.trim()});
               state = state.copyWith(latestMessage: u.message!.trim());
             }
             if (u.isFailed) {
+              _warmupSpan?.fail(
+                u.error ?? u.message ?? 'server failure',
+                phase: 'failed',
+              );
+              _warmupSpan = null;
               state = state.copyWith(
                 phase: SandboxWarmupPhase.failed,
                 errorMessage:
                     u.error ?? u.message ?? 'The server reported a failure.',
               );
             } else if (u.isTerminal) {
+              _warmupSpan?.stop(phase: 'ready');
+              _warmupSpan = null;
               state = state.copyWith(phase: SandboxWarmupPhase.ready);
             }
           },
@@ -242,12 +277,17 @@ class SandboxWarmupController extends StateNotifier<SandboxWarmupState> {
   }) async {
     if (_abandoned) return;
     if (!retryable || attempt >= _maxAttempts) {
+      _warmupSpan?.fail(message, phase: 'failed', fields: {'attempts': attempt});
+      _warmupSpan = null;
       state = state.copyWith(
         phase: SandboxWarmupPhase.failed,
         errorMessage: message,
       );
       return;
     }
+    // A retryable transient — mark it so the timeline shows the retry cost
+    // without closing the span.
+    _warmupSpan?.mark('retry', fields: {'attempt': attempt, 'why': message});
     // Keep the warming pill up with a "retrying" hint; back off then retry.
     state = state.copyWith(
       phase: SandboxWarmupPhase.warming,
@@ -268,6 +308,9 @@ class SandboxWarmupController extends StateNotifier<SandboxWarmupState> {
     String? initialMessage,
     String? llmModel,
   }) {
+    // Abandon any still-open span from the failed attempt so we don't leak it.
+    _warmupSpan?.fail('retry-requested', phase: 'abandoned');
+    _warmupSpan = null;
     _started = false;
     state = const SandboxWarmupState.initial();
     warmUp(
@@ -283,11 +326,20 @@ class SandboxWarmupController extends StateNotifier<SandboxWarmupState> {
   @override
   void dispose() {
     _abandoned = true;
+    // If the screen tore down mid-warmup, record that the span ended without a
+    // READY (so a "warmup that never finished" is visible, not silently lost).
+    if (_warmupSpan != null) {
+      _warmupSpan!.stop(phase: 'disposed');
+      _warmupSpan = null;
+    }
     _cancelCurrent?.call();
     unawaited(_sub?.cancel());
     super.dispose();
   }
 }
+
+/// First 8 chars of a conversation id for compact perf lines.
+String _shortId(String id) => id.length <= 8 ? id : id.substring(0, 8);
 
 /// Family-keyed by the pre-generated conversation id. NOT autoDispose — the
 /// warmup must outlive transient rebuilds of the chat screen while the sandbox

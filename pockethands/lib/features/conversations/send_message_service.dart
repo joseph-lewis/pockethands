@@ -209,6 +209,27 @@ class SendMessageService {
         (d.contains('not found') || d.contains('not startable'));
   }
 
+  /// True when a send 404'd because the CONVERSATION itself doesn't exist
+  /// server-side yet — the verbatim `{"detail": "Conversation not found"}` the
+  /// server returns from `/app-conversations/{id}/send-message` when no
+  /// conversation row has been created for that id.
+  ///
+  /// This is the Continue-in-GoCode race (2026-06-18): the resumed chat mints a
+  /// fresh conversation id client-side and kicks a background warmup
+  /// (`stream-start`) that is the ONLY thing that creates the conversation
+  /// server-side. If the user's first manual send fires before that warmup
+  /// reaches READY, the id is unknown to the server → this 404. Treated like a
+  /// reaped sandbox by the composer ([_errorState]): the recovery is identical —
+  /// re-run the warmup (`restartAndContinue`) and re-send the held message once
+  /// the conversation/sandbox is live. Distinct from [isSandboxNotFoundError]
+  /// (which is about a once-existing sandbox being reaped) only in WORDING; the
+  /// server says "Conversation" not "Sandbox" when nothing was ever created.
+  static bool isConversationNotFoundError(String? detail) {
+    if (detail == null) return false;
+    final d = detail.toLowerCase();
+    return d.contains('conversation') && d.contains('not found');
+  }
+
   static String _humanize(DioException e) {
     switch (e.type) {
       case DioExceptionType.connectionTimeout:

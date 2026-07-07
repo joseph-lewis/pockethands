@@ -25,6 +25,8 @@
 // the on-device inference that PRODUCES local turns is the native engine
 // (T-L5b). This file is additive and does not touch the server flow.
 
+import 'dart:math' show max;
+
 import 'package:drift/drift.dart' show Value;
 
 import '../../core/cache/app_database.dart';
@@ -140,18 +142,24 @@ class LocalChatRepository {
   Future<void> appendUserAndAssistantTurn({
     required String accountId,
     required String conversationId,
-    required int userSeq,
     required String userContent,
     required String assistantContent,
   }) async {
     final localId = ensureLocalId(conversationId);
     final now = _now();
-    // Distinct, stable event ids per turn. eventId is part of the PK, so the two
-    // turns MUST differ (otherwise the assistant turn would overwrite the user
-    // turn via insertOnConflictUpdate). Derived from the ms-epoch [userSeq] +
-    // role so a retry of the SAME logical turn is idempotent rather than a
-    // duplicate (Sentinel locm1412).
+    // Compute the next seq from the CURRENT transcript inside the transaction —
+    // monotonic and collision-free regardless of wall-clock resolution (two
+    // rapid sends in the same millisecond would otherwise derive the same
+    // wall-clock-based ids and overwrite each other; Sentinel hj6t3jkd). eventId
+    // is part of the PK, so the two turns MUST differ — `u<seq>` / `a<seq>` are
+    // distinct by construction, and a brand-new seq per turn means each send
+    // appends rather than overwrites.
     await _events.attachedDatabase.transaction(() async {
+      final existing = await _events.getForConversation(accountId, localId);
+      final nextSeq =
+          existing.isEmpty ? 1 : (existing.map((e) => e.seq).reduce(max) + 1);
+      final userSeq = nextSeq;
+      final assistantSeq = nextSeq + 1;
       await _events.upsert(
         LocalEventsCompanion.insert(
           accountId: accountId,
@@ -167,8 +175,8 @@ class LocalChatRepository {
         LocalEventsCompanion.insert(
           accountId: accountId,
           conversationId: localId,
-          eventId: 'a${userSeq + 1}',
-          seq: userSeq + 1,
+          eventId: 'a$assistantSeq',
+          seq: assistantSeq,
           role: 'assistant',
           content: assistantContent,
           createdAt: Value(now),

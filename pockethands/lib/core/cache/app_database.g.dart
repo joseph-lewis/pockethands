@@ -9397,3 +9397,6 @@ mixin _$InstalledTargetsDaoMixin on DatabaseAccessor<AppDatabase> {
 mixin _$BackgroundJobsDaoMixin on DatabaseAccessor<AppDatabase> {
   $BackgroundJobsTable get backgroundJobs => attachedDatabase.backgroundJobs;
 }
+mixin _$IdeChatCacheDaoMixin on DatabaseAccessor<AppDatabase> {
+  $IdeChatCacheTable get ideChatCache => attachedDatabase.ideChatCache;
+}

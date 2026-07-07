@@ -112,3 +112,52 @@ would double-inject over an already-patched chunk, we had to restore stock first
 - The base `cc/claude-opus-4-8` path is unchanged (it never had thinking injected).
 - All non-Claude providers are unaffected (`__ceff === null` → no-op).
 - If 9Router is updated, re-run the patcher; the B3 sentinel keeps it idempotent.
+
+## Effort A/B measurement (2026-06-23) + upstream-flakiness gotcha
+
+After the fix, an A/B was run from the Mac against `ai.jeltechsolutions.com` with the
+test key to confirm "more effort = more thinking." Two important findings:
+
+**1. The patch fires exactly as designed.** `nssm-out.log` shows the diagnostics on
+every effort request, e.g.:
+```
+[CLAUDE-EFFORT] thinking enabled effort=low    budget=1024   max_tokens=8000   raised=false
+[CLAUDE-EFFORT] thinking enabled effort=medium budget=8192   max_tokens=16384  raised=true
+[CLAUDE-EFFORT] thinking enabled effort=high   budget=24576  max_tokens=32768  raised=true
+[CLAUDE-EFFORT] thinking enabled effort=xhigh  budget=32768  max_tokens=40960  raised=true
+[CLAUDE-EFFORT] thinking enabled effort=max    budget=128000 max_tokens=136192 raised=true
+```
+budget < max_tokens holds for every level; `raised=true` whenever the inbound
+`max_tokens` (8000) was below `budget+8192`.
+
+**2. GOTCHA — non-streaming long generations can spuriously "time out".** The Windows
+box's upstream connections to Anthropic are *intermittently* flaky right now:
+`[502]: fetch connect timeout` / `[RETRY] network "fetch connect timeout" retry 3/3`
+appear for **both** base `cc/claude-opus-4-8` (real 19-tool Cursor traffic) and the
+effort tests. In one log window: 356 requests, **342 completed (96%)**, 106 connect-
+timeout events, 32 `[502]`s — i.e. most blips self-heal via 9router's retry, but only
+on **streaming** requests. A `stream=false` request with a large `max_tokens` + big
+thinking budget can exceed a client's read timeout before the retry lands, which is why
+the first A/B (non-stream, 300s cap, `max`/`high`) showed `TimeoutError` while `none`
+(no thinking, short) succeeded. **This is an environmental upstream issue, not a patch
+bug.** Re-running with `stream=True` + per-call retry made all 12 calls pass first try.
+
+**Measured gradient (streaming, hard prompt, 2 runs each, all answered "4" correctly):**
+| effort | avg ttft | avg total | avg completion_tok |
+|--------|---------:|----------:|-------------------:|
+| none   | 2.8s | 12.3s |  782 |
+| low    | 1.8s | 12.0s |  970 |
+| medium | 2.3s | 14.4s | 1127 |
+| high   | 2.3s | 14.0s | 1044 |
+| xhigh  | 2.1s | 12.3s |  969 |
+| max    | 2.0s | 13.1s | 1034 |
+
+**Interpretation:** thinking is clearly ON above `none` (completion-token floor jumps
+~780 → ~970–1130 once a budget is injected), but the gradient is **non-monotonic across
+the upper levels** for this prompt. That's expected: Opus only *spends* as much thinking
+as the problem needs and stops early — a moderately hard prompt saturates well below the
+24k–128k budgets, so `high`/`xhigh`/`max` look similar. The budget is a **ceiling, not a
+target**. To see the upper levels pull away you need a prompt hard enough to actually
+consume tens of thousands of thinking tokens (long combinatorial proofs, multi-constraint
+search), and `stream=True` so transient upstream 502s self-heal. Short timeouts on
+`stream=false` will mis-read upstream flakiness as an effort/patch failure.

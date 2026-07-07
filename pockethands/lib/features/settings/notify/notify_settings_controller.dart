@@ -287,6 +287,34 @@ class NotifySettingsController extends StateNotifier<NotifySettingsState> {
     );
   }
 
+  /// Branded desktop-banner master toggle (GOCODE_NOTIFY_DESKTOP PRD §3,
+  /// `desktop.enabled`). ON by default — flips the local computer banner that
+  /// the @trygocode/notify CLI raises alongside the phone push. Server-synced,
+  /// so toggling here propagates to every linked machine on its next turn.
+  Future<void> setDesktopEnabled(bool value) {
+    return _save(
+      optimistic: state.settings.copyWith(
+        desktop: state.settings.desktop.copyWith(enabled: value),
+      ),
+      diff: <String, dynamic>{
+        'desktop': <String, dynamic>{'enabled': value},
+      },
+    );
+  }
+
+  /// Whether the desktop banner plays the system notification sound
+  /// (PRD §3 `desktop.sound`). ON by default.
+  Future<void> setDesktopSound(bool value) {
+    return _save(
+      optimistic: state.settings.copyWith(
+        desktop: state.settings.desktop.copyWith(sound: value),
+      ),
+      diff: <String, dynamic>{
+        'desktop': <String, dynamic>{'sound': value},
+      },
+    );
+  }
+
   /// Core OPTIMISTIC + REVERT write (PRD §3.6). Reflects [optimistic] in [state]
   /// immediately, PUTs the partial [diff], adopts the server's canonical merged
   /// blob on success, and restores the prior blob + metadata on failure so the

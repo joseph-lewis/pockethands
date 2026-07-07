@@ -187,6 +187,25 @@ void main() {
       expect(round.autoPush.defaultBranch, 'main');
       expect(round.commitMessage.mode, CommitMessageMode.deterministic);
     });
+
+    test('desktop settings: ON by default, parses + round-trips', () {
+      // Absent key → defaults ON (GOCODE_NOTIFY_DESKTOP PRD §3).
+      final d = NotifySettings.fromJson(<String, dynamic>{}).desktop;
+      expect(d.enabled, true);
+      expect(d.sound, true);
+      // Explicit values parse and round-trip through toJson/fromJson.
+      final parsed = NotifySettings.fromJson(<String, dynamic>{
+        'desktop': {'enabled': false, 'sound': false},
+      });
+      expect(parsed.desktop.enabled, false);
+      expect(parsed.desktop.sound, false);
+      final round = NotifySettings.fromJson(parsed.toJson());
+      expect(round.desktop.enabled, false);
+      expect(round.desktop.sound, false);
+      // toJson emits the desktop block.
+      expect(parsed.toJson()['desktop'],
+          <String, dynamic>{'enabled': false, 'sound': false});
+    });
   });
 
   group('NotifySettingsResult / NotifyProjectOverride / NotifyKey parse', () {

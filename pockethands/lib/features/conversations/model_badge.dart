@@ -139,6 +139,16 @@ class ModelBadgeController extends StateNotifier<ModelBadgeState> {
   bool _userSwitched = false;
 
   Future<void> _loadPersistedDefault() async {
+    // FIRST: try to REBIND a remembered on-device model (2026-06-20 bug fix).
+    // The previous behaviour only seeded the badge LABEL from the last-used
+    // name — it never bound a `local` profile, so a brand-new chat showed e.g.
+    // "Gemma 3 4B (it)" on the badge while `selectedModelProfileProvider` stayed
+    // null. `resolveChatLane(null, …)` then routed the send to the SERVER (the
+    // "Warming up your sandbox…" banner + "Connection timed out / Check
+    // Tailscale" error) instead of running on-device. Binding the local profile
+    // here is what actually makes the first send route to the local lane.
+    final boundLocal = await _maybeRebindLastLocalModel();
+
     String? name;
     try {
       name = await _ref.read(lastUsedModelStoreProvider).read();
@@ -149,10 +159,89 @@ class ModelBadgeController extends StateNotifier<ModelBadgeState> {
     }
     if (!mounted || name == null || name.isEmpty) return;
     _persistedDefault = name;
-    // Only seed the display when nothing more specific is set yet.
-    if (state.currentProfileName == null && !_userSwitched) {
+    // Only seed the display NAME when nothing more specific is set yet. If we
+    // already rebound a local profile above, its label is already on the badge.
+    if (!boundLocal && state.currentProfileName == null && !_userSwitched) {
       state = state.copyWith(currentProfileName: name);
     }
+  }
+
+  /// If the user's last-used model was a LOCAL (on-device) model that is still
+  /// downloaded, rebuild its `local` [LlmProfile] and BIND it into this chat's
+  /// [selectedModelProfileProvider] + the badge state, so a brand-new chat runs
+  /// on-device by default (matching the badge label) instead of falling through
+  /// to the server lane. Returns true when a local profile was bound.
+  ///
+  /// Skipped entirely when the user already switched in THIS chat, when local
+  /// models are unavailable on this platform, or when the remembered id is no
+  /// longer downloaded (graceful fallback to the server/cloud default).
+  Future<bool> _maybeRebindLastLocalModel() async {
+    if (_userSwitched) return false;
+    String? localId;
+    try {
+      localId = await _ref.read(lastUsedModelStoreProvider).readLocalModelId();
+    } catch (_) {
+      return false; // persistence unavailable — fall back to cloud default
+    }
+    if (!mounted || localId == null || localId.isEmpty) return false;
+
+    // Capability gate: never bind local on web/desktop/test.
+    final bool localEnabled;
+    try {
+      localEnabled = await _ref.read(localModelEnabledProvider.future);
+    } catch (_) {
+      return false;
+    }
+    if (!mounted || !localEnabled) return false;
+
+    // Validate the remembered model is STILL downloaded AND in the catalog —
+    // a deleted model must not silently bind a dead profile.
+    final LocalModelInfo? info;
+    try {
+      final db = _ref.read(appDatabaseProvider);
+      final downloaded = await db.localModelsDao.all();
+      if (!downloaded.any((r) => r.id == localId)) return false;
+      final catalog = await _ref.read(modelCatalogProvider.future);
+      info = catalog.byId(localId);
+    } catch (_) {
+      return false;
+    }
+    if (!mounted || info == null) return false;
+    // Don't clobber a selection that landed while we were awaiting.
+    if (_userSwitched ||
+        _ref.read(selectedModelProfileProvider(conversationId)) != null) {
+      return false;
+    }
+
+    final profile = localProfileFromEntry(ModelPickerEntry.local(info));
+    // Bind via applyProfileSelection so the SAME server-session teardown that an
+    // explicit pick triggers also runs here: dispose any server sandbox warmup
+    // that openFreshChat/_maybeWarmExistingChat kicked, so a default-local chat
+    // doesn't leave a "Warming up your sandbox…" pill (and never POSTs to the
+    // server). Then mirror the selection into the per-conversation provider.
+    await applyProfileSelection(
+      conversationId: conversationId,
+      profile: profile,
+      localModelEnabled: true,
+      disposer: _WarmupSessionDisposer(_ref),
+    );
+    if (!mounted) return false;
+    _ref.read(selectedModelProfileProvider(conversationId).notifier).state =
+        profile;
+    // Persist the per-conversation choice too, so a reopen restores it without
+    // depending on the global last-used pointer. Fire-and-forget.
+    // ignore: discarded_futures
+    persistLocalModelId(
+      _ref,
+      _ref.read(cacheScopeProvider),
+      conversationId,
+      localId,
+    ).catchError((_) {});
+    state = state.copyWith(
+      currentProfileName: info.displayName,
+      currentProfile: profile,
+    );
+    return true;
   }
 
   /// Fetch `/settings/profiles` (PRD §4.1) and stash the result in
@@ -229,6 +318,13 @@ class ModelBadgeController extends StateNotifier<ModelBadgeState> {
             .read(lastUsedModelStoreProvider)
             .write(profileName)
             .catchError((_) {});
+        // Cloud pick → clear any remembered last-used LOCAL model id, so the
+        // NEXT new chat doesn't wrongly rebind a local profile (2026-06-20).
+        // ignore: discarded_futures
+        _ref
+            .read(lastUsedModelStoreProvider)
+            .writeLocalModelId(null)
+            .catchError((_) {});
         // D2.2: set the per-conversation selected-model provider so _send() routes server.
         final serverProfile = state.profiles.cast<LlmProfile?>().firstWhere(
           (p) => p?.name == profileName,
@@ -277,6 +373,14 @@ class ModelBadgeController extends StateNotifier<ModelBadgeState> {
     // Remember this as the last-used model (T13a). Fire-and-forget.
     // ignore: discarded_futures
     _ref.read(lastUsedModelStoreProvider).write(entry.label).catchError((_) {});
+    // Remember the unambiguous LOCAL model id too (2026-06-20 bug fix) so the
+    // NEXT new chat can deterministically REBIND this on-device profile (not
+    // just show its label) — otherwise the send falls through to the server.
+    // ignore: discarded_futures
+    _ref
+        .read(lastUsedModelStoreProvider)
+        .writeLocalModelId(entry.id)
+        .catchError((_) {});
     // D2.2: set the per-conversation selected-model provider so _send() routes local.
     _ref.read(selectedModelProfileProvider(conversationId).notifier).state = profile;
     // D2.2: persist the choice to local_conversations.modelId (fire-and-forget).

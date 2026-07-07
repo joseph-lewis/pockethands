@@ -113,11 +113,9 @@ void main() {
         title: 'Pair',
         modelId: 'gemma-3-4b-it',
       );
-      final seq = DateTime.utc(2026, 1, 1).millisecondsSinceEpoch;
       await repo.appendUserAndAssistantTurn(
         accountId: accountA,
         conversationId: id,
-        userSeq: seq,
         userContent: 'this is a test',
         assistantContent: 'on-device reply',
       );
@@ -132,23 +130,35 @@ void main() {
       expect(transcript.last.content, 'on-device reply');
     });
 
-    test('appendUserAndAssistantTurn retry of same turn is idempotent', () async {
-      // Re-running the SAME logical turn (same userSeq) must NOT duplicate rows —
-      // the derived event ids collide on the PK so the second call upserts in
-      // place rather than appending a third/fourth row (Sentinel locm1412).
-      final id = await repo.startConversation(accountId: accountA, id: 'retry');
-      final seq = 1700000000000;
-      for (var i = 0; i < 2; i++) {
-        await repo.appendUserAndAssistantTurn(
-          accountId: accountA,
-          conversationId: id,
-          userSeq: seq,
-          userContent: 'q',
-          assistantContent: 'a',
-        );
-      }
+    test('appendUserAndAssistantTurn appends distinct turns back-to-back',
+        () async {
+      // Two consecutive sends in the same conversation (potentially the same
+      // wall-clock ms) must produce FOUR distinct rows in seq order — the seq is
+      // computed from the transcript inside the transaction, so it's monotonic
+      // and collision-free regardless of clock resolution (Sentinel hj6t3jkd).
+      final id = await repo.startConversation(accountId: accountA, id: 'multi');
+      await repo.appendUserAndAssistantTurn(
+        accountId: accountA,
+        conversationId: id,
+        userContent: 'q1',
+        assistantContent: 'a1',
+      );
+      await repo.appendUserAndAssistantTurn(
+        accountId: accountA,
+        conversationId: id,
+        userContent: 'q2',
+        assistantContent: 'a2',
+      );
       final transcript = await repo.hydrate(accountA, id);
-      expect(transcript.length, 2, reason: 'no duplicate turns after retry');
+      expect(transcript.length, 4, reason: 'both turns append, none overwritten');
+      expect(transcript.map((e) => e.content), ['q1', 'a1', 'q2', 'a2']);
+      expect(transcript.map((e) => e.eventId).toSet().length, 4,
+          reason: 'all four event ids distinct');
+      // seq is strictly increasing.
+      final seqs = transcript.map((e) => e.seq).toList();
+      for (var i = 1; i < seqs.length; i++) {
+        expect(seqs[i] > seqs[i - 1], isTrue);
+      }
     });
 
     test('listConversations is most-recently-updated first', () async {

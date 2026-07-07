@@ -378,6 +378,51 @@ void main() {
     });
   });
 
+  group('SendMessageService.isConversationNotFoundError (Continue-in-GoCode '
+      'race)', () {
+    test('matches the bare "Conversation not found" server detail', () {
+      // The 404 the server returns from /send-message/{id} when the resumed
+      // chat's first send beats the background warmup that creates it.
+      expect(
+        SendMessageService.isConversationNotFoundError('Conversation not found'),
+        isTrue,
+      );
+    });
+
+    test('is case-insensitive and tolerant of surrounding text', () {
+      expect(
+        SendMessageService.isConversationNotFoundError(
+          'CONVERSATION NOT FOUND: 12bbea5e-...',
+        ),
+        isTrue,
+      );
+    });
+
+    test('does not misfire on a reaped SANDBOX (handled separately)', () {
+      // A reaped sandbox has its own detector + identical recovery; this
+      // detector is about the conversation row never having been created.
+      expect(
+        SendMessageService.isConversationNotFoundError(
+          'Sandbox not found: oh-agent-server-abc123',
+        ),
+        isFalse,
+      );
+    });
+
+    test('does not misfire on unrelated errors or null', () {
+      expect(SendMessageService.isConversationNotFoundError(null), isFalse);
+      expect(
+        SendMessageService.isConversationNotFoundError('Server error 500'),
+        isFalse,
+      );
+      // "not found" without "conversation" must not match.
+      expect(
+        SendMessageService.isConversationNotFoundError('Repository not found'),
+        isFalse,
+      );
+    });
+  });
+
   group('Composer widget', () {
     testWidgets('renders inside ChatScreen with send button disabled when empty',
         (tester) async {

@@ -127,6 +127,39 @@ void main() {
       final store = InMemoryLastUsedModelStore('  opus ');
       expect(await store.read(), 'opus');
     });
+
+    // 2026-06-20 bug fix: the local-model-id slot is what lets a NEW chat
+    // deterministically rebind an on-device profile (instead of routing the
+    // first send to the server and timing out with "Check Tailscale").
+    test('local model id write then read round-trips', () async {
+      final store = InMemoryLastUsedModelStore();
+      expect(await store.readLocalModelId(), isNull);
+      await store.writeLocalModelId('gemma-3-4b-it');
+      expect(await store.readLocalModelId(), 'gemma-3-4b-it');
+      expect(store.peekLocalModelId(), 'gemma-3-4b-it');
+    });
+
+    test('local model id: blank/null write clears it', () async {
+      final store = InMemoryLastUsedModelStore(null, 'gemma-3-4b-it');
+      expect(await store.readLocalModelId(), 'gemma-3-4b-it');
+      // A cloud pick clears the remembered local id (null).
+      await store.writeLocalModelId(null);
+      expect(await store.readLocalModelId(), isNull);
+      // Blank also clears.
+      await store.writeLocalModelId('gemma-3-4b-it');
+      await store.writeLocalModelId('   ');
+      expect(await store.readLocalModelId(), isNull);
+    });
+
+    test('local model id and profile name are independent slots', () async {
+      final store = InMemoryLastUsedModelStore('Gemma 3 4B (it)', 'gemma-3-4b');
+      expect(await store.read(), 'Gemma 3 4B (it)');
+      expect(await store.readLocalModelId(), 'gemma-3-4b');
+      // Clearing one leaves the other intact.
+      await store.writeLocalModelId(null);
+      expect(await store.read(), 'Gemma 3 4B (it)');
+      expect(await store.readLocalModelId(), isNull);
+    });
   });
 
   group('ModelBadgeController seeds from persisted default', () {

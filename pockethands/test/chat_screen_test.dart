@@ -38,6 +38,8 @@ import 'package:pockethands/features/conversations/message_bubble.dart';
 import 'package:pockethands/features/conversations/question_card.dart';
 import 'package:pockethands/features/conversations/repo_identity.dart';
 import 'package:pockethands/features/conversations/status_pill.dart';
+import 'package:pockethands/features/ide_chats/ide_chats_service.dart';
+import 'package:pockethands/features/ide_chats/resume_seed.dart';
 import 'package:pockethands/services/ralph_api.dart';
 import 'package:pockethands/widgets/ralph_status_tile.dart';
 
@@ -184,6 +186,7 @@ ProviderScope _harness({
   required String conversationId,
   Duration pollInterval = const Duration(days: 1),
   bool loopActive = false,
+  ResumeSeed? resumeSeed,
 }) {
   return ProviderScope(
     overrides: [
@@ -192,6 +195,10 @@ ProviderScope _harness({
       authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
       githubOAuthServiceProvider.overrideWithValue(_StubGitHubOAuthService()),
       chatEventsPollIntervalProvider.overrideWithValue(pollInterval),
+      // Continue-in-GoCode resume: stage the imported transcript as a seed so
+      // the chat renders read-only history bubbles (paginated) on open.
+      if (resumeSeed != null)
+        resumeSeedProvider(conversationId).overrideWith((ref) => resumeSeed),
       // Resolve the AppBar title synchronously to the fallback label so the
       // chat tests don't depend on (and aren't slowed by) the
       // `/app-conversations/search` round-trip the title FutureProvider would
@@ -448,6 +455,100 @@ void main() {
         eventReqs.first.uri.path,
         '/api/v1/conversation/conv-1/events/search',
       );
+    });
+
+    testWidgets(
+        'resume seed is paginated: shows the last page + "Load earlier", '
+        'and tapping it reveals older turns', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      // Empty server backlog (brand-new resumed conversation, sandbox booting).
+      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+
+      // A long imported transcript: 70 messages (> the 30 initial page). Each
+      // is uniquely identifiable so we can assert which are rendered.
+      final seed = ResumeSeed(
+        sourceLabel: 'Cursor',
+        title: 'Imported chat',
+        messages: <IdeChatMessage>[
+          for (var i = 0; i < 70; i++)
+            IdeChatMessage(
+              role: i.isEven ? 'user' : 'assistant',
+              content: 'seedmsg-$i',
+            ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        _harness(
+          store: store,
+          adapter: adapter,
+          conversationId: 'conv-1',
+          resumeSeed: seed,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // The OLDEST message (seedmsg-0) is NOT materialised — it's outside the
+      // 30-message tail window, so it isn't in the model list at all (not merely
+      // below/above the fold). This proves the transcript is paginated and not
+      // fully laid out on open (the perf + "disappears on scroll" fix).
+      expect(find.text('seedmsg-0'), findsNothing);
+
+      // Scroll UP to the top to reach the "Load earlier messages" header (the
+      // list opens anchored at the bottom, so the header starts off-screen).
+      // Negative delta scrolls toward the top in a forward list.
+      final scrollable = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('load-earlier-seeded')),
+        -300,
+        scrollable: scrollable,
+      );
+      expect(
+        find.byKey(const ValueKey('load-earlier-seeded')),
+        findsOneWidget,
+      );
+
+      // Tapping "Load earlier" reveals another 30-message page (60 of 70 now in
+      // the model). seedmsg-10 (was hidden) is now materialised; seedmsg-0 (still
+      // outside the 60 window: 70 - 60 = 10 hidden) remains absent.
+      await tester.tap(find.byKey(const ValueKey('load-earlier-seeded')));
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('seedmsg-10'),
+        -300,
+        scrollable: scrollable,
+      );
+      expect(find.text('seedmsg-10'), findsOneWidget);
+      expect(find.text('seedmsg-0'), findsNothing);
+    });
+
+    testWidgets(
+        'resume seed below the page size shows NO "Load earlier" header',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+      final seed = ResumeSeed(
+        sourceLabel: 'Cursor',
+        title: 'Short chat',
+        messages: <IdeChatMessage>[
+          for (var i = 0; i < 5; i++)
+            IdeChatMessage(role: 'user', content: 'shortmsg-$i'),
+        ],
+      );
+      await tester.pumpWidget(
+        _harness(
+          store: store,
+          adapter: adapter,
+          conversationId: 'conv-1',
+          resumeSeed: seed,
+        ),
+      );
+      await tester.pumpAndSettle();
+      // All 5 fit in the first page → no pagination header.
+      expect(find.byKey(const ValueKey('load-earlier-seeded')), findsNothing);
     });
 
     testWidgets('F7 renders chat sub-app-bar pills without clipping title', (

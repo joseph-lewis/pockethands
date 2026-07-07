@@ -56,9 +56,15 @@
 //     them into three files would scatter the same conceptual unit
 //     across the tree without buying any isolation.
 
+import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:record/record.dart';
 
 import '../core/api/api_client.dart';
 import '../core/server/server_config.dart';
@@ -170,6 +176,140 @@ class SystemMicButtonService implements MicButtonService {
   }
 }
 
+/// Real on-device recorder backed by the `record` plugin
+/// (PRD §7.4, task T6). Records a short low-bitrate AAC clip to a
+/// temp file, then reads the bytes back on [stop] so the
+/// [TranscriptionService] (server-side Whisper) can transcribe it.
+///
+/// Lifecycle contract (driven by [MicButtonController]):
+///   start()  → begin capture to a fresh temp file.
+///   stop()   → stop capture, read the file bytes, delete the file,
+///              return a [RecordedClip]. Empty clip if nothing was
+///              captured (so the controller shows "couldn't catch
+///              that" instead of POSTing 0 bytes).
+///   cancel() → stop capture if active, delete the temp file, return
+///              nothing. Idempotent.
+///
+/// One [AudioRecorder] instance is reused across takes (the plugin
+/// is designed for reuse); it is disposed when the provider is torn
+/// down via [dispose].
+class RecordMicButtonService implements MicButtonService {
+  RecordMicButtonService({AudioRecorder? recorder})
+      : _recorder = recorder ?? AudioRecorder();
+
+  final AudioRecorder _recorder;
+
+  /// Path of the file the current take is being written to, or null
+  /// when idle. Used by [stop] / [cancel] to read + clean up.
+  String? _activePath;
+
+  /// MIME the active encoder produces; surfaced on the [RecordedClip]
+  /// so the multipart upload labels the part correctly.
+  static const String _mime = 'audio/aac';
+
+  @override
+  Future<void> start() async {
+    // Defensive: if a previous take somehow leaked, cancel it first
+    // so we never have two recorders fighting for the mic.
+    if (_activePath != null) {
+      await cancel();
+    }
+    final String path;
+    try {
+      final dir = await getTemporaryDirectory();
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      path = '${dir.path}/pockethands_mic_$stamp.m4a';
+    } catch (e) {
+      throw MicButtonException('Could not prepare a recording file.');
+    }
+    try {
+      await _recorder.start(
+        const RecordConfig(
+          encoder: AudioEncoder.aacLc,
+          bitRate: 64000,
+          sampleRate: 16000,
+          numChannels: 1,
+        ),
+        path: path,
+      );
+    } catch (e) {
+      throw MicButtonException('Could not start recording. $e');
+    }
+    _activePath = path;
+  }
+
+  @override
+  Future<RecordedClip> stop() async {
+    final path = _activePath;
+    _activePath = null;
+    if (path == null) {
+      return RecordedClip(
+        bytes: Uint8List(0),
+        mimeType: _mime,
+        durationMs: 0,
+      );
+    }
+    String? stoppedPath;
+    try {
+      stoppedPath = await _recorder.stop();
+    } catch (e) {
+      // Best-effort cleanup, then surface the error.
+      await _safeDelete(path);
+      throw MicButtonException('Recording failed. $e');
+    }
+    final filePath = stoppedPath ?? path;
+    final file = File(filePath);
+    Uint8List bytes;
+    try {
+      bytes = await file.exists()
+          ? await file.readAsBytes()
+          : Uint8List(0);
+    } catch (e) {
+      bytes = Uint8List(0);
+    }
+    await _safeDelete(filePath);
+    return RecordedClip(
+      bytes: bytes,
+      mimeType: _mime,
+      // The controller owns the user-facing elapsed timer; we report
+      // a non-zero placeholder only so RecordedClip.isEmpty stays
+      // false for a clip that actually has bytes.
+      durationMs: bytes.isEmpty ? 0 : 1,
+    );
+  }
+
+  @override
+  Future<void> cancel() async {
+    final path = _activePath;
+    _activePath = null;
+    try {
+      if (await _recorder.isRecording()) {
+        await _recorder.cancel();
+      }
+    } catch (_) {
+      // Best-effort — the recorder may already be stopped.
+    }
+    if (path != null) {
+      await _safeDelete(path);
+    }
+  }
+
+  /// Release the underlying plugin. Called when the Riverpod provider
+  /// is disposed (chat closed).
+  void dispose() {
+    unawaited(_recorder.dispose());
+  }
+
+  static Future<void> _safeDelete(String path) async {
+    try {
+      final f = File(path);
+      if (await f.exists()) await f.delete();
+    } catch (_) {
+      // Temp file; OS will reap it eventually if delete fails.
+    }
+  }
+}
+
 /// Transcription side of the mic flow. Separate interface because
 /// on-device `speech_to_text` may not be wired in even when a real
 /// recorder is (and vice versa for a future server-side Whisper).
@@ -244,11 +384,50 @@ class SystemMicPermissionGate implements MicPermissionGate {
   }
 }
 
+/// Real permission gate backed by `permission_handler` (PRD §9).
+/// Requests `Permission.microphone` on first press; returns true on
+/// grant. On permanent denial (`isPermanentlyDenied`) it opens the
+/// app settings so the user can flip the toggle, and still returns
+/// false so the controller surfaces the "enable mic" affordance.
+class PermissionHandlerMicGate implements MicPermissionGate {
+  const PermissionHandlerMicGate();
+
+  @override
+  Future<bool> request() async {
+    try {
+      final status = await Permission.microphone.status;
+      if (status.isGranted) return true;
+      if (status.isPermanentlyDenied) {
+        // Can't re-prompt; bounce the user to Settings. Still false
+        // so the controller shows the denied path this press.
+        unawaited(openAppSettings());
+        return false;
+      }
+      final result = await Permission.microphone.request();
+      if (result.isPermanentlyDenied) {
+        unawaited(openAppSettings());
+      }
+      return result.isGranted;
+    } catch (_) {
+      // Plugin missing / platform without a mic → treat as denied so
+      // the controller never crashes.
+      return false;
+    }
+  }
+}
+
 /// Riverpod-injectable singletons — overridden by widget tests to
 /// inject deterministic fakes (same pattern as
 /// `imageAttachmentServiceProvider` / `clipboardImageServiceProvider`).
+///
+/// Production wires the REAL on-device recorder ([RecordMicButtonService])
+/// on mobile/desktop and falls back to the no-op [SystemMicButtonService]
+/// on web (the `record` web path needs extra wiring we don't ship yet).
 final micButtonServiceProvider = Provider<MicButtonService>((ref) {
-  return const SystemMicButtonService();
+  if (kIsWeb) return const SystemMicButtonService();
+  final service = RecordMicButtonService();
+  ref.onDispose(service.dispose);
+  return service;
 });
 
 /// Defaults to the real [ServerTranscriptionService] (POSTs the clip
@@ -260,13 +439,25 @@ final micButtonServiceProvider = Provider<MicButtonService>((ref) {
 /// so a test that never grants the mic never reaches this). The
 /// [SystemTranscriptionService] stub above is kept as a fallback for
 /// tests that want an always-empty transcriber without a real Dio.
-final transcriptionServiceProvider = Provider<TranscriptionService>((ref) {
+final transcriptionServiceProvider =
+    Provider.family<TranscriptionService, String>((ref, conversationId) {
+  // Pass the active conversationId (when it's a real server chat) so
+  // the server can pull recent-turn context — the "learns from your
+  // project / chat" Whisper biasing in `server/transcription/
+  // context.py`. Local/offline chats and the empty id fall through
+  // with no conversation context (still a fully working transcribe).
+  final convId =
+      (conversationId.isEmpty || conversationId.startsWith('local:'))
+          ? null
+          : conversationId;
   return ServerTranscriptionService(
     dio: ref.watch(authenticatedDioProvider),
     baseUrl: ref.watch(serverConfigProvider).baseUrl,
+    conversationId: convId,
   );
 });
 
 final micPermissionGateProvider = Provider<MicPermissionGate>((ref) {
-  return const SystemMicPermissionGate();
+  if (kIsWeb) return const SystemMicPermissionGate();
+  return const PermissionHandlerMicGate();
 });

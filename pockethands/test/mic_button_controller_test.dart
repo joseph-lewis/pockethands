@@ -668,4 +668,57 @@ void main() {
       expectNoAppendAndShowsSnackBar(h.controller);
     });
   });
+
+  group('tap-to-toggle (Wispr-style)', () {
+    test('first tap from idle starts recording in hands-free', () async {
+      final h = _build();
+      await h.controller.onToggleTap();
+      expect(h.recorder.starts, 1);
+      expect(h.controller.state.phase, MicState.lockedHandsFree);
+      expect(h.haptics.starts, 1);
+      expect(h.controller.state.isActive, isTrue);
+      h.controller.dispose();
+    });
+
+    test('permission denial blocks tap-start, emits denied effect',
+        () async {
+      final h = _build(grantPermission: false);
+      await h.controller.onToggleTap();
+      expect(h.recorder.starts, 0);
+      expect(h.controller.state.phase, MicState.idle);
+      expect(h.controller.state.permissionDenied, isTrue);
+      expect(
+        h.controller.emittedEffects.last,
+        isA<MicEffectPermissionDenied>(),
+      );
+      h.controller.dispose();
+    });
+
+    test('second tap stops + transcribes + appends', () async {
+      final h = _build(transcript: 'tap dictated text');
+      await h.controller.onToggleTap(); // start
+      await h.controller.onToggleTap(); // stop
+      expect(h.recorder.stops, 1);
+      expect(h.transcriber.calls, hasLength(1));
+      expect(h.controller.state.phase, MicState.idle);
+      expect(
+        h.controller.emittedEffects.whereType<MicEffectAppendTranscription>(),
+        hasLength(1),
+      );
+      expect(h.controller.state.lastTranscription, 'tap dictated text');
+      h.controller.dispose();
+    });
+
+    test('tap is ignored while transcribing (no double take)', () async {
+      final h = _build();
+      await h.controller.onToggleTap(); // start (hands-free)
+      // Drive into transcribing then assert a tap during it is a no-op.
+      // We simulate by checking that a second+third tap only stop once.
+      final fut = h.controller.onToggleTap(); // stop → transcribe
+      await h.controller.onToggleTap(); // racing tap during/after
+      await fut;
+      expect(h.recorder.stops, 1, reason: 'only one stop for one take');
+      h.controller.dispose();
+    });
+  });
 }

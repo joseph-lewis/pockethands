@@ -620,6 +620,36 @@ class _WhatGetsNotifiedGroup extends StatelessWidget {
           enabled: !state.saving,
           onTap: () => _pickMinDuration(context),
         ),
+        // Branded desktop banners on the computer (GOCODE_NOTIFY_DESKTOP PRD §3).
+        // ON by default — the @trygocode/notify CLI raises a "GoCode" banner on
+        // your Mac/Windows/Linux machine alongside the phone push. Server-synced
+        // so this toggle flips the computer banner everywhere.
+        SwitchListTile(
+          key: const ValueKey('notify-desktop-switch'),
+          secondary: const Icon(Icons.desktop_windows_outlined),
+          title: const Text('Desktop notifications'),
+          subtitle: const Text(
+            'Also show a GoCode banner on your computer when a coding run '
+            'finishes. On by default (needs the @trygocode/notify tool).',
+          ),
+          value: state.settings.desktop.enabled,
+          onChanged: state.saving
+              ? null
+              : (v) => controller.setDesktopEnabled(v),
+        ),
+        if (state.settings.desktop.enabled)
+          SwitchListTile(
+            key: const ValueKey('notify-desktop-sound-switch'),
+            secondary: const Icon(Icons.volume_up_outlined),
+            title: const Text('Desktop sound'),
+            subtitle: const Text(
+              'Play a sound with the computer banner.',
+            ),
+            value: state.settings.desktop.sound,
+            onChanged: state.saving
+                ? null
+                : (v) => controller.setDesktopSound(v),
+          ),
       ],
     );
   }

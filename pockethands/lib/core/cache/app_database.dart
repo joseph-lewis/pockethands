@@ -374,6 +374,7 @@ class AppDatabase extends _$AppDatabase {
   late final OfflineEditReposDao offlineEditReposDao = OfflineEditReposDao(this);
   late final LocalConversationsDao localConversationsDao = LocalConversationsDao(this);
   late final LocalEventsDao localEventsDao = LocalEventsDao(this);
+  late final IdeChatCacheDao ideChatCacheDao = IdeChatCacheDao(this);
 
   @override
   int get schemaVersion => 9;
@@ -1182,4 +1183,51 @@ class BackgroundJobsDao extends DatabaseAccessor<AppDatabase>
   Future<int> deleteForAccount(String accountId) =>
       (delete(backgroundJobs)..where((j) => j.accountId.equals(accountId)))
           .go();
+}
+
+/// IDE-chat transcript cache DAO (D4.1). ACCOUNT-SCOPED: every read/delete is
+/// `WHERE account_id = ?` (AGENTS.md rule 3) so account A can never read
+/// account B's cached IDE transcripts. Powers the stale-while-revalidate
+/// "Continue in GoCode loads instantly + works offline" flow: the viewer shows
+/// the cached transcript immediately, then a background fetch upserts the fresh
+/// copy. Composite PK `(id, account_id)` so the same external chat id under two
+/// accounts is two distinct rows.
+@DriftAccessor(tables: [IdeChatCache])
+class IdeChatCacheDao extends DatabaseAccessor<AppDatabase>
+    with _$IdeChatCacheDaoMixin {
+  IdeChatCacheDao(super.db);
+
+  /// Insert or replace a cached transcript (account-fenced).
+  Future<void> upsert(IdeChatCacheCompanion row) =>
+      into(ideChatCache).insertOnConflictUpdate(row);
+
+  /// One cached transcript by external chat id, account-fenced. `null` when not
+  /// cached for [accountId] (first open / evicted).
+  Future<IdeChatCacheData?> getById(String accountId, String id) =>
+      (select(ideChatCache)
+            ..where((t) => t.accountId.equals(accountId) & t.id.equals(id)))
+          .getSingleOrNull();
+
+  /// All cached transcripts for [accountId], most-recently-updated first.
+  Future<List<IdeChatCacheData>> getForAccount(String accountId) =>
+      (select(ideChatCache)
+            ..where((t) => t.accountId.equals(accountId))
+            ..orderBy([
+              (t) => OrderingTerm(
+                    expression: t.updatedAt,
+                    mode: OrderingMode.desc,
+                  ),
+            ]))
+          .get();
+
+  /// Remove one cached transcript, account-fenced ("delete my synced chats" /
+  /// eviction).
+  Future<int> remove(String accountId, String id) =>
+      (delete(ideChatCache)
+            ..where((t) => t.accountId.equals(accountId) & t.id.equals(id)))
+          .go();
+
+  /// Delete all cached transcripts for an account (logout cleanup).
+  Future<int> deleteForAccount(String accountId) =>
+      (delete(ideChatCache)..where((t) => t.accountId.equals(accountId))).go();
 }

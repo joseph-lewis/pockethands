@@ -11,15 +11,28 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/cache/app_database.dart' show appDatabaseProvider;
+import '../../core/cache/cache_scope.dart';
+import '../../core/connectivity/connectivity_controller.dart';
+import '../../core/diagnostics/perf_log.dart';
 import '../../core/server/server_config.dart';
 import '../../services/push_notification_service.dart' show sourceLabelFor;
+import '../conversations/chat_screen.dart' show ChatScreen;
 import '../conversations/new_chat/open_fresh_chat.dart';
+import '../conversations/new_chat/sandbox_warmup_controller.dart'
+    show generateConversationUuidV4;
+import '../conversations/profiles_service.dart' show LlmProfile, ProfileKind;
+import '../local_models/local_chat_providers.dart'
+    show localChatRepositoryProvider, selectedModelProfileProvider;
+import '../local_models/model_manager_screen.dart' show ModelManagerScreen;
 import '../projects/git_repositories_service.dart';
 import '../projects/repository.dart';
 import '../settings/linked_providers/linked_providers_controller.dart';
-import 'continue_in_gocode.dart' show buildIdeSeedMessage;
+import 'ide_chat_cache_repository.dart';
 import 'ide_chats_list_screen.dart';
+import 'offline_continue_decision.dart';
 import 'ide_chats_service.dart';
+import 'resume_seed.dart' show ResumeSeed, resumeSeedProvider;
 
 class ExternalIdeChatScreen extends ConsumerStatefulWidget {
   const ExternalIdeChatScreen({super.key, required this.externalChatId});
@@ -37,6 +50,18 @@ class ExternalIdeChatScreen extends ConsumerStatefulWidget {
 class _ExternalIdeChatScreenState extends ConsumerState<ExternalIdeChatScreen> {
   IdeChatDetailResult? _result;
   bool _loading = true;
+
+  /// True while "Continue in GoCode" is resolving the repo + staging the resume
+  /// seed before navigating. Drives the inline button spinner + disabled state
+  /// so the ~3s resolve no longer looks like a frozen tap (UX 2026-06-18).
+  bool _continuing = false;
+
+  /// Eager repo-resolution started the moment the transcript loads (UX
+  /// 2026-06-18 "keep it in memory so Continue is instant"). When the user taps
+  /// Continue we await THIS future instead of starting a fresh resolve — so the
+  /// common case (resolve already finished) is instant. Best-effort: a failure
+  /// resolves to null and Continue falls back to a live resolve / the picker.
+  Future<Repository?>? _repoPrefetch;
 
   final ScrollController _scrollController = ScrollController();
 
@@ -58,19 +83,101 @@ class _ExternalIdeChatScreenState extends ConsumerState<ExternalIdeChatScreen> {
     super.dispose();
   }
 
+  /// Cache-first load (D4.1 "loads instantly + works offline"):
+  ///   1. Read the on-device [IdeChatCache] FIRST and paint it immediately, so a
+  ///      previously-opened IDE chat shows its transcript with zero network wait
+  ///      (and renders fine fully offline).
+  ///   2. Fire the live server fetch in the BACKGROUND. On success, repaint with
+  ///      the fresh copy and upsert it into the cache (stale-while-revalidate).
+  ///      On failure WHILE we already have a cached copy, keep the cache (don't
+  ///      flip a working offline view into an error). With NO cache, surface the
+  ///      fetch result as before (loading spinner → result/error).
   Future<void> _load() async {
-    setState(() => _loading = true);
+    // Times opening a synced IDE chat: cache lookup → cache-hit paint →
+    // network refresh → done. Tells you whether opens are instant (cache hit)
+    // or blocked on the server, and surfaces load errors in the [PERF] stream.
+    final span = PerfLog.start('ide_chat.open', fields: {
+      'chat': _shortIde(widget.externalChatId),
+    });
+    final accountId = ref.read(cacheScopeProvider);
+    final cacheRepo = ref.read(ideChatCacheRepositoryProvider);
+
+    // 1. Cache-first paint.
+    IdeChatDetail? cached;
+    if (accountId != null) {
+      cached = await cacheRepo.get(accountId, widget.externalChatId);
+    }
+    if (!mounted) {
+      span.stop(phase: 'unmounted');
+      return;
+    }
+    if (cached != null) {
+      span.mark('cache-hit', fields: {'messages': cached.messages.length});
+      setState(() {
+        _result = IdeChatDetailOk(cached!);
+        _loading = false;
+      });
+      _scheduleInitialJump();
+      _warmRepoPrefetch(cached);
+    } else {
+      span.mark('cache-miss');
+      setState(() => _loading = true);
+    }
+
+    // 2. Background refresh (skip the spinner if we already painted a cache hit).
     final baseUrl = ref.read(serverConfigProvider).baseUrl;
     final result = await ref.read(ideChatsServiceProvider).getChat(
           baseUrl: baseUrl,
           externalChatId: widget.externalChatId,
         );
-    if (!mounted) return;
+    if (!mounted) {
+      span.stop(phase: 'unmounted');
+      return;
+    }
+
+    if (result is IdeChatDetailOk) {
+      span.stop(phase: 'done', fields: {
+        'source': 'network',
+        'messages': result.detail.messages.length,
+      });
+      setState(() {
+        _result = result;
+        _loading = false;
+      });
+      _scheduleInitialJump();
+      _warmRepoPrefetch(result.detail);
+      // Persist the fresh copy so the NEXT open is instant + offline-capable.
+      if (accountId != null) {
+        unawaited(cacheRepo.put(accountId, result.detail).catchError((_) {}));
+      }
+      return;
+    }
+
+    // Refresh failed. If we already painted a cached copy, KEEP it — a network
+    // hiccup must never turn a working (offline) transcript into an error page.
+    if (cached != null) {
+      // Served from cache; the network refresh failed but didn't degrade UX.
+      span.stop(phase: 'done', fields: {'source': 'cache', 'refresh': 'failed'});
+      setState(() => _loading = false);
+      return;
+    }
+    // No cache AND network failed → this is the user-visible error page.
+    span.fail(_loadErrorOf(result), phase: 'failed');
     setState(() {
       _result = result;
       _loading = false;
     });
-    _scheduleInitialJump();
+  }
+
+  /// Warm the repo resolution for "Continue in GoCode" so the tap is instant
+  /// (UX 2026-06-18). Best-effort + cached on the future; a failure (offline /
+  /// no match) resolves to null and Continue degrades to a live resolve / picker.
+  void _warmRepoPrefetch(IdeChatDetail detail) {
+    if (detail.repoLabel != null && detail.repoLabel!.trim().isNotEmpty) {
+      _repoPrefetch =
+          _tryAutoResolveRepo(detail.repoLabel!, detail.gitProvider)
+              .catchError((Object _) => null);
+    }
   }
 
   /// Schedule the one-shot post-frame jump to the bottom of the transcript.
@@ -130,39 +237,86 @@ class _ExternalIdeChatScreenState extends ConsumerState<ExternalIdeChatScreen> {
     IdeChatDetail detail,
     String sourceLabel,
   ) async {
+    if (_continuing) return; // guard double-taps while resolving
+    // Times the Continue-in-GoCode handoff: tap → repo resolve → open the live
+    // chat. The biggest "why is Continue slow?" contributor is repo resolution
+    // (the ~3s gap), which this span isolates.
+    final span = PerfLog.start('ide_chat.continue', fields: {
+      'chat': _shortIde(widget.externalChatId),
+    });
     // Capture the router BEFORE the await so we never touch a possibly-defunct
     // BuildContext across the async gap (analyzer-clean + correct).
     final router = GoRouter.of(context);
 
-    final seed = buildIdeSeedMessage(
+    // The imported transcript becomes a RESUME SEED (UX 2026-06-18): the new
+    // chat shows it as read-only history bubbles + an EMPTY composer; the
+    // transcript is folded into the model's context on the first send. This
+    // replaces the old "dump the transcript into the composer prompt" flow.
+    // Merge consecutive same-role records into ONE message per turn — exactly
+    // what the read-only viewer does (see the [ListView] below) — BEFORE staging
+    // the seed. A raw Cursor transcript stores a single agent turn as many small
+    // records (text, tool call, more text, …); without merging the resumed chat
+    // renders dozens of tiny bubbles, which is both visually choppy AND much
+    // slower to lay out (more widgets → the auto-scroll-to-bottom has to measure
+    // far more before it can settle). Merging cuts bubble count dramatically and
+    // makes the resumed view match the viewer the user just saw.
+    final resumeSeed = ResumeSeed(
       sourceLabel: sourceLabel,
-      messages: detail.messages,
+      messages: _mergeConsecutiveByRole(detail.messages),
       title: detail.title,
     );
 
-    Repository? repo;
+    // OFFLINE FALLBACK (D4.1): "Continue in GoCode" normally warms a SERVER
+    // sandbox, which needs the network. When the device is offline we instead
+    // open a LOCAL on-device chat seeded with the (cached) transcript, routed to
+    // an on-device model — so a previously-opened IDE chat can be continued with
+    // no connection. The transcript itself is already available offline via the
+    // IdeChatCache (we cache-first on open). Online → unchanged (server lane).
+    if (ref.read(connectivityControllerProvider).isOffline) {
+      span.mark('offline-branch');
+      await _continueOffline(router, detail, resumeSeed);
+      span.stop(phase: 'offline-done');
+      return;
+    }
 
-    // UX 2026-06-17: AUTO-PROCEED. The synced chat already captured the git repo
-    // it was running against (repo_label + git_provider) at capture time, so try
-    // hard to resolve it to one of the user's GoCode-visible repos and skip the
-    // picker entirely. Only when it genuinely can't be matched (private repo the
-    // user can't see, a non-git folder, etc.) do we fall back to the picker.
-    if (detail.repoLabel != null && detail.repoLabel!.trim().isNotEmpty) {
-      repo = await _tryAutoResolveRepo(detail.repoLabel!, detail.gitProvider);
+    // Inline spinner + disable while we resolve the repo (the ~3s gap the user
+    // saw with no feedback). Cleared on every exit path (return / picker
+    // cancel / navigate).
+    setState(() => _continuing = true);
+
+    Repository? repo;
+    try {
+      // UX 2026-06-17: AUTO-PROCEED. The synced chat already captured the git
+      // repo it was running against (repo_label + git_provider), so resolve it
+      // to one of the user's GoCode-visible repos and skip the picker. Only when
+      // it genuinely can't be matched do we fall back to the picker.
+      // UX 2026-06-18: prefer the eager prefetch started on load (usually
+      // already resolved → instant); only resolve live if there's no prefetch.
+      if (detail.repoLabel != null && detail.repoLabel!.trim().isNotEmpty) {
+        repo = await (_repoPrefetch ??
+            _tryAutoResolveRepo(detail.repoLabel!, detail.gitProvider));
+      }
+    } finally {
+      if (mounted) setState(() => _continuing = false);
+    }
+    if (!mounted) {
+      span.stop(phase: 'unmounted');
+      return;
     }
 
     if (repo != null) {
-      // Auto-resolved — jump STRAIGHT into the live chat (no launcher page) with
-      // the transcript pre-filled in the (editable) composer so the user can add
-      // voice / photos / docs and review before sending. Branch: the branch the
-      // conversation was on when known, else the repo DEFAULT (null => "main").
+      span.mark('repo-resolved', fields: {'repo': repo.fullName});
+      // Auto-resolved — jump STRAIGHT into the live chat (no launcher page).
+      // Branch: the conversation's branch when known, else the repo DEFAULT.
+      // Hands off to the warming chat; sandbox.warmup span takes over timing.
+      span.stop(phase: 'handoff', fields: {'lane': 'auto-repo'});
       unawaited(openFreshChat(
         ref: ref,
         router: router,
         fullName: repo.fullName,
         gitProvider: repo.gitProvider,
         branch: detail.branch,
-        seedComposerText: seed,
+        resumeSeed: resumeSeed,
       ));
       return;
     }
@@ -173,17 +327,125 @@ class _ExternalIdeChatScreenState extends ConsumerState<ExternalIdeChatScreen> {
     final hint = (detail.repoLabel != null && detail.repoLabel!.trim().isNotEmpty)
         ? 'From ${detail.repoLabel} — pick the project to continue in'
         : null;
+    span.mark('picker-shown');
     final picked = await _showRepoPicker(hint);
-    if (picked == null) return;
+    if (picked == null) {
+      span.stop(phase: 'picker-cancelled');
+      return;
+    }
+    if (!mounted) {
+      span.stop(phase: 'unmounted');
+      return;
+    }
 
+    span.stop(phase: 'handoff', fields: {'lane': 'picker'});
     unawaited(openFreshChat(
       ref: ref,
       router: router,
       fullName: picked.fullName,
       gitProvider: picked.gitProvider,
       branch: detail.branch,
-      seedComposerText: seed,
+      resumeSeed: resumeSeed,
     ));
+  }
+
+  /// Offline "Continue in GoCode" (D4.1): open a LOCAL on-device chat seeded
+  /// with the transcript instead of warming a server sandbox (which needs the
+  /// network). Resolves an on-device model (default local profile if set, else
+  /// the first downloaded model). With NO downloaded model an offline continue
+  /// is impossible — we surface a clear "download a local model / reconnect"
+  /// prompt with a one-tap route to the Model Manager.
+  Future<void> _continueOffline(
+    GoRouter router,
+    IdeChatDetail detail,
+    ResumeSeed resumeSeed,
+  ) async {
+    final accountId = ref.read(cacheScopeProvider);
+
+    // Resolve the on-device model list (most-preferred first: today that's the
+    // first downloaded model). A read failure ⇒ treat as "no models" so the
+    // decision falls through to the "get a model" prompt rather than wedging.
+    setState(() => _continuing = true);
+    List<String> downloadedModelIds = const <String>[];
+    try {
+      final models = await ref.read(appDatabaseProvider).localModelsDao.all();
+      downloadedModelIds = models.map((m) => m.id).toList(growable: false);
+    } catch (_) {
+      downloadedModelIds = const <String>[];
+    } finally {
+      if (mounted) setState(() => _continuing = false);
+    }
+    if (!mounted) return;
+
+    final decision = decideOfflineContinue(
+      accountId: accountId,
+      downloadedModelIds: downloadedModelIds,
+    );
+
+    switch (decision.action) {
+      case OfflineContinueAction.signInRequired:
+        _showSnack('Sign in to continue this chat.');
+        return;
+      case OfflineContinueAction.getModel:
+        // No on-device model → can't continue offline. Tell the user + offer the
+        // Model Manager so they can download one (or reconnect for the server).
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        messenger
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: const Text(
+                "You're offline. Download an on-device model to continue this "
+                'chat offline, or reconnect to continue on the server.',
+              ),
+              action: SnackBarAction(
+                label: 'Get a model',
+                onPressed: () => router.pushNamed(ModelManagerScreen.routeName),
+              ),
+              duration: const Duration(seconds: 8),
+            ),
+          );
+        return;
+      case OfflineContinueAction.openLocalChat:
+        break; // fall through to create the local chat below
+    }
+
+    // [accountId]/[modelId] are guaranteed non-null on the openLocalChat path.
+    final modelId = decision.modelId!;
+
+    // Create the local conversation, stage the resume seed under its id, select
+    // the on-device model for it (so the chat routes to the LOCAL lane), and
+    // open it. The transcript is shown as read-only history bubbles and folded
+    // into the model's context on the first send (handled by ChatScreen).
+    final repo = ref.read(localChatRepositoryProvider);
+    final localId = await repo.startConversation(
+      accountId: accountId!,
+      id: generateConversationUuidV4(),
+      repoKey: detail.repoKey,
+      title: detail.title,
+      modelId: modelId,
+    );
+    if (!mounted) return;
+
+    ref.read(resumeSeedProvider(localId).notifier).state = resumeSeed;
+    ref.read(selectedModelProfileProvider(localId).notifier).state = LlmProfile(
+      name: modelId,
+      model: modelId,
+      kind: ProfileKind.local,
+      localModelId: modelId,
+    );
+
+    router.pushNamed(
+      ChatScreen.routeName,
+      pathParameters: {'id': localId},
+    );
+  }
+
+  void _showSnack(String message) {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   /// Try to auto-resolve a repo label + provider against the user's linked
@@ -350,10 +612,19 @@ class _ExternalIdeChatScreenState extends ConsumerState<ExternalIdeChatScreen> {
               Expanded(
                 child: FilledButton.tonalIcon(
                   key: const Key('ide_chat_continue_in_gocode'),
-                  icon: const Icon(Icons.play_circle_outline, size: 18),
-                  label: const Text('Continue in GoCode'),
-                  onPressed: () =>
-                      _continueInGoCode(context, detail, sourceLabel),
+                  icon: _continuing
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.play_circle_outline, size: 18),
+                  label: Text(_continuing ? 'Opening…' : 'Continue in GoCode'),
+                  // Disabled while resolving so the ~3s gap no longer looks like
+                  // a frozen tap, and to guard double-taps.
+                  onPressed: _continuing
+                      ? null
+                      : () => _continueInGoCode(context, detail, sourceLabel),
                 ),
               ),
             ],
@@ -399,6 +670,17 @@ String _ideChatTitle(IdeChatDetail? detail, String sourceLabel) {
   if (proj != null && proj.isNotEmpty) return '$sourceLabel \u00b7 $proj';
   return '$sourceLabel chat';
 }
+
+/// Short, greppable id for the [PerfLog] lines.
+String _shortIde(String id) => id.length <= 10 ? id : id.substring(0, 10);
+
+/// Extract a human-readable error string from a failed detail load for the
+/// [PerfLog] ERROR field.
+String _loadErrorOf(IdeChatDetailResult result) => switch (result) {
+      IdeChatDetailError(:final message) => message,
+      IdeChatDetailNotFound() => 'not found',
+      _ => 'load failed',
+    };
 
 /// Collapse a message's role into the "speaker bucket" used for merging.
 /// `tool` records belong to the assistant's turn (they're the agent's own
