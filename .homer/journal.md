@@ -56,3 +56,13 @@
 - Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md, docs/test-reports/e2e-2026-07-07/2026-07-07-oauth-fresh-signin-human-e2e-script.md, screenshots (3)
 - Commit: pending
 - Notes: Server recovered (502→200). Signed-in OAuth path verified on RF8R11D6J9T (@joseph-lewis, authenticated Home fetch). Emulator fresh-flow hits GitHub credential wall → deferred per standing E2E rule with human checklist. No callback/token bug found; no code fix needed.
+
+### iter-007 @ 2026-07-07 17:40
+- Task picked: B2 — GitLab OAuth sign-in.
+- Result: success
+- Tests: skipped (docs-only diff; pre-existing harness failures deferred to L3 per iter-002 note)
+- Lint: pass (No issues found)
+- Sentinel: skipped
+- Files changed: docs/test-reports/e2e-2026-07-07/REPORT.md, screenshots/B2-linked-providers-gitlab-linked.png
+- Commit: bc1d6519
+- Notes: Physical device RF8R11D6J9T: Linked Providers shows GitLab `jlewi142` linked (2026-05-28) + Refresh re-fetch OK → GitLab JWT/link pipeline green. Fresh-link leg deferred to human script (interactive GitLab login wall, same class as B1). Gotcha: device sat on NotificationShade — taps no-op'd until KEYCODE_WAKEUP+MENU restored app focus.
