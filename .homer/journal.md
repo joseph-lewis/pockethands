@@ -183,3 +183,13 @@
 - Fix: rewrote SendButtonAutopilotLongPress to render the send button as ONE InkResponse owning BOTH onTap(onSend) + onLongPress(onRunAutopilot) — single arena member, deterministic. Updated chat_screen call site + 3 widget tests to the new onSend/onRunAutopilot API.
 - Gates: 5/5 widget tests pass; flutter analyze clean on both changed lib files.
 - Result: ok
+
+### iter-038 @ 2026-07-07 22:05
+- Task picked: D5 — Pending-message queue.
+- Result: failed
+- Tests: n/a (no code changed; E2E setup did not complete)
+- Lint: n/a
+- Sentinel: skipped
+- Files changed: .homer/guardrails.md, .homer/journal.md only
+- Commit: homer(iter-038) lesson-only
+- Notes: Reused D3 chat → send failed (Sandbox not found — idle TTL reaped), Restart-and-continue failed ("no repo for 2494e18f… — cannot restart"). Created a FRESH chat on joseph-lewis/pockethands and sent "run sleep 90" task, but sandbox boot + queue exercise couldn't fit in remaining round budget. Next iter: open the newest pockethands chat from recents (may already be running) and drive the queue immediately.
