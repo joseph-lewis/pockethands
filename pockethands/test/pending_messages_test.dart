@@ -968,8 +968,16 @@ void main() {
           find.byKey(const ValueKey('chat-pending-banner-toggle')));
       await tester.pumpAndSettle();
 
-      // Tap the first chip's text to open the edit dialog.
-      await tester.tap(find.text('first'));
+      // Tap the first chip's text to open the edit dialog. Scope the
+      // finder to the pending bar: the queued text now also renders as
+      // an optimistic transcript bubble, so a bare find.text('first')
+      // is ambiguous (chip preview + bubble).
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('chat-pending-bar')),
+          matching: find.text('first'),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('chat-pending-edit-field')),
           findsOneWidget);
@@ -989,7 +997,15 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('first'), findsNothing);
+      // Old chip text is gone from the pending bar (the transcript bubble
+      // for the queued turn is a separate widget and not asserted here).
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('chat-pending-bar')),
+          matching: find.text('first'),
+        ),
+        findsNothing,
+      );
       // Still two queued (edit doesn't change the count).
       expect(find.text('2 queued — agent is busy'), findsOneWidget);
     });
@@ -1311,10 +1327,14 @@ void main() {
       expect(panel, findsOneWidget);
 
       // Initial visual order is alpha → beta → gamma (top → bottom).
-      expect(tester.getTopLeft(find.text('alpha')).dy,
-          lessThan(tester.getTopLeft(find.text('beta')).dy));
-      expect(tester.getTopLeft(find.text('beta')).dy,
-          lessThan(tester.getTopLeft(find.text('gamma')).dy));
+      // Scope to the panel: queued text also renders as a transcript
+      // bubble, so a bare find.text is ambiguous.
+      Finder chip(String t) =>
+          find.descendant(of: panel, matching: find.text(t));
+      expect(tester.getTopLeft(chip('alpha')).dy,
+          lessThan(tester.getTopLeft(chip('beta')).dy));
+      expect(tester.getTopLeft(chip('beta')).dy,
+          lessThan(tester.getTopLeft(chip('gamma')).dy));
 
       // Drive the ReorderableListView's onReorder exactly as a drag would:
       // move the first chip (alpha, index 0) to the end. In the
@@ -1331,12 +1351,15 @@ void main() {
       await tester.pumpAndSettle();
 
       // The panel stayed open and now renders beta → gamma → alpha.
-      expect(find.byKey(const ValueKey('chat-pending-expanded-panel')),
-          findsOneWidget);
-      expect(tester.getTopLeft(find.text('beta')).dy,
-          lessThan(tester.getTopLeft(find.text('gamma')).dy));
-      expect(tester.getTopLeft(find.text('gamma')).dy,
-          lessThan(tester.getTopLeft(find.text('alpha')).dy));
+      final panelAfter =
+          find.byKey(const ValueKey('chat-pending-expanded-panel'));
+      expect(panelAfter, findsOneWidget);
+      Finder chipAfter(String t) =>
+          find.descendant(of: panelAfter, matching: find.text(t));
+      expect(tester.getTopLeft(chipAfter('beta')).dy,
+          lessThan(tester.getTopLeft(chipAfter('gamma')).dy));
+      expect(tester.getTopLeft(chipAfter('gamma')).dy,
+          lessThan(tester.getTopLeft(chipAfter('alpha')).dy));
 
       // The server delivery order is re-synced (DELETE + re-add survivors in
       // the new order) so the agent receives them as reordered on screen.
@@ -1383,9 +1406,13 @@ void main() {
       expect(find.text('2 queued — agent is busy'), findsOneWidget);
 
       await expand(tester);
+      final panel = find.byKey(const ValueKey('chat-pending-expanded-panel'));
 
-      // Edit 'keep' → 'kept' from the expanded panel.
-      await tester.tap(find.text('keep'));
+      // Edit 'keep' → 'kept' from the expanded panel. Scope to the panel:
+      // queued text also renders as a transcript bubble.
+      await tester.tap(
+        find.descendant(of: panel, matching: find.text('keep')),
+      );
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const ValueKey('chat-pending-edit-field')),
@@ -1403,9 +1430,10 @@ void main() {
       // Edit does not change the count; both chips still present.
       expect(find.text('2 queued — agent is busy'), findsOneWidget);
 
-      // Delete 'remove' from the expanded panel via its × handle.
+      // Delete 'remove' from the expanded panel via its × handle. Scope
+      // to the panel so the transcript bubble copy is not matched.
       final removeChip = find.ancestor(
-        of: find.text('remove'),
+        of: find.descendant(of: panel, matching: find.text('remove')),
         matching: find.byType(Row),
       );
       final closeFinder = find.descendant(

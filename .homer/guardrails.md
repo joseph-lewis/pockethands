@@ -199,3 +199,16 @@ Added 2026-06-10 after the marionette "works once, fails to reconnect" bug. Root
 - **Failure:** TWO appeared immediately as a REAL server event bubble (event-9e1d2f52…), no `chat-pending-bar` / `chat-pending-chip-*` widgets appeared.
 - **Root cause (suspected):** client `chatState.agentStatus` may not be `running` when the composer routes (status_change lag), so `_sendImmediate` ran instead of `_enqueuePending` (chat_screen.dart:2070). OR server echoes queued msgs as events instantly. NOT yet diagnosed.
 - **Rule going forward:** next D5 iter: FIRST verify agentStatus via logs/`chat-pending-bar` presence BEFORE sending the queued msg; consider sending 2-3 rapid messages immediately after the sleep turn; budget rounds — do the enqueue+edit+delete+reorder sequence early in the iter, not after round 25. The sleep-300 turn conveniently keeps the agent busy ~5 min.
+
+### [2026-07-07] LESSON (Oracle Prime, D5 rescue)
+- D5's queue logic (route/enqueue/cap-10/edit/delete/reorder/flush) is COMPLETE and
+  unit+widget tested — do NOT re-implement it. The real blocker was 3 FAILING tests in
+  `test/pending_messages_test.dart`, NOT missing app code.
+- Root cause: queued text now renders in TWO widgets (pending-bar chip preview +
+  optimistic transcript bubble). Bare `find.text('first')` / `getTopLeft(find.text(...))`
+  became ambiguous ("Found 2 widgets with text").
+- Fix = scope finders to `find.byKey(ValueKey('chat-pending-bar'))` or the expanded
+  panel via `find.descendant(...)`. Test-only; app behaviour unchanged.
+- On-device emulator live-drive of the busy-window is timing-fragile (agent turn
+  resolves before a 2nd send stages) — treat the widget suites as authoritative for D5,
+  not a Marionette busy-window capture.

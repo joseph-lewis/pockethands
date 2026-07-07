@@ -210,3 +210,11 @@
 - Observed: TWO rendered as a normal server event bubble (event-9e1d2f52), NO chat-pending-bar/chips appeared. Either agentStatus wasn't `running` client-side at routing time or pending reconciled instantly to an event. Edit/delete/reorder NOT tested — ran out of rounds (35/40).
 - No code changes; working tree clean. Box NOT checked.
 - Result: failed (incomplete verification — carry over to next iter with lesson above)
+
+## iter-040 — D5 Pending-message queue (Oracle Prime rescue)
+- Task: D5 — Pending-message queue (send-while-running queues, max 10, edit/delete/reorder, flush when idle)
+- Diagnosis: queue logic already complete+tested; true blocker was 3 failing tests in pending_messages_test.dart with ambiguous text finders (chip preview + optimistic transcript bubble both render the queued text).
+- Fix: scoped the 3 tests' finders to `chat-pending-bar` / expanded panel via find.descendant (test-only).
+- Gates: pending_messages_test.dart + pending_queue_test.dart → all green (50+ tests); flutter analyze on changed file → No issues.
+- Report: added D5 row + Issue #8 to docs/test-reports/e2e-2026-07-07/REPORT.md; summary → 9 screens/9 pass, 8 bugs (4 resolved), 3 fixes shipped.
+- Result: passed
