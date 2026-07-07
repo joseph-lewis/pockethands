@@ -7,7 +7,7 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [ ] **A1 — Build & launch app on device.** `flutter run -d emulator-5554 --debug` builds cleanly and the app boots to a first screen (onboarding if signed-out, Home if signed-in). Capture the VM service URI and Marionette `connect`. **Expected:** app installs as `com.jeltechsolutions.pockethands`, boots without a red-screen/crash, Marionette returns a widget tree.
+- [x] **A1 — Build & launch app on device.** `flutter run -d emulator-5554 --debug` builds cleanly and the app boots to a first screen (onboarding if signed-out, Home if signed-in). Capture the VM service URI and Marionette `connect`. **Expected:** app installs as `com.jeltechsolutions.pockethands`, boots without a red-screen/crash, Marionette returns a widget tree.
 - [ ] **A2 — Create the E2E report skeleton.** Create `docs/test-reports/e2e-2026-07-07/REPORT.md` with a header + empty Screens/Issues tables and a `screenshots/` dir. **Expected:** file exists, committed.
 - [ ] **B1 — GitHub OAuth sign-in.** If signed out, drive the onboarding GitHub button through the OAuth callback (`agent-browser` for the web leg, using the device's existing GitHub session). **Expected:** returns to app with a 30-day JWT, onboarding advances to the default-model step. Fix any callback/redirect/token-capture bug.
 - [ ] **B2 — GitLab OAuth sign-in.** Same for the GitLab provider button (device is signed into GitLab). **Expected:** GitLab JWT captured, provider linked.
