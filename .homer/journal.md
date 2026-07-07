@@ -166,3 +166,13 @@
 - Files changed: none (chat_screen.dart Tooltip fix reverted)
 - Commit: none
 - Notes: Diagnosed IconButton `tooltip:` long-press recognizer as likely gesture-arena thief; applied manual-trigger Tooltip wrap + hot rebuild on RF8R11D6J9T; Marionette long_press (key match 900ms, coord 324,426 1200ms) still did NOT start Autopilot — composer text intact, no synth call, no logs. E2E expectation failed → guardrail FAIL, reverted. Lesson recorded with next-step debug plan (debugPrint in onLongPress + composer-subtree widget test before device run).
+
+### iter-037 @ 2026-07-07 21:55
+- Task picked: D4 — Hold-to-Autopilot send.
+- Result: failed
+- Tests: skipped (change reverted)
+- Lint: pass (flutter analyze — No issues found, with fix applied)
+- Sentinel: skipped
+- Files changed: none (reverted chat_screen.dart onLongPress fix)
+- Commit: .homer bookkeeping only
+- Notes: Diagnosed gesture-arena conflict (IconButton InkWell beats SendButtonAutopilotLongPress wrapper), added onLongPress to IconButton, hot-reloaded on RF8R11D6J9T — closure confirmed wired via Marionette inspection — but long-press (Marionette 900ms + adb input swipe 900ms) produced no observable Autopilot start (no Drafting indicator, no synthesize logs). Ran out of round budget before isolating; reverted per failure path. Lesson recorded in guardrails.
