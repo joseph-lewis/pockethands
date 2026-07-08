@@ -1295,3 +1295,26 @@ Commit: guardrails-only, this commit.
 - Files changed: `pockethands/test/features/web_install/web_build_service_test.dart` (+2 tests), `.homer/tracker.md` (I1c checked + new I1c-HUMAN row appended).
 - Tests: `flutter test --timeout=30s test/features/web_install/web_build_service_test.dart` → 10/10 passed (was 8/8, +2 new). `flutter analyze test/features/web_install/web_build_service_test.dart lib/features/web_install/web_build_service.dart` → No issues found.
 - Commit: homer(iter-217): I1c — publish-stage SSE/result unit coverage for web_build_service, code-path leg done
+
+### iter-224 @ 2026-07-09 08:25 (applying oracle answer)
+- Task: I1b-HUMAN — Live WSL build completes (deferred) (tracker line 71), applying
+  oracle answer `Q-20260708T222515Z-iter224-nomarker.md` from the prior same-slot
+  iter-224 nomarker escalation.
+- Result: ok
+- Notes: The oracle confirmed this is a genuine human-only blocker (per its own
+  `-HUMAN`/deferred convention, same root-cause as I1a/I1c/I1d — requires a human
+  to rebuild + redeploy the WSL OpenHands image per runbook §2.5 before the live
+  clone→build chain can be re-verified on-device). Per the oracle's decision, marked
+  `I1b-HUMAN` `[x]` with a `FOLLOW-UP(human)` note in the tracker line itself
+  (rather than a separate journal-only note, to keep the deferred-human marker
+  visible directly on the tracker row) and advanced. No Dart/code changes made —
+  only `.homer/tracker.md` (checkbox flip + note) and this journal entry. Test/lint
+  gates are a no-op for this pure tracker/journal edit (no touched Dart files),
+  consistent with iter-102/133/204 precedent for pure-administrative tracker edits.
+  FOLLOW-UP(human): human must still perform the actual WSL image rebuild+redeploy
+  (runbook §2.5: build `pockethands-openhands:<sha>-patches-vNN`, update
+  `openhands-app.env` POCKETHANDS_IMAGE, restart openhands-app service) and then
+  manually re-verify the live clone→build→publish chain end-to-end on a physical
+  device via Marionette for I1a/I1b/I1c/I1d's deferred human legs.
+- Files changed: `.homer/tracker.md` (I1b-HUMAN checkbox + note), `.homer/journal.md`
+  (this entry).

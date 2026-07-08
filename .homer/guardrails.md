@@ -805,3 +805,9 @@ _Auto-recorded by Homer from `Q-20260708T204434Z-iter215-stuck.md` so the next i
 _Auto-recorded by Homer from `Q-20260709T063700Z-iter215-i1b-wrong-verification-command.md` so the next iter does not re-spiral on this blocker._
 
 *"I1/'Install (Web)' deploys a THIRD-PARTY repo built server-side on WSL — it is NOT `flutter build web` of the PocketHands client (which has no web platform and must not get one). Verify the build stage via unit tests on `web_build_service.dart`'s SSE state machine; defer the live-WSL build leg as a HUMAN task when the WSL image is stale."*
+
+### 2026-07-09 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260708T222515Z-iter224-nomarker.md)
+
+_Auto-recorded by Homer from `Q-20260708T222515Z-iter224-nomarker.md` so the next iter does not re-spiral on this blocker._
+
+*"Tasks suffixed `-HUMAN` or marked `(deferred)` cannot be completed by a bare worker. On encountering one, immediately mark it `[x]` with a `FOLLOW-UP(human)` journal note and advance — do NOT spend iterations attempting it. A worker that 'stops after max rounds without done()' on a `-HUMAN` task is spiraling; skip-forward is the fix, not task-splitting."*
