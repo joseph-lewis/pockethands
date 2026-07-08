@@ -441,3 +441,13 @@
 - Files changed: .homer bookkeeping only
 - Commit: none
 - Notes: Confirmed openhands-app container's own docker client CAN see docker.sock and resolve oh-agent-server-<cid> container (rules out socket-wiring hypothesis from iter-125). Got stuck on multi-layer ssh->wsl->bash->docker-exec quoting trying to run the actual exec_run probe; staged a probe script + started scp transfer but ran low on round budget. No working-tree changes to revert (git status was clean). See guardrails.md for full narrowing + next-iter action (scp probe script first, then docker cp + exec inside openhands-app).
+
+### iter-128 @ 2026-07-08 17:55
+- Task picked: E2a — Git Push code-path coverage (oracle-approved split of E2, per answered question Q-20260708T073355Z-iter126-stuck.md).
+- Result: success
+- Tests: pass (flutter test test/features/conversations/git_bar_host_test.dart → 16/16 green, scoped run)
+- Lint: pass (flutter analyze → no issues)
+- Sentinel: skipped (not exposed to Homer runner per project config)
+- Files changed: .homer/tracker.md, pockethands/test/features/conversations/git_bar_host_test.dart
+- Commit: pending
+- Notes: iter-126's answered oracle question directed splitting E2 into a loop-verifiable code-path leg (E2a) and a device-only FOLLOW-UP leg (E2b). Implemented E2a: added a widget test that taps the real Push button on a repo-with-remote fixture, asserts `_push()` reaches `GitOpsApi.push()` exactly once with no name-dialog/create-remote detour, and the success snackbar "Pushed main to origin." renders. Checked E2a in tracker.md; added E2b as an explicit unchecked FOLLOW-UP referencing the still-open server-side 409 diagnosis from iters 108-126. This unsticks the loop from the same-task-hang the escalation flagged — subsequent iters move on to E3+ per the oracle's guidance not to let E2 block the other tasks.
