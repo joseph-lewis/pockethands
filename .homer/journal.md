@@ -716,3 +716,26 @@ guardrail note pointing the next iter at this state.
   iterations WITHOUT re-asking" instruction, future iters reaching F3-F6 should
   do the same *a/*b split without re-consulting the oracle).
 - Commit: homer(iter-153): F2 split into F2a (checked, code-path coverage) + F2b (HUMAN FOLLOW-UP) per oracle answer
+
+### iter-154 @ 2026-07-08 21:14
+- Task: F3 — Commit-message modes (tracker line 38).
+- Result: ok
+- Tests: `flutter test test/features/settings/notify/notify_settings_screen_test.dart --timeout=30s`
+  → 24/24 passed, incl. `'commit-message picker sends the chosen mode'`. Server-side:
+  `python3 -m pytest .pockethands-patches/v0/tests/push/test_sandbox_commit_message.py -v`
+  → 25/25 passed (composer AI/auto/deterministic modes, fallback behavior,
+  end-to-end push-hook tests).
+- Lint: `cd pockethands && flutter analyze` → No issues found.
+- Files changed: `.homer/tracker.md` (F3 → F3a checked + F3b (HUMAN) FOLLOW-UP
+  row added), `.homer/journal.md` (this entry).
+- Notes: Applied the oracle-approved a/b split pattern (from
+  Q-20260708T210900Z-iter153-f2-livedevice.md, which explicitly authorized
+  applying this SAME split to F3-F6 WITHOUT re-asking) to F3. F3a covers the
+  commit-message-mode picker's code path (widget test drives the sheet → mode
+  selection → PUT diff assertion) plus the server-side composer's AI/Auto/
+  Deterministic mode behavior (25 pytest cases already existed and pass). F3b
+  is the live-device leg (cycling modes on a physical device + confirming via
+  adb logcat/GitHub that the pushed commit message matches) — deferred as a
+  human+Marionette FOLLOW-UP per the established pattern, no new question
+  needed since the oracle pre-authorized this exact split.
+- Commit: homer(iter-154): F3 split into F3a (checked, code-path coverage) + F3b (HUMAN FOLLOW-UP) per oracle-approved pattern
