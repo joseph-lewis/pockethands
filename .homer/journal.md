@@ -631,3 +631,11 @@ guardrail note pointing the next iter at this state.
   `notify-branch-tile` in Settings to see the CONFIGURED default branch vs what
   the chat is actually using. Do not just resend prompts — the missing `dev`
   branch on GitHub is the actual blocker to verifying F1, not a flaky push.
+
+### iter-147 @ 2026-07-08 20:30
+- Task: F1 — Auto-push after every prompt (split per oracle answer Q-20260708T103007Z)
+- Result: ok
+- Tests: `cd pockethands && flutter test test/features/settings/notify/notify_settings_screen_test.dart` → 24/24 passed (pre-existing tests already cover the autopush toggle, first-enable confirm dialog, branch guard, default-branch, commit-mode leaves)
+- Lint: `cd pockethands && flutter analyze` → No issues found
+- Files changed: `.homer/tracker.md` (split F1 into F1a checked / F1b unchecked FOLLOW-UP), `.homer/guardrails.md` (oracle lesson, already committed prior iter)
+- Notes: Per oracle answer for Q-20260708T103007Z (runner has no MCP access, cannot complete on-device Marionette drive), split F1 into F1a (code-path coverage via existing `notify_settings_screen_test.dart` + server-side `test_sandbox_push.py`, both already passing/green — no new code needed, just verified and checked the box) and F1b (on-device E2E, requires human/Marionette MCP, left unchecked FOLLOW-UP). F1b deferred — on-device Marionette E2E requires MCP access the OpenAI runner does not have; needs human verification in morning review.
