@@ -1,5 +1,16 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-138 @ 2026-07-08 19:50
+- Task picked: E3b — Review & Merge on-device verification (FOLLOW-UP, requires human/Marionette MCP + a live `ralph/*` branch).
+- Result: failed
+- Tests: skipped (no code changed)
+- Lint: skipped (no code changed)
+- Sentinel: skipped
+- Files changed: .homer/guardrails.md (lesson only)
+- Commit: pending
+- Notes: Reconnected Marionette to live device (RF8R11D6J9T, VM ws://127.0.0.1:52980/bputR7hsrJk=/ws). Attempted the documented workaround to get a `ralph/*` branch by tapping composer overflow → "Run on Autopilot". The tap fires correctly (D4 long-press bug does not apply to this path) but server returns "Could not draft a plan: Method Not Allowed" — a NEW blocker (`/ralph/synthesize` 405), distinct from prior E2/E3 findings. Did not capture logcat evidence in time (used `-d` dump instead of `-T` live tail, missed the window). No code change made this iter — spent too many rounds on device exploration before recognizing the round-budget pressure. Recorded full lesson in guardrails.md for the next iter to pick up with correct logcat capture technique.
+
+
 > Each iteration appends a SHORT block here. Used to spot patterns across many iterations.
 > Keep entries terse — full logs live in `.homer/iterations/iter-NNN/`.
 
