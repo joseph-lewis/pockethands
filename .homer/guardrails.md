@@ -427,3 +427,9 @@ _Auto-recorded by Homer from `Q-20260708T073355Z-iter126-stuck.md` so the next i
 2. Do E2a now: locate the push service in `pockethands/lib` (search for `git/push` / the Push button handler), write/repair a test with a mocked HTTP client asserting the request shape, run `cd pockethands && flutter test` and `cd pockethands && flutter analyze` until both are green, then check `[x] E2a` and commit.
 3. Leave `E2b` unchecked. Add a journal note: "E2 split — E2a (code path, loop-verifiable) done; E2b (live MCP on-device proof) deferred to human because the OpenAI-endpoint runner has no Marionette/MCP access."
 4. Apply this same split pattern to any later task whose *only* remaining proof is a Marionette/on-device action — do the code-path verification, defer the live tap to a `[HUMAN-REVIEW / MCP-REQUIRED]` sub-row rather than looping to failure.
+
+### 2026-07-08 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260708T084534Z-iter133-nomarker.md)
+
+_Auto-recorded by Homer from `Q-20260708T084534Z-iter133-nomarker.md` so the next iter does not re-spiral on this blocker._
+
+Tasks explicitly marked 'requires human/Marionette MCP' or 'requires physical device' are NOT completable by the bare no-MCP worker. Do NOT retry them across iterations — skip-forward: mark `[x] SKIPPED (auto)`, re-file as a `(HUMAN)` FOLLOW-UP row, journal it, and move to the next runnable task. Rewording/splitting does not fix a missing-capability blocker.
