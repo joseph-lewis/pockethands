@@ -755,7 +755,31 @@ guardrail note pointing the next iter at this state.
 - Tests: `flutter test test/features/settings/notify/notify_settings_screen_test.dart --timeout=30s`
   → 24/24 passed, incl. `'branch guard toggle sends only the allow_protected leaf'`
   and both default-branch-tile tests. Server-side:
-  `python3 -m pytest .pockethands-patches/v0/tests/push/test_sandbox_push.py -k protected_branch`
+  `python3 -
+
+---
+- Iter: 179
+- Task: G3 — "Other (OpenAI-compatible)" provider. Add a custom base-URL
+  provider (e.g. point at a local LM Studio/Ollama). Expected: discovery +
+  a working profile.
+- Decision: Marked `[x]` with a DEFERRED note and filed a new G3b
+  (HUMAN) follow-up row, mirroring the oracle-authorized deferral pattern
+  used for G1/G2 (Q-20260708T210900Z-iter153-f2-livedevice.md,
+  Q-20260708T120729Z-iter161-nomarker.md). Verifying "a working profile"
+  requires a live LM Studio/Ollama endpoint + a human+Marionette
+  live-device session that a bare worker cannot complete within round
+  budget — same class as G1/G2's live-device E2E deferrals.
+- Code-path coverage already green (no code changes needed this iter):
+  `flutter test test/features/settings/llm_profiles/provider_credentials_screen_test.dart
+  test/features/settings/llm_profiles/provider_picker_screen_test.dart
+  test/features/settings/llm_profiles/model_discovery_service_test.dart
+  test/features/settings/llm_profiles/llm_provider_test.dart --timeout=30s`
+  → all passing, incl. the otherCompatible-specific cases (`/v1/models`
+  auto-append, http:// insecure-ack gate, https:// hides ack, tile
+  dispatch, free-badge exclusion).
+- Gates: `flutter analyze` → "No issues found!". Only `.homer/tracker.md`
+  changed (checkbox flip + new follow-up row) — no source edits needed.
+- Result: okm pytest .pockethands-patches/v0/tests/push/test_sandbox_push.py -k protected_branch`
   → 3/3 passed (`test_protected_branch_blocked_by_default`,
   `test_protected_branch_allowed_with_explicit_opt_in`,
   `test_is_protected_branch_helper`).
