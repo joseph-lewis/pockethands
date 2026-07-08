@@ -255,3 +255,9 @@ Added 2026-06-10 after the marionette "works once, fails to reconnect" bug. Root
   3. **Marionette:** the Cursor mcp.json runs `dart run marionette_mcp` from Hub2One (its only local dep). For Homer use the GLOBALLY-ACTIVATED binary with dart on PATH: `sh -c 'export PATH="/Users/bigsms/development/flutter/bin:$PATH"; exec /Users/bigsms/.pub-cache/bin/marionette_mcp'`.
 - **The auto-revive watchdog** (`homer_watchdog_daemon.sh`) respawns loops with ITS environment; if it was started before an env change it revives with the stale env. After changing keys, restart the watchdog too.
 - **Rule for the oracle:** a 401 "API key required" on the bridge is almost always the alternating-key issue → the fix is in `~/.homer/env`, never in app code and never a server deploy. Do NOT escalate bridge-401 as "server-side/human-only".
+
+### [2026-07-08 12:40] E2 Git Push — observability added to break the misdiagnosis spiral
+- **Trigger:** E2 push repeatedly "failed" — every iter thought Push did nothing / server was down.
+- **Root cause:** `_push()` in git_bar_host.dart silently diverts to `_promptRepoNameForPush()` when `hasRemote==false` (repo identity null AND localStatus.hasRemote false). No snackbar, no request → looked like a dead button. Human verified `POST /git/push` count=0: request never sent (client-side gate, NOT infra).
+- **Fix landed:** `debugPrint` at the push decision point + around the POST (tap/hasRemote/branch path). Tests + analyze green.
+- **Rule going forward:** For on-device E2 verification, hot-reload, tap Push, then `adb logcat | grep GitBarHost` (or marionette get_logs) — the `[GitBarHost] push tapped ... hasRemote=` line tells you EXACTLY whether the tap diverted to the name dialog or fired the POST. If hasRemote=false on a remote-repo chat, the bug is repo_identity/localStatus resolution, not the button.

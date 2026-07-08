@@ -250,15 +250,29 @@ class _GitBarHostState extends ConsumerState<GitBarHost> {
     final repo = ref.read(conversationRepoIdentityProvider(_id)).valueOrNull;
     final localStatus = ref.read(chatLocalGitStatusProvider(_id)).valueOrNull;
     final hasRemote = repo != null || (localStatus?.hasRemote ?? false);
+    // Observability (2026-07-08): make the push decision path visible in logs so
+    // a silent divert to the no-remote name dialog is never mistaken for "Push
+    // does nothing / server failed". A tap that reaches here but takes the
+    // !hasRemote branch previously produced NO snackbar and NO request, which
+    // repeatedly misdiagnosed a client-side gate as a server/infra failure.
+    debugPrint(
+      '[GitBarHost] push tapped conv=$_id hasRemote=$hasRemote '
+      'repo=${repo != null} localHasRemote=${localStatus?.hasRemote}',
+    );
     if (!hasRemote) {
       await _promptRepoNameForPush();
       return;
     }
     setState(() => _busy = true);
     try {
+      debugPrint('[GitBarHost] POST /git/push conv=$_id base=${_baseUrl()}');
       final res = await _api().push(baseUrl: _baseUrl(), conversationId: _id);
+      debugPrint(
+        '[GitBarHost] push OK conv=$_id branch=${res.branch} remote=${res.remote}',
+      );
       _notify('Pushed ${res.branch} to ${res.remote}.');
     } on GitOpException catch (e) {
+      debugPrint('[GitBarHost] push FAILED conv=$_id: ${e.userMessage}');
       _notify(e.userMessage);
     } finally {
       if (mounted) setState(() => _busy = false);
