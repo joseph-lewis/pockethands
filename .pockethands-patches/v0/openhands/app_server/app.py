@@ -501,7 +501,8 @@ def _ph_git_work_dir_resolver(user_id: str, conversation_id: str):
     try:
         code, out = container.exec_run(
             ['sh', '-c',
-             'for d in /workspace/*/.git; do dirname "$d"; break; done'],
+             'find /workspace -mindepth 2 -maxdepth 4 -name .git -type d '
+             '2>/dev/null | head -1 | xargs -r dirname'],
         )
         candidate = (out or b'').decode(errors='replace').strip()
         if code == 0 and candidate.startswith('/workspace'):

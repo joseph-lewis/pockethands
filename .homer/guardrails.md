@@ -351,3 +351,9 @@ Real-behavior E2E tasks (device drive + real network + remote verify) that fail 
 - **Every** `flutter run` / install / Marionette connect MUST target `RF8R11D6J9T` explicitly: `flutter run -d RF8R11D6J9T --debug`. NEVER `-d emulator-5554`, NEVER bare `flutter run` (which picks the first device).
 - If `RF8R11D6J9T` is temporarily missing from `adb devices`: STOP and raise a HOMER_QUESTION ("physical phone disconnected — waiting for reconnect"). Do NOT substitute an emulator. Local-AI (H1–H6) + offline tasks REQUIRE the real phone anyway.
 - Launch pattern (background, never foreground — foreground blocks the whole iter): `cd pockethands && nohup flutter run -d RF8R11D6J9T --debug > /tmp/gocode_phone_run.log 2>&1 &` then poll the log for `A Dart VM Service ... is available at: http://127.0.0.1:PORT/...` and Marionette-connect to `ws://127.0.0.1:PORT/<token>/ws`.
+
+### 2026-07-08 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260708T061342Z-iter115-nomarker.md)
+
+_Auto-recorded by Homer from `Q-20260708T061342Z-iter115-nomarker.md` so the next iter does not re-spiral on this blocker._
+
+For multi-action E2E tasks (drive UI → real network action → remote verification), split into checkpointed sub-steps and call done() after each; persist progress in REPORT.md so a fresh iter resumes instead of restarting. A worker that never calls done() is almost always over-scoped per iter.
