@@ -97,6 +97,16 @@ def make_command_runner(*, timeout_sec: int = 1800) -> CommandRunner:
     """
 
     def _run(argv: Sequence[str], cwd: Optional[str] = None) -> CommandResult:
+        # A bad/expired token or an interactive git prompt (username/password,
+        # host-key confirmation) has no tty to answer on a server, so git would
+        # otherwise BLOCK indefinitely even though we pass a `timeout_sec` to
+        # subprocess.run — some prompts read from a pty-less stdin that never
+        # raises TimeoutExpired cleanly on all platforms. Force git to fail fast
+        # instead of prompting (`GIT_TERMINAL_PROMPT=0`), and explicitly close
+        # stdin so nothing can wait on input. This is additive to every
+        # subprocess this runner launches (docker build too — harmless there).
+        env = dict(os.environ)
+        env['GIT_TERMINAL_PROMPT'] = '0'
         try:
             proc = subprocess.run(  # noqa: S603 — fixed argv, no shell, trusted tools
                 list(argv),
@@ -105,6 +115,8 @@ def make_command_runner(*, timeout_sec: int = 1800) -> CommandRunner:
                 text=True,
                 check=False,
                 timeout=timeout_sec,
+                env=env,
+                stdin=subprocess.DEVNULL,
             )
         except subprocess.TimeoutExpired as exc:
             return CommandResult(code=124, stdout='', stderr=f'timeout: {exc}')

@@ -580,3 +580,52 @@ def test_locator_unsigned_via_rglob_fallback(tmp_path):
 def test_locator_returns_none_when_no_apk(tmp_path):
     (tmp_path / 'app').mkdir()
     assert flow.default_apk_locator(tmp_path, 'gradle', '') is None
+
+# --------------------------------------------------------------------------
+# make_command_runner — clone-hang fix (I1a): a bad/expired token or an
+# interactive git prompt must fail fast, never block waiting on a tty that
+# doesn't exist on a server. Regression test for the live-device deploy stuck
+# forever on "Cloning repo" (guardrails iter-206/207/208).
+# --------------------------------------------------------------------------
+
+def test_make_command_runner_disables_git_terminal_prompt(tmp_path):
+    # A fake "git" that would hang forever prompting for a password UNLESS
+    # GIT_TERMINAL_PROMPT=0 is set, in which case it exits fast with a clear
+    # error instead — mirrors real git's behaviour on a real Credential helper
+    # prompt when there is no tty to answer on.
+    fake_git = tmp_path / 'git'
+    fake_git.write_text(
+        '#!/bin/sh\n'
+        'if [ "$GIT_TERMINAL_PROMPT" = "0" ]; then\n'
+        '  echo "fatal: could not read Username: terminal prompts disabled" 1>&2\n'
+        '  exit 128\n'
+        'fi\n'
+        # Would otherwise hang reading stdin for a password; simulate a bad
+        # prompt scenario failing the test loudly instead of hanging pytest.
+        'echo "test misconfigured: prompt was allowed" 1>&2\n'
+        'exit 99\n'
+    )
+    fake_git.chmod(0o755)
+
+    run = flow.make_command_runner(timeout_sec=5)
+    result = run([str(fake_git), 'clone', 'https://example.invalid/x.git'], None)
+
+    assert result.code == 128
+    assert 'terminal prompts disabled' in result.stderr
+
+def test_make_command_runner_closes_stdin(tmp_path):
+    # A command that tries to read stdin must see EOF immediately (stdin is
+    # DEVNULL), never block waiting for input.
+    fake_cmd = tmp_path / 'read_stdin.sh'
+    fake_cmd.write_text(
+        '#!/bin/sh\n'
+        'read -r line\n'
+        'echo "got:${line:-EOF}"\n'
+    )
+    fake_cmd.chmod(0o755)
+
+    run = flow.make_command_runner(timeout_sec=5)
+    result = run([str(fake_cmd)], None)
+
+    assert result.code == 0
+    assert 'got:EOF' in result.stdout

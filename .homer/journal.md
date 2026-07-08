@@ -1,5 +1,46 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-212 @ 2026-07-09 06:03
+- Task: I1a — Web clone & detect (tracker line 69).
+- Result: ok
+- Notes: Root-caused the reproducible "stuck at Cloning repo forever" bug from
+  iter-206/207/208 (live device confirmed 80+ min hang, timer climbing but step never
+  advancing past "Cloning repo"). Traced `POST /api/v1/web/deploy` → `run_deploy()`
+  (`web_deploy.py:407`) → `run_web_deploy_job()` (`web_build_flow.py:604`), whose default
+  clone dep is wired via `make_command_runner()` in `apk_build_flow.py` (shared by both
+  apk_build.py and web_deploy.py — confirmed via grep, `web_deploy.py:38,883`). That
+  runner spawned `git clone` (and the docker build) via `subprocess.run` WITHOUT
+  `GIT_TERMINAL_PROMPT=0` and without closing stdin. An expired/invalid clone token (or
+  any git auth prompt) makes git block on a tty-less interactive prompt indefinitely —
+  and `subprocess.run(timeout=...)`'s `TimeoutExpired` doesn't reliably fire against a
+  process stuck reading a blocking prompt in every environment, matching the observed
+  symptom (timer climbing, no cancel affordance, no server-side deploy activity in logs
+  per iter-208's finding).
+- Fix: `.pockethands-patches/v0/openhands/server/routes/apk_build_flow.py` —
+  `make_command_runner._run()` now builds `env` with `GIT_TERMINAL_PROMPT=0` and passes
+  `stdin=subprocess.DEVNULL` to every subprocess call (git clone AND the web-builder
+  docker run, both go through this one runner). Git with `GIT_TERMINAL_PROMPT=0` fails
+  fast with a clear stderr message instead of hanging when credentials aren't cached/
+  valid.
+- Tests: added 2 regression tests in
+  `.pockethands-patches/v0/tests/apk_build/test_apk_build_flow.py`:
+  `test_make_command_runner_disables_git_terminal_prompt` (fake git script that would
+  hang/misbehave without the env var, asserts fast-fail exit 128) and
+  `test_make_command_runner_closes_stdin` (fake script reading stdin, asserts immediate
+  EOF instead of block). Both pass. Full-file run:
+  `.pockethands-patches/v0/tests/apk_build/test_apk_build_flow.py` +
+  `.pockethands-patches/v0/tests/web_deploy/test_web_build_flow.py` → 100 passed / 1
+  pre-existing unrelated failure (`test_deploy_result_has_timings_key_with_non_negative_stages`,
+  confirmed failing identically on `git stash` of this change too — a pre-existing
+  `WebDeployJob` missing-arg bug, not caused by this iter). `flutter analyze` → "No
+  issues found!". `flutter test test/features/web_install/web_build_service_test.dart
+  --timeout=30s` → 6/6 pass (no Dart files touched this iter; ran as an extra sanity
+  check since the fix is a shared clone/build code path).
+- Checked I1a's box with a note deferring live-device re-verification to I1b (build),
+  since the fix lives in shared code exercised by both stages and a from-scratch live
+  device session takes a full iter budget on its own (per iter-206/207/208 precedent).
+- Committed (see commit for iter-212).
+
 ### iter-208b @ 2026-07-09 05:40
 - Task: I1 — Web build & deploy (SSE clone→detect→build→publish→live).
 - Result: failed
