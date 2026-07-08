@@ -310,3 +310,10 @@
 - Change: added debugPrint observability at the push decision point (tap/hasRemote/POST/OK/FAIL) in git_bar_host.dart. Gates green (analyze clean; 15 git_bar_host tests pass; logs confirm POST fires when hasRemote=true).
 - Box NOT checked: E2 needs live on-device proof the commit lands on the remote branch — deferred; next iter has the [GitBarHost] log trail to do it.
 - Result: passed (observability fix committed; deadlock broken)
+
+## iter-101 — 2026-07-08T12:57Z
+- Task: E2 — Git Push (continued diagnosis after Prime takeover).
+- ROOT CAUSE SETTLED: `configure_git_ops(...)` is never called in app_server/app.py — `_work_dir_resolver` stays None → 503 'git ops resolver is not configured' on every /api/v1/git/* op. Prior two oracle answers (client theories) were wrong. Lesson appended to guardrails.md.
+- Remaining ambiguity: what the work_dir_resolver should return given sandbox working copies live in per-sandbox docker volumes (`openhands-workspace-<id>`) not host paths visible to the API-server container. Wrote Q-20260708T125500Z.md (severity: blocking, supersedes Q-20260708T024000Z.md) with 3 options; default guess = docker-exec GitRunner.
+- No code changes committed this iter (guardrails lesson + question only).
+- Result: question_raised
