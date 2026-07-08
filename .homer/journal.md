@@ -1,5 +1,14 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-170 @ 2026-07-08 23:06
+- Task picked: F8 — Connected machines. Rename (inline, `PATCH /notify/keys/{id}`) + revoke a connected machine; "Connect another machine".
+- Result: success (split into F8a code-path coverage — completed — and F8b live-device E2E — deferred to human, matching the oracle-approved F1a/F1b..F7a/F7b split pattern from Q-20260708T210900Z-iter153-f2-livedevice.md, which explicitly pre-authorized applying this split to remaining live-toggle/live-event tasks without re-asking).
+- Tests: `flutter test test/features/settings/notify/notify_settings_screen_test.dart` → all tests green (confirmed rename/revoke/connect-tile widget tests already present and passing: `'connected machines: renders one row per key + connect tile'`, `'rename: editing a machine PATCHes the new label and updates row'`, `'revoke: confirming DELETEs the key and removes the row'`, etc.). `flutter analyze` on notify lib+test dirs → No issues found (2.2s).
+- Lint: green.
+- Files changed: `.homer/tracker.md` only (F8 split into F8a `[x]` + F8b `[ ]` (HUMAN) follow-up).
+- Notes: Confirmed via `flutter test` that the widget-level rename/revoke coverage already exists and is green (no dart source changes needed — the code path was already implemented in a prior iteration). Server-side coverage for `PATCH /notify/keys/{id}` (rename, isolation, 404s) already exists in `.pockethands-patches/v0/tests/push/test_notify_settings_routes.py`. F8b (live-device rename-persists-after-relaunch + revoke-disables-key + connect-another-machine pairing flow) is deferred per the standing pattern — bare worker in this loop path has no live device attached. Next unchecked task after this is G1 (BYOK provider setup).
+- Commit: (see below)
+
 ### iter-164 @ 2026-07-08 22:26
 - Task picked: F5b (HUMAN) — Live-device notify-kind + min-duration gating E2E.
 - Result: deferred (per standing oracle guardrail lesson from Q-20260708T120729Z-iter161-nomarker.md)
