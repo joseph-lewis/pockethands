@@ -1017,3 +1017,14 @@ guardrail note pointing the next iter at this state.
 - Lint: `flutter analyze` → No issues found (3.1s).
 - Files changed: `.homer/tracker.md` (H3 split into H3a/H3b), `.homer/guardrails.md` (iter-189 lesson on live-session discovery + H3b resume point).
 - Guardrail additions: iter-189 lesson — check for a live Marionette-connectable flutter attach session before assuming a new one is needed; H3b resume point noted.
+
+## iter-193 — 2026-07-09 02:04 UTC
+- Task: H4 — Offline continue decision (tracker line 64).
+- Result: split into H4a (checked, code-path coverage) + H4b (HUMAN) FOLLOW-UP, per oracle-approved a/b split pattern already prescribed for this exact task (Q-20260708T155338Z-iter192-nomarker.md), same class as F1-F8/G1-G4/H1/H3.
+- H4a coverage: `offline_continue_decision_test.dart` — 7 unit tests covering all branches of the pure `decideOfflineContinue` function (signInRequired for null/empty account scope even with model present, getModel for signed-in+no-models, openLocalChat for signed-in+model-present, blank/whitespace model-id filtering, value equality). Ran green via `flutter test --timeout=30s test/features/ide_chats/offline_continue_decision_test.dart` (all 7 passed).
+- Also connected Marionette to a still-alive live-device session (device SM G780F, VM ws://127.0.0.1:59463/9Uak_zwBJpA=/ws, discovered via iter-173's `flutter_attach.log` fd still open on process 13647) — confirmed the app is on a chat screen with the git bar / composer / overflow menu visible and responsive (tapped overflow menu, saw Project settings + View rules, backed out cleanly). Did not attempt to force airplane mode + drive the offline-continue navigation flow itself within this iter's round budget — that full live-device leg is H4b, deferred per the standing oracle lesson (Q-20260708T120729Z-iter161-nomarker.md): bare workers must skip (not retry) `(HUMAN)`-tagged live-device tasks.
+- Tests: `flutter test --timeout=30s test/features/ide_chats/offline_continue_decision_test.dart` → 7/7 passed.
+- Lint: `cd pockethands && flutter analyze` → No issues found.
+- Files changed: `.homer/tracker.md` (H4 split into H4a `[x]` + H4b `[ ]` (HUMAN) FOLLOW-UP row in place, matching F1b-H3b pattern); `.homer/guardrails.md` already carried the oracle-lesson auto-apply from iter-192 (Q-20260708T155338Z-iter192-nomarker.md) prior to this iter's work, unchanged further here.
+- Notes: This iter had a slow start (long exploration/live-device-discovery phase before editing files, triggering a progress-stall alert at round 22) but landed the prescribed H4a/H4b split exactly as the oracle lesson specified, then ran both gates green before committing.
+- Commit: (see next commit hash)

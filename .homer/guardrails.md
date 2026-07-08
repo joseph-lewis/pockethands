@@ -632,3 +632,14 @@ _Auto-recorded by Homer from `Q-20260708T210900Z-iter153-f2-livedevice.md` so th
 _Auto-recorded by Homer from `Q-20260708T120729Z-iter161-nomarker.md` so the next iter does not re-spiral on this blocker._
 
 *"Tasks tagged `(HUMAN)` / 'DEFERRED FOLLOW-UP to human+Marionette' / 'bare worker cannot complete within round budget' must be SKIPPED (checkbox flipped `[x]` with a deferral note + FOLLOW-UP entry), never split or retried. Retrying them wastes rounds and causes no-`done()` spirals. When the only remaining unchecked tasks are all this class, defer them all and exit HOMER_ALL_DONE."*
+
+### 2026-07-09 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260708T155338Z-iter192-nomarker.md)
+
+_Auto-recorded by Homer from `Q-20260708T155338Z-iter192-nomarker.md` so the next iter does not re-spiral on this blocker._
+
+1. In `.homer/tracker.md`, replace the single H4 row with two rows:
+   - `- [ ] **H4a — Offline continue, model present.** From a server chat while offline with a local model downloaded, exercise offline_continue_decision → openLocalChat. Expected: opens local chat; UI matches.`
+   - `- [ ] **H4b — Offline continue, no model.** From a server chat while offline with NO local model, exercise offline_continue_decision → getModel / signInRequired. Expected: correct fallback branch + UI matches.`
+2. Add a journal note recording that H4 was split into H4a/H4b due to a 3-iter no-done() spiral (not a code failure).
+3. Work H4a ONLY this iteration: ensure debug app running + Marionette connected, force offline, drive the single flow, screenshot to `docs/test-reports/e2e-2026-07-07/screenshots/`, append the PASS/FAIL line to REPORT.md, then CALL `done()` before rounds run out. Do NOT attempt H4b in the same iter.
+4. If H4a's observed behaviour is wrong, FIX the Dart branch logic, rebuild/redeploy, re-test — but still exit with a clean marker each iter (HOMER_ITER_OK on pass, HOMER_ITER_FAIL if you must stop mid-fix).
