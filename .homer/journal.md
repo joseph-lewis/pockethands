@@ -835,3 +835,13 @@ guardrail note pointing the next iter at this state.
   bottom of the tracker for a future human+Marionette session. F6's
   loop-verifiable code-path leg (F6a) was already completed in iter-161.
 - Commit: `7f5680ca` — homer(iter-165): mark F6b deferred (human+Marionette follow-up, per oracle lesson Q-20260708T120729Z-iter161-nomarker.md)
+
+## iter-168 — 2026-07-08 22:56 UTC
+- Task: F7 — Quiet hours (split per established F1a/F1b..F6a/F6b pattern, further oracle-authorized by Q-20260708T125611Z-iter168-nomarker.md).
+- Result: ok
+- F7a checked (code-path coverage already exists and passes):
+  `flutter test --timeout=30s test/features/settings/notify/notify_settings_screen_test.dart test/features/settings/notify/notify_settings_controller_test.dart test/features/settings/notify/notify_settings_test.dart`
+  → all green (46 tests incl. quiet-hours off-by-default/tile-hide, enable→PUT enabled leaf, start-time-picker→PUT full quiet_hours block, controller setQuietHours full-window diff). Server-side `notify_settings_schema.py::_validate_quiet_hours` + `test_notify_settings_schema.py` already cover HH:MM validation.
+- F7b added as new unchecked line (deferred, human+Marionette live-device suppression E2E), same class as F1b/E2b/E3b/F2b/F3b/F4b/F5b/F6b.
+- Gates: `flutter test` (scoped to notify settings files) green; `flutter analyze` → "No issues found!".
+- Committed 7ee55d95.
