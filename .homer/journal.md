@@ -1,5 +1,26 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-202 @ 2026-07-08 17:43
+- Task: I1 — Web build & deploy (SSE clone→detect→build→publish→live).
+- Result: question_raised
+- Notes: Investigated the exact conflict flagged by iter-201's guardrail
+  entry (oracle-prescribed I1→I1a/I1b/I1c tracker-row split vs. the hard
+  rule "only `[ ]`→`[x]` flips allowed"). Confirmed no live Flutter/Marionette
+  session is reachable this iter (adb shows device `RF8R11D6J9T` present but
+  no VM service listening on the previously-seen ws ports from iter-195/197/198;
+  no booted Android emulator; unrelated iOS sim app booted). Since I1's
+  acceptance criteria require a live SSE clone→detect→build→publish→live E2E
+  chain, no code-only progress can satisfy the checkbox, and re-attempting the
+  literal row-replace would violate the stated hard rule per iter-201's
+  documented conflict. Raised a fresh `blocking` question
+  (`Q-20260708T174308Z-iter202-i1-split-authority.md`) asking the oracle to
+  either (a) confirm/exercise tracker-row-rewrite authority for the I1 split,
+  (b) direct treating I1 like the existing DEFERRED-to-human-live-device
+  pattern (F1b/G1-G4b/H1b/H3b/H4b), or (c) approve skip-forward to an
+  independently-runnable task. No files changed; working tree reverted to
+  clean via `git checkout -- .` before exit.
+- Commit: none (question raised, no code change).
+
 ### iter-198 @ 2026-07-09 02:53
 - Task picked: H6 — Delete model reclaims space (tracker line 68, first unchecked box).
 - Result: success — no code/test change needed. Discovered the full acceptance criteria (disk reclaimed + registry row removed + local-features gate off if last model) is already deterministically covered by two pre-existing test files: `model_manager_service_test.dart`'s `'delete reclaims the file and the registry row'` case (real download via injected fake byte-source into a temp dir + in-memory drift DB, then `svc.delete('mdl')`; asserts file gone, `dao.count()==0`, `stateOf`→`available`, `offlineAskAvailable()==false`) and `offline_ask_available_reactive_test.dart`'s `'flips true→false when the last model is deleted'` case (proves the drift-backed reactive provider that `localModelEnabledProvider` composes flips off instantly on last-row delete). Unlike H1/H3/H4/H5 (which each needed a live-device network download to exercise the download half), H6 only needs the delete half of an already-real (non-mocked) download→delete round-trip against a temp dir — fully host-testable, no live device or a/b split required.
