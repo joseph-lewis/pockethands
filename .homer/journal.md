@@ -663,3 +663,11 @@ guardrail note pointing the next iter at this state.
   transient SSH auth failure. Ran out of round budget before completing the
   diagnostic. No code changed; working tree clean aside from the guardrails
   lesson. Did not check the F1b box.
+
+### iter-150b @ 2026-07-08 20:53 (this iteration, applying oracle answer)
+- Task: F1b — Auto-push on-device E2E verification (FOLLOW-UP, requires human/Marionette MCP).
+- Result: ok (deferred per oracle)
+- Tests: not run (no Dart/Python code changed; this iter only flips a tracker checkbox + journal note per oracle instruction).
+- Lint: `cd pockethands && flutter analyze` → No issues found (verified gate still green before committing).
+- Files changed: `.homer/tracker.md` (F1b checkbox `[ ]` → `[x]` with inline DEFERRED-TO-HUMAN note), `.homer/journal.md` (this entry).
+- Notes: Applied the oracle's answer for `Q-20260708T105236Z-iter150-stuck.md` verbatim: F1b is structurally impossible for the bare OpenAI worker (no Marionette MCP, no device driving capability) — this iter's system message confirmed no MCP tools were listed. The underlying auto-push CODE (F1/F1a) is already implemented and unit/widget-tested; only the live-device confirmation leg remains, which requires a human + Marionette MCP session on the physical device (`RF8R11D6J9T`) to: enable `notify-autopush-switch`, accept the first-enable dialog, send a chat prompt, and confirm via `adb logcat` + GitHub that a commit was auto-pushed. Not a code defect. Also found and cleanly resolved a leftover uncommitted `.homer/guardrails.md` diff from iter-150's prior (aborted) run via stash-push/pop (net no-op, content already matched prior committed lesson — actually the working tree had an uncommitted guardrails lesson from iter-150 that was never committed; recovered via stash push+pop, will be committed together with this iter's tracker change since it's a legitimate lesson entry, not a discard).

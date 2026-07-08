@@ -603,3 +603,9 @@ _Auto-recorded by Homer from `Q-20260708T103007Z-iter147-stuck.md` so the next i
 1. In the tracker, replace the single F1 row with two rows: **F1a — Auto-push logic proven by `flutter test`** (write/verify a unit or widget test asserting the auto-push commit fires after an agent turn when `notify-autopush-switch` is enabled, incl. first-enable confirm dialog gating) and **F1b — On-device Marionette E2E of auto-push** (marked as requiring MCP/human, left unchecked).
 2. Focus this iter ONLY on F1a: run `cd pockethands && flutter test` and `cd pockethands && flutter analyze`, read the ACTUAL failure output, and FIX the code/test until both are green. Do NOT attempt any Marionette/`flutter run -d` device drive — the runner has no MCP and it will always fail.
 3. Check F1a's box only when both test + analyze are green; leave F1b unchecked with a one-line journal note: *"F1b deferred — on-device Marionette E2E requires MCP access the OpenAI runner does not have; needs human verification in morning review."* Then proceed to the next unchecked runner-achievable task.
+
+### 2026-07-08 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260708T105236Z-iter150-stuck.md)
+
+_Auto-recorded by Homer from `Q-20260708T105236Z-iter150-stuck.md` so the next iter does not re-spiral on this blocker._
+
+Tasks explicitly tagged 'requires human/Marionette MCP' or 'on the physical device' CANNOT be completed by the bare OpenAI worker (no MCP). Do NOT retry tests/lint against them — mark DEFERRED-TO-HUMAN, flip the checkbox with a journal note, and skip forward. Only device-independent code changes are actionable by the loop.
