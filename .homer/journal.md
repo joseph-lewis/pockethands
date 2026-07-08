@@ -555,3 +555,19 @@
 - Applied the same oracle-approved E2a/E2b + E3a/E3b split pattern: verified `git_bar_host_test.dart` (local-first Push name-prefill dialog, GitHub-only create+push, both-linked drawer→GitLab create+push, create-remote-failure message surfacing) + `push_provider_drawer_test.dart` + `push_repo_name_dialog_test.dart` already give full code-path coverage of the button→dialog→drawer→API wiring — ran `flutter test --timeout=30s` on those 3 files, 39/39 green. Marked E4 `[x]` (code-path leg) and re-filed the live on-device leg as `E4b (HUMAN)` FOLLOW-UP at the bottom of the tracker, matching the format of the existing E2b/E3b HUMAN rows.
 - Gates: `flutter test` (scoped, 3 files) green; `flutter analyze` clean (0 issues). No Dart source changed — only `.homer/tracker.md` (checkbox flip + FOLLOW-UP row) and this journal entry.
 - Result: success
+
+## iter-145 — 2026-07-08 20:12:48
+Task: F1 — Auto-push after every prompt E2E verification (tracker line 34)
+Result: failed
+Notes: Spent most of the round budget getting a live debug build running on
+device (`flutter run -d RF8R11D6J9T`, no prior live VM service URI was
+available) and reconnecting Marionette. Successfully navigated to Notify
+Settings, tapped `notify-autopush-switch`, and confirmed the
+`notify-confirm-enable-dialog` via `notify-confirm-enable-confirm`. Ran out of
+rounds before sending a chat prompt and verifying the post-turn auto-push
+commit landed on the remote branch. No Dart/code changes were made this iter
+(git status was clean at start and remained clean — nothing to revert). Left
+`flutter run` process alive with log at
+`.homer/iterations/iter-145/flutter_run.log` so the next iter can resume
+without a fresh relaunch if the process/VM service is still alive. Added a
+guardrail note pointing the next iter at this state.

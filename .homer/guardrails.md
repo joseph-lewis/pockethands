@@ -1,5 +1,20 @@
 # Homer Guardrails — Hard-Won Lessons
 
+## 2026-07-08 iter-145 — F1 auto-push E2E ran out of rounds mid-flow
+F1 requires: enable autopush switch (done, confirm dialog accepted), THEN send a
+prompt in a chat and verify a post-turn auto-push commit lands. Iter-145 spent
+most of its round budget launching `flutter run` fresh (no live debug app/VM
+service URI was available from a prior iter) + reconnecting Marionette, then
+only got as far as confirming the switch flip before hitting the round cap.
+**Next iter:** the app should still be running (`flutter run` pid was left
+alive, log at `.homer/iterations/iter-145/flutter_run.log`) — check
+`ps aux | grep flutter_tools` and grab a live VM service URI from that log
+BEFORE relaunching. If dead, relaunch and immediately continue from "open a
+chat, send a prompt, wait for turn completion, `adb logcat` / git log to
+confirm an auto-push commit landed on the branch". No code was changed this
+iter (working tree was clean, nothing to revert).
+
+
 > This file is the loop's long-term memory. Every iteration reads it BEFORE picking a task.
 > When a guardrail check fails or a bug is introduced, the loop appends a SHORT lesson here.
 > Future iterations see these lessons in their fresh context and avoid repeating mistakes.
