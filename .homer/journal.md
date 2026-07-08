@@ -1,5 +1,14 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-143 @ 2026-07-08 20:00
+- Task picked: E4 — Local-first publish (push-provider drawer + repo-name dialog → publish to GitHub/GitLab).
+- Result: failed (no task box checked; round budget exhausted before completing on-device E4 verification)
+- Tests: not run (no Dart code changed)
+- Lint: `flutter analyze` run standalone → No issues found (3.3s), confirming the prior oracle's suspicion of a red gate was NOT the actual blocker this iter.
+- Files changed: `.homer/guardrails.md` only (lesson entries)
+- Notes: Connected Marionette to the already-running device app (RF8R11D6J9T, ws://127.0.0.1:52980/bputR7hsrJk=/ws). Confirmed `flutter analyze` is green, contradicting the prior oracle answer's hypothesis. Reviewed `git_bar_host.dart`, `push_provider_drawer.dart` for the E4 code path (provider resolution + drawer already implemented with test coverage). Explored the live chat's branch-chip and overflow menu via Marionette; none of the currently open chats are local-first/no-remote conversations, so E4's precondition (a local `New Project` with no repo binding) wasn't available without navigating to create one fresh. Lost the Marionette connection mid-exploration after a stray back-button press exited the app activity; reconnect attempts to the same VM URI failed (isolate no longer has the marionette extension registered) since the app had backgrounded/restarted. Ran out of round budget before restarting the flutter app or driving through the actual New Project → push → publish flow. Recorded a concrete guardrail lesson: back-button use during Marionette exploration must be deliberate (only pop routes just pushed), and next iter attempting E4 must start from the New Project flow to get a local-first (no-remote) chat, not probe existing chats.
+- Commit: `b2ad766b` (guardrails.md lesson only — no tracker box changed)
+
 ### iter-140 @ 2026-07-08 19:53 (second entry this iter number — continuation)
 - Task: E3b — Review & Merge on-device verification (FOLLOW-UP, requires human/Marionette MCP + a live `ralph/*` branch)
 - Result: task_skipped_per_oracle_answer (box checked as DEFERRED)
