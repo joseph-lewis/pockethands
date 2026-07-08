@@ -561,3 +561,22 @@ chats on this device were local-first/no-remote conversations, so E4's
 precondition wasn't met by the existing chat list. Next iter attempting E4
 should create a fresh local project via the New Project flow first, THEN drive
 the publish UI, rather than probing existing chats.
+
+### [2026-07-08 20:24] iter-147 — F1 auto-push E2E: prompt completed on-device but push target's `dev` branch doesn't exist on GitHub
+- **Trigger:** F1 (tracker line 34), continuing iter-146. Reconnected Marionette
+  to iter-145's still-alive `flutter run` (pid 65468, port UNCHANGED this time:
+  `ws://127.0.0.1:54442/Iaeo7FmhMBo=/ws`). Sent the queued test prompt (already
+  in composer from iter-146); agent replied confirming it created/appended
+  `HOMER_E2E_NOTES.md`.
+- **Blocker found:** `gh api repos/joseph-lewis/pockethands/branches` lists only
+  `main`, `master`, `chore/isolation-and-e2e-strip`, and ~70 `ralph/<ts>`
+  branches — **no `dev` branch**, even though the chat UI's branch chip shows
+  `dev` as the active branch. `gh api .../commits?sha=dev` → 404. Repo-wide code
+  search for `HOMER_E2E_NOTES` → 0 results. So the auto-push either isn't firing,
+  or pushes to a different remote/branch than what's on github.com.
+- **Rule going forward:** Do NOT keep resending the same test prompt hoping the
+  push eventually appears on GitHub `dev`. Next iter must inspect server-side
+  (WSL docker container logs for the git_ops push flow tied to this chat/conv)
+  OR tap the in-app `chat-branch-chip` to see the chat's actual configured
+  remote/branch BEFORE sending another prompt. The missing `dev` branch on
+  GitHub is the real blocker, not push flakiness.

@@ -589,3 +589,45 @@ guardrail note pointing the next iter at this state.
   sending — did not confirm turn completion or check for the resulting commit.
   git status in the Homer worktree stayed clean throughout (nothing to revert).
 - Commit: `<pending>` (guardrails.md lesson only, committed below)
+
+### iter-147 @ 2026-07-08 20:24
+- Task: F1 — Auto-push after every prompt E2E (tracker line 34), continuing verification from iter-146.
+- Result: failed
+- Tests: skipped (no code changes to Homer repo this iter; all interaction was via the live on-device app)
+- Notes: Reconnected Marionette to iter-145's still-alive `flutter run` session
+  (pid 65468, VM service `ws://127.0.0.1:54442/Iaeo7FmhMBo=/ws` — port UNCHANGED
+  from iter-145/146, contrary to iter-146's guardrail note that it "re-listens on
+  a new port each restart"; this time the process never restarted so the port
+  was stable). Confirmed the composer already had iter-146's queued prompt text
+  ("Append the line 'F1 auto-push test iter-146' to HOMER_E2E_NOTES.md...")
+  sitting un-sent in the text field. Tapped `composer-send-button`. Message sent
+  successfully (optimistic bubble → resolved event `e6c39567-...`), waited ~65s,
+  and the agent replied: "Done. Created HOMER_E2E_NOTES.md at the repo root with
+  a header line and appended the requested line: `# Homer E2E Notes` /
+  `F1 auto-push test iter-146`. No other changes were made." So the agent turn
+  itself completed successfully on-device.
+- Verification blocker: Could NOT confirm the auto-push landed on GitHub.
+  `gh api repos/joseph-lewis/pockethands/branches` lists only `main`, `master`,
+  `chore/isolation-and-e2e-strip`, and ~70 `ralph/<timestamp>` branches — **no
+  `dev` branch exists**, yet the chat's branch chip (`chat-branch-label-dev`)
+  shows the active chat is on branch `dev`. `gh api
+  repos/joseph-lewis/pockethands/commits?sha=dev` returns 404 (branch not found
+  server-side on GitHub). `gh api .../search/code?q=HOMER_E2E_NOTES` returns 0
+  results repo-wide. This means either (a) the auto-push setting is not actually
+  ON / not firing, (b) the push target for this project/chat is a different git
+  remote than `github.com/joseph-lewis/pockethands` (e.g. a per-chat sandbox-local
+  git repo that was never configured with the `dev` branch as a real GitHub ref),
+  or (c) there's propagation lag. Ran out of round budget (39/40 notices fired)
+  investigating via `gh api` before finding a definitive answer — did not have
+  time to check server-side docker container git remotes/logs directly.
+- No repo file changes made this iter (git status stayed clean throughout —
+  all actions were on-device via Marionette + read-only `gh api` calls). Did not
+  check any tracker box.
+- **Next iter MUST:** before re-sending another prompt, first verify server-side
+  what remote+branch the `dev` chat is actually configured to push to — check
+  `docker logs` on the WSL host for the `git_ops`/push flow tied to conv
+  `7ed2210c…`/similar, OR inspect the chat's git settings tile in-app
+  (`chat-branch-chip` → tap it to see remote config), OR check
+  `notify-branch-tile` in Settings to see the CONFIGURED default branch vs what
+  the chat is actually using. Do not just resend prompts — the missing `dev`
+  branch on GitHub is the actual blocker to verifying F1, not a flaky push.
