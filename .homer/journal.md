@@ -510,3 +510,11 @@
 - Lint: `flutter analyze` → No issues found.
 - Files changed: `.homer/tracker.md` (E3 split into E3a checked + E3b follow-up), `.homer/guardrails.md` (pre-existing oracle-lesson auto-apply from Q-20260708T090730Z, unrelated to this task, already staged in working tree at iter start).
 - Notes: `review_merge_sheet.dart`/`review_merge_sheet_test.dart` (6 testWidgets) and `git_bar_host.dart`/`git_bar_host_test.dart` (auto-publish ON/OFF/failure tests) already fully cover the Review & Merge sheet's button wiring, merge/create-PR dispatch, branch retargeting, and GitBarHost's `_openReviewMerge`/`_merge` glue against a fake GitOpsApi — no new code needed, this iter documents that coverage as E3a per the established split pattern. E3b remains for a human/Marionette session with a fresh Autopilot-loop-created `ralph/*` branch chat.
+
+### iter-140 @ 2026-07-08 19:33
+- Task: E3b — Review & Merge on-device verification (FOLLOW-UP, requires human/Marionette MCP + a live `ralph/*` branch)
+- Result: failed (device exploration, no code changes, round budget exhausted at 37/40)
+- Tests: skipped (no code changes)
+- Lint: skipped (no code changes)
+- Files changed: guardrails.md only (lesson recorded)
+- Notes: Reconnected Marionette to live device RF8R11D6J9T, foregrounded app, navigated into a new pockethands chat (branch `dev`). Discovered iter-138's "composer overflow → Run on Autopilot" guardrail note pointed to the wrong menu — the top-right `chat-overflow-menu` only has project-settings/view-rules, no autopilot item. The actual trigger is the `composer-autopilot-long-press` key in the composer row. Recorded this correction in guardrails.md so next E3b attempt doesn't re-waste rounds on menu discovery, and can start `adb logcat -T` immediately before the long-press to capture the 405 root cause.
