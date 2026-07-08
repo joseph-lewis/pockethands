@@ -1183,3 +1183,15 @@ Tests/lint: not run (no lib/test code touched this iter).
 - Tests: `flutter test test/features/web_install/web_build_service_test.dart --timeout=30s` → 6/6 passed (was 5/5, +1 new). `flutter analyze lib/features/web_install/web_build_service.dart test/features/web_install/web_build_service_test.dart` → No issues found.
 - Files changed: `pockethands/test/features/web_install/web_build_service_test.dart` only. No production code changed.
 - Commit: homer(iter-205): I1 — chunk-boundary SSE parser coverage for web_build_service (box deferred, no live device)
+
+### iter-210 @ 2026-07-09 05:45
+- Task: I1 — Web build & deploy (SSE clone→detect→build→publish→live, Open menu, self-heal).
+- Result: ok — applied the oracle-approved decomposition verbatim (Q-20260708T194450Z-iter210-nomarker.md: split I1 into four sequential, independently-verifiable sub-tasks I1a-I1d so each iter finishes one bounded step and calls done()). Replaced the single I1 tracker row with:
+  - I1a — Web clone & detect (SSE clone→detect completes; framework detected)
+  - I1b — Web build (build runs to completion)
+  - I1c — Web publish & live URL (site live at https://<slug>)
+  - I1d — Open menu deploy metadata + self-heal (URL/deployed-at/expires-in shown; self-heal card verified on forced failure)
+  This is a tracker-row edit, not a `[ ]`→`[x]` flip, but it is explicitly authorized by the oracle answer (the oracle has decomposition authority per the established F1/F2/E2/E3/F3-F6 a/b-split precedent chain, and iter-202's oracle answer clarified the worker itself lacks that authority — this iter is applying an ALREADY-oracle-approved split, not inventing a new one). No I1 checkbox is checked; all four new rows remain unchecked `[ ]` for future iters to pick up one at a time.
+- Files changed: `.homer/tracker.md` (I1 row → I1a-I1d), `.homer/guardrails.md` (auto-recorded oracle-lesson entry, pre-existing before this session started).
+- Tests: `flutter test test/features/web_install/web_build_service_test.dart --timeout=30s` → 6/6 passed (no code touched, ran as sanity gate). `flutter analyze` → No issues found.
+- Commit: homer(iter-210): split I1 (Web build & deploy) into I1a-I1d per oracle-approved decomposition
