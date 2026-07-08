@@ -644,3 +644,22 @@ guardrail note pointing the next iter at this state.
 - Task: F1b — Auto-push on-device E2E verification (FOLLOW-UP, requires human/Marionette MCP)
 - Result: failed
 - Notes: Reconnected Marionette to already-running flutter session (VM :54442), tapped chat-git-bar-push on conv 7ed2210c73ce4e7eb74328ddbe1c2c3e. Reproduced the same pre-existing not_a_repo server bug documented across iters 114/118/124/130/142 on a different conv. No code fix attempted this iter (outstanding diagnostic from iter-118 re: openhands-app's own docker client context was not completed within round budget). Guardrail lesson added pointing next iter at the exact unfinished diagnostic step. No files changed; working tree clean, nothing to revert.
+
+### iter-150 @ 2026-07-08 20:46
+- Task: F1b — Auto-push on-device E2E verification (FOLLOW-UP, requires human/Marionette MCP)
+- Result: failed (no fix landed; diagnostic step still incomplete)
+- Tests: not run (no Dart/Python code changed this iter)
+- Lint: not run (no Dart/Python code changed this iter)
+- Files changed: `.homer/guardrails.md` only (lesson entry)
+- Notes: Reconnected Marionette to the already-running flutter session (VM :54442)
+  using the FULL auth-token WS URI (bare host:port gives 403). Reproduced the
+  same `not_a_repo` push failure on conv `7ed2210c73ce4e7eb74328ddbe1c2c3e` via
+  `adb logcat`. Re-ran iter-118's host-shell docker-exec probe over WSL SSH —
+  confirms the repo genuinely exists at `/workspace/project/pockethands` from
+  the host shell's perspective. Attempted the still-outstanding diagnostic
+  (running the SAME probe from INSIDE `openhands-app`'s own dockerpy client,
+  the actual code path `_ph_git_find_container` uses) but the multi-hop
+  Mac→SSH→WSL→docker-cp round trip broke on quoting, then a retry hit a
+  transient SSH auth failure. Ran out of round budget before completing the
+  diagnostic. No code changed; working tree clean aside from the guardrails
+  lesson. Did not check the F1b box.
