@@ -1,5 +1,14 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-164 @ 2026-07-08 22:26
+- Task picked: F5b (HUMAN) — Live-device notify-kind + min-duration gating E2E.
+- Result: deferred (per standing oracle guardrail lesson from Q-20260708T120729Z-iter161-nomarker.md)
+- Tests: `flutter test test/features/settings/notify/` → all 90 tests green. `flutter analyze` → No issues found (2.6s). No dart files changed so the scoped test run was a sanity check, not strictly required (tracker.md-only edit).
+- Lint: green.
+- Files changed: `.homer/tracker.md` only (F5b flipped `[ ]` → `[x] ... — DEFERRED`).
+- Notes: Per the standing oracle lesson (Q-20260708T120729Z-iter161-nomarker.md, already in guardrails.md): tasks tagged `(HUMAN)` / "DEFERRED FOLLOW-UP to human+Marionette" / "bare worker cannot complete within round budget" must be SKIPPED (checkbox flipped with a deferral note), never split or retried further. F5b is exactly this class (same as F1b/E2b/E3b/F2b/F3b/F4b) — the bare worker has no MCP/Marionette access this iter's OpenAI-worker path and cannot drive a real physical-device agent-turn E2E confirming per-kind notification gating + min-duration behavior on the device notification tray. Flipped the box with a deferral note. Moving to the next unchecked tracker task (F6b, same deferred class) on the next iteration.
+- Commit: `b9935a7c` — homer(iter-164): mark F5b deferred (human+Marionette follow-up, per oracle lesson Q-20260708T120729Z-iter161-nomarker.md)
+
 ### iter-163 @ 2026-07-08 22:21
 - Task picked: F4b (HUMAN) — Live-device per-project override E2E.
 - Result: deferred (per standing oracle guardrail lesson from Q-20260708T120729Z-iter161-nomarker.md)
