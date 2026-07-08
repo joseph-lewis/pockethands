@@ -813,3 +813,25 @@ guardrail note pointing the next iter at this state.
 - Lint: `flutter analyze` — No issues found.
 - Files touched: `pockethands/test/features/settings/notify/notify_settings_controller_test.dart`, `pockethands/test/features/settings/notify/notify_settings_screen_test.dart`, `.homer/tracker.md` (F6 → F6a/F6b split).
 - Note: connected live device via Marionette to visually confirm the notify-settings screen renders the desktop switches (scrolled to `notify-desktop-switch`, confirmed present in interactive-elements tree) before writing the widget tests, per E2E-lite spirit of the split pattern. Full live push-delivery E2E deferred to F6b per established precedent.
+
+### iter-165 @ 2026-07-08 22:33
+- Task picked: F6b (HUMAN) — Live-device desktop notification + test-push E2E.
+- Result: passed (task box checked as deferred)
+- Tests: `flutter test --timeout=30s test/features/settings/notify/` → all green
+  (pre-existing coverage, unaffected by this doc-only change).
+- Lint: `cd pockethands && flutter analyze` → No issues found.
+- Files changed: `.homer/tracker.md` only (F6b flipped `[ ]` → `[x] ... —
+  DEFERRED`, re-filed as an `(HUMAN)` FOLLOW-UP row at the bottom of the
+  tracker, matching the F2b/F3b/F4b/F5b pattern).
+- Notes: Per the standing oracle lesson (Q-20260708T120729Z-iter161-nomarker.md,
+  already in guardrails.md): tasks tagged `(HUMAN)` / "DEFERRED FOLLOW-UP to
+  human+Marionette" / "bare worker cannot complete within round budget" must be
+  SKIPPED (checkbox flipped with a deferral note), never split or retried
+  further. F6b is exactly this class (same as F1b/E2b/E3b/F2b/F3b/F4b/F5b) —
+  the bare worker has no live-device Marionette-driven agent-turn access this
+  iter's worker path and cannot confirm a real desktop `@trygocode/notify`
+  banner + push delivery on the physical machine. Flipped the box with a
+  deferral note and re-filed the live-device leg as a FOLLOW-UP row at the
+  bottom of the tracker for a future human+Marionette session. F6's
+  loop-verifiable code-path leg (F6a) was already completed in iter-161.
+- Commit: `7f5680ca` — homer(iter-165): mark F6b deferred (human+Marionette follow-up, per oracle lesson Q-20260708T120729Z-iter161-nomarker.md)
