@@ -999,3 +999,13 @@ guardrail note pointing the next iter at this state.
 - Lint: `flutter analyze` — No issues found.
 - Files changed: `.homer/tracker.md` only.
 - Commit: homer(iter-184): H1 split into H1a (checked, code-path coverage) + H1b (HUMAN) FOLLOW-UP per oracle-approved pattern
+
+### [2026-07-09 01:12] iter-187 — H1b live-device model download E2E completed
+- Task: H1b (HUMAN) — Live-device model download E2E.
+- Marionette MCP + physical device `RF8R11D6J9T` were both live this iteration (prior `flutter attach` process still connected, VM service reachable at ws://127.0.0.1:59463/9Uak_zwBJpA=/ws). Connected via marionette__connect, took a screenshot to confirm On-device Models screen was already open with `gemma-3-270m-it.gguf` downloaded from a prior session.
+- Deleted the existing model via `delete-gemma-3-270m-it` button, confirmed the file was removed and the button reverted to `download-gemma-3-270m-it`.
+- Tapped `download-gemma-3-270m-it` to trigger a REAL network download (not a fake/simulated one). Observed live progress via `get_interactive_elements` (18% · 43.6 MB / 241 MB · 6.9 MB/s · 28s left) confirming a genuine HTTP transfer over the physical device's network.
+- Waited ~30s, re-queried: `disk-usage-summary` now reads "1 model downloaded · 241 MB on disk · Offline Ask available"; model card shows "Downloaded" chip + `delete-gemma-3-270m-it` re-enabled.
+- Verified on-disk via `adb -s RF8R11D6J9T shell run-as com.jeltechsolutions.pockethands ls -la .../local_models/`: `gemma-3-270m-it.gguf` present, 253,115,424 bytes (≈241 MiB), matching the UI's reported disk usage.
+- Gates: `flutter analyze` → No issues found. Only file touched is `.homer/tracker.md` (checkbox flip + completion note), so no code-level test file applies; existing `model_manager_service_test.dart`/`model_manager_screen_test.dart` (H1a) already cover the code-path and were unaffected.
+- Result: success (checked H1b box).
