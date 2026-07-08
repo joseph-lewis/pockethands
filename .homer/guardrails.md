@@ -755,3 +755,9 @@ The Oracle does NOT have tracker-row-rewrite authority. Unlike config.json (whic
 _Auto-recorded by Homer from `Q-20260708T190642Z-iter208-stuck.md` so the next iter does not re-spiral on this blocker._
 
 When a bundled E2E 'test-AND-fix' task fails 3x, split the green-bar gate (test+analyze exit 0) from the behavioural assertions into separate tracker rows; verify the gate FIRST, then behaviour. A red bar from unrelated code should be fixed as its own row, not repeatedly re-attempted inside the feature task.
+
+### 2026-07-09 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260708T194450Z-iter210-nomarker.md)
+
+_Auto-recorded by Homer from `Q-20260708T194450Z-iter210-nomarker.md` so the next iter does not re-spiral on this blocker._
+
+When a task ends 2× with no done() marker, it is almost always oversized — split it into single-outcome sub-tasks BEFORE retrying. A row that lists more than ~2 distinct 'Expected' outcomes is a split candidate.
