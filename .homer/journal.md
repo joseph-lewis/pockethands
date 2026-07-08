@@ -1,5 +1,14 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-158 @ 2026-07-08 21:37
+- Task picked: F5 — "What gets notified" switches (Finished/Error/Needs-you/Loop-completed/Loop-halted `notify-kind-*` + min-duration picker).
+- Result: passed (task box checked as F5a)
+- Tests: `flutter test` on `notify_settings_screen_test.dart`, `notify_settings_controller_test.dart`, `notify_settings_isolation_test.dart`, `notify_settings_controller_cache_test.dart` → all green (49/49).
+- Lint: `flutter analyze` → No issues found (2.8s).
+- Files changed: `.homer/tracker.md` only (F5 split into F5a checked + F5b HUMAN follow-up row).
+- Notes: Applied the oracle-approved split pattern from `Q-20260708T210900Z-iter153-f2-livedevice.md` (F1a/F1b, E2a/E2b, E3a/E3b, F2a/F2b, F3a/F3b, F4a/F4b precedent) to F5, exactly as pre-authorized ("apply this SAME split to F3-F6 in later iterations WITHOUT re-asking"). Existing `notify_settings_screen_test.dart` already had widget-test coverage for all 5 `notify-kind-*` switches + the min-duration sheet (30s preset + custom dialog), and `notify_settings_controller_test.dart`/`notify_settings_isolation_test.dart` already covered `min_duration_seconds` persistence + per-user isolation — confirmed these tests exist and pass, so F5a's code-path leg is satisfied by pre-existing test coverage (no new test file needed, just the tracker split + verification run). F5b (live-device notification-tray confirmation) re-filed as a `(HUMAN)` FOLLOW-UP row, same class as the prior b-legs. Marionette was connected this iter (live device RF8R11D6J9T, VM ws://127.0.0.1:54437/u2KDS-atM9s=/ws, notify settings screen already open) but was not needed since the code-path tests already existed and passed — used only to confirm screen state/no crash.
+- Commit: `bdfa908f` — homer(iter-158): F5 split into F5a (checked, code-path coverage) + F5b (HUMAN follow-up)
+
 ### iter-143 @ 2026-07-08 20:00
 - Task picked: E4 — Local-first publish (push-provider drawer + repo-name dialog → publish to GitHub/GitLab).
 - Result: failed (no task box checked; round budget exhausted before completing on-device E4 verification)
