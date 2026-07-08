@@ -790,3 +790,12 @@ When a bundled E2E 'test-AND-fix' task fails 3x, split the green-bar gate (test+
 _Auto-recorded by Homer from `Q-20260708T194450Z-iter210-nomarker.md` so the next iter does not re-spiral on this blocker._
 
 When a task ends 2× with no done() marker, it is almost always oversized — split it into single-outcome sub-tasks BEFORE retrying. A row that lists more than ~2 distinct 'Expected' outcomes is a split candidate.
+
+### 2026-07-09 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260708T204434Z-iter215-stuck.md)
+
+_Auto-recorded by Homer from `Q-20260708T204434Z-iter215-stuck.md` so the next iter does not re-spiral on this blocker._
+
+1. **Stop conflating test/lint with the web build.** Run the actual acceptance command exactly: `cd pockethands && flutter build web` with `timeout_sec: 900` (Flutter web builds routinely exceed the 600s default — silence during compile is NORMAL, not a hang).
+2. If that command **succeeds** (artifacts appear in `pockethands/build/web/`): the task is done — check the box `[x]`, append a PASS note to `docs/test-reports/e2e-2026-07-07/REPORT.md`, commit. Do NOT block on unrelated `flutter analyze`/`flutter test` failures that predate this task.
+3. If it **fails**: read the FIRST compiler error from the `flutter build web` output (not test/lint output), fix ONLY that web-build blocker in Dart code, rerun `flutter build web` (timeout_sec: 900), then check the box.
+4. Reword the tracker row to make the command explicit, e.g.: `**I1b — Web build.** \`cd pockethands && flutter build web\` runs to completion; artifacts appear in \`pockethands/build/web/\`. Fix any web-build compile error. (Do NOT gate on unrelated pre-existing test/lint failures.)`

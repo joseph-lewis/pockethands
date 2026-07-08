@@ -1,5 +1,37 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-215 @ 2026-07-09 06:37 (second pass, same slot)
+- Task: I1b — Web build (tracker line 70), applying oracle answer
+  `Q-20260708T204434Z-iter215-stuck.md` which prescribed verifying via
+  `cd pockethands && flutter build web`.
+- Result: question_raised
+- Notes: Ran the oracle-prescribed command. It failed immediately with
+  "This project is not configured for the web. To configure this project for
+  the web, run flutter create . --platforms web" — `pockethands/` has no
+  `web/` directory at all (confirmed via `find . -maxdepth 1 -type d`). This
+  reveals the oracle's prior answer verified the WRONG artifact: I1b's real
+  acceptance criterion (per PRD line 146 and I1a's already-established scope)
+  is the in-app **"Install (Web)"** SSE deploy pipeline that builds a
+  *third-party target repo* server-side on WSL (`web_build_service.dart` /
+  `web_deploy.py` / `apk_build_flow.py`'s `make_command_runner`) — not
+  compiling the PocketHands Flutter client itself for a web target. Running
+  `flutter create . --platforms web` to force the oracle's command to pass
+  would be an unrequested, large-footprint scope expansion (new `web/` dir,
+  service worker, manifest, plugin-compat questions for
+  record_darwin/flutter_local_notifications/etc.) that the PRD never asks
+  for. No code was changed; no working-tree edits to revert (git status
+  clean apart from the pre-existing `.homer/guardrails.md` auto-applied lesson
+  from before this iter started, which I did not touch further). Raised a
+  fresh `blocking` question
+  (`Q-20260709T063700Z-iter215-i1b-wrong-verification-command.md`) proposing
+  the standard a/b split (code-path unit coverage now + defer the live
+  server-side build-completion leg, which is blocked on the same undeployed
+  iter-212 fix that stopped the prior same-slot iter-215 attempt) as the
+  default guess, rather than either following the wrong command or inventing
+  new client-side web-platform scope.
+- Files changed: `.homer/questions/pending/Q-20260709T063700Z-iter215-i1b-wrong-verification-command.md`
+  (new), `.homer/journal.md` (this entry). No tracker/guardrails/code changes.
+
 ### iter-212 @ 2026-07-09 06:03
 - Task: I1a — Web clone & detect (tracker line 69).
 - Result: ok
