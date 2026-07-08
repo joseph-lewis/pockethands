@@ -1009,3 +1009,11 @@ guardrail note pointing the next iter at this state.
 - Verified on-disk via `adb -s RF8R11D6J9T shell run-as com.jeltechsolutions.pockethands ls -la .../local_models/`: `gemma-3-270m-it.gguf` present, 253,115,424 bytes (≈241 MiB), matching the UI's reported disk usage.
 - Gates: `flutter analyze` → No issues found. Only file touched is `.homer/tracker.md` (checkbox flip + completion note), so no code-level test file applies; existing `model_manager_service_test.dart`/`model_manager_screen_test.dart` (H1a) already cover the code-path and were unaffected.
 - Result: success (checked H1b box).
+
+### iter-189 @ 2026-07-09 01:26
+- Task picked: H3 — Offline chat (local lane).
+- Result: success (code-path split) — split H3 into H3a (checked, code-path coverage via `chat_routing_test.dart` + `local_chat_persistence_test.dart` + `local_ask_agent_test.dart`, 32 cases green) + H3b (HUMAN follow-up, unchecked) per the established F1-F8/G1-G4/H1 a/b split pattern (oracle-approved, Q-20260708T210900Z-iter153-f2-livedevice.md). Also found a LIVE Marionette-connectable `flutter attach` session on physical device `RF8R11D6J9T` mid-iteration; connected, disabled wifi+cellular via adb (confirmed genuinely offline via `dumpsys connectivity`), tapped New Chat — got partway into the H3b live E2E but ran out of round budget before completing it. Re-enabled device network before exiting.
+- Tests: `flutter test test/features/local_models/chat_routing_test.dart test/features/local_models/local_chat_persistence_test.dart test/features/local_models/local_ask_agent_test.dart --timeout=60s` → 32/32 passed.
+- Lint: `flutter analyze` → No issues found (3.1s).
+- Files changed: `.homer/tracker.md` (H3 split into H3a/H3b), `.homer/guardrails.md` (iter-189 lesson on live-session discovery + H3b resume point).
+- Guardrail additions: iter-189 lesson — check for a live Marionette-connectable flutter attach session before assuming a new one is needed; H3b resume point noted.
