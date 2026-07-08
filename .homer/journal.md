@@ -364,3 +364,10 @@
 - Lint: skipped (no code changes)
 - Files changed: .homer/guardrails.md only (lesson)
 - Notes: No live `flutter run` process was found for THIS worktree (the only running flutter process on the Mac belonged to an unrelated project, BusMinder). Launched a fresh `flutter run -d emulator-5554 --release` in background; the `assembleRelease` Gradle task alone took ~19 minutes (1142s) before install+launch completed, consuming nearly the entire round budget. By the time the APK installed, too few rounds remained to Marionette-connect, navigate to the chat, clear the composer, expand the collapsed git bar, tap Push, and verify the remote commit. Killed the flutter run process before exiting to avoid leaving an orphaned background build. Added a guardrail lesson: prefer `--debug` builds for E2E device tasks (much faster) and check for an existing worktree-matched `flutter run` process before launching a new one.
+
+## iter-113 (attempt 2) — 2026-07-08 15:39-16:0x UTC
+- Task: E2 — Git Push (409 conflict diagnosis phase, per iter-108's lesson server-side fix is live)
+- Did: Confirmed no live flutter process for THIS worktree; launched fresh `flutter run -d RF8R11D6J9T --debug` backgrounded (nohup), got VM service URI, connected Marionette successfully once. Before driving to the git-push UI, the device connection dropped ("Lost connection to device.") and reconnect was refused (port closed). Root cause likely device sleep/USB blip — the wake-lock workaround from an earlier lesson wasn't applied before this launch. Recorded a new guardrail lesson about applying the wake-lock adb commands before every flutter run launch on this device.
+- Files changed: .homer/guardrails.md only (lesson).
+- Gates: N/A (no code change to the app; guardrails-only edit).
+- Result: failed (round budget exhausted mid-setup, no E2E driving completed)

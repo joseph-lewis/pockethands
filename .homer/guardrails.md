@@ -323,8 +323,26 @@ _Auto-recorded by Homer from `Q-20260708T044946Z-iter111-nomarker.md` so the nex
 
 *"E2E device tasks that bundle launch + Marionette navigation + a network action (git push/pull, deploy) + remote verification are usually too big for one iter's round budget. Split such tasks into arrange / act / verify sub-rows up front. A worker that never calls done() is almost always over-scoped, not stuck."*
 
+### [2026-07-08 15:39] iter-113 attempt #2 — device RF8R11D6J9T lost connection mid-setup, no round budget left to retry
+- **Trigger:** E2 — Git Push (409 diagnosis phase per iter-108's "conflict, not deploy-blocker" lesson). No live `flutter run` for THIS worktree was found; launched a fresh `flutter run -d RF8R11D6J9T --debug` (nohup, backgrounded per guardrail), got a VM service URI (`ws://127.0.0.1:51873/SlQa3qy28Ds=/ws`), connected Marionette successfully once, then before any git-push-specific work could happen the log printed `Lost connection to device.` and the port was refused on retry-connect.
+- **Root cause:** unclear — likely the physical device (SM G780F) screen-locked/slept or USB link blipped mid-launch; this class of flake is already flagged in the 2026-07-07 20:14 lesson (device sleeps/backgrounds) but the wake-lock workaround (`adb shell input keyevent KEYCODE_WAKEUP; adb shell svc power stayon usb`) was NOT applied before this launch.
+- **Rule going forward:** ALWAYS run `adb -s RF8R11D6J9T shell input keyevent KEYCODE_WAKEUP && adb -s RF8R11D6J9T shell svc power stayon usb` immediately after confirming `adb devices` shows the device, BEFORE `flutter run`. If "Lost connection to device" appears anyway, do NOT try to reconnect/relaunch inside the same iter if round budget is under ~10 — just fail cleanly and let the next iter retry fresh (relaunching burns 20-30s just for Gradle/VM-service-URI, plus reconnect attempts add more).
+
 ### [2026-07-08 15:20] `flutter run --release` on emulator-5554 takes ~19 minutes on this Mac
 - **Trigger:** iter-111, no previously-running app process for THIS worktree was reachable (the only live `flutter run` PID belonged to an unrelated project, BusMinder), so a fresh `flutter run -d emulator-5554 --release` was launched.
 - **Failure:** `assembleRelease` Gradle task alone took 1142s (~19min) before install+launch, consuming almost the entire 30-min iter round budget before Marionette could even connect.
 - **Root cause:** release builds do full R8/ProGuard + resource shrinking; this box was also running other concurrent Gradle/Kotlin daemons (other worktrees), slowing it further.
 - **Rule going forward:** For E2E/device tasks, prefer `flutter run -d <device> --debug` (fast, hot-reloadable) over `--release` unless the task specifically requires a release build. Before launching a NEW `flutter run`, check `ps aux` for an EXISTING one whose `cwd`/args match THIS worktree's `pockethands/` path (not just any flutter process) — reuse it via its logged VM service URI instead of relaunching. If a fresh launch truly is needed, background it immediately and use early rounds for other setup (reading PRD/tracker/guardrails) while it builds, polling only every 2-3 min.
+
+### 2026-07-08 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260708T053910Z-iter113-stuck.md)
+
+_Auto-recorded by Homer from `Q-20260708T053910Z-iter113-stuck.md` so the next iter does not re-spiral on this blocker._
+
+Real-behavior E2E tasks (device drive + real network + remote verify) that fail 3× should be split into (a) code-path unit test, (b) on-device UI trigger, (c) remote-side verification — thrashing on `flutter test`+`analyze` usually means the task bundled too many independent failure surfaces.
+
+### [2026-07-08 15:38] HARD RULE: ONLY device RF8R11D6J9T (physical phone). NEVER the emulator.
+- The human's physical phone (`RF8R11D6J9T`, Samsung SM G780F) briefly disconnected; the worker wrongly fell back to `emulator-5554`, installed the app there, and ran E2E on the EMULATOR. The human wants ALL testing on the PHYSICAL PHONE only.
+- The emulator has been KILLED and must NOT be used. If `adb devices` shows only `RF8R11D6J9T`, that is CORRECT — do not start an emulator, do not `flutter emulators --launch`, do not fall back to any `emulator-*` target.
+- **Every** `flutter run` / install / Marionette connect MUST target `RF8R11D6J9T` explicitly: `flutter run -d RF8R11D6J9T --debug`. NEVER `-d emulator-5554`, NEVER bare `flutter run` (which picks the first device).
+- If `RF8R11D6J9T` is temporarily missing from `adb devices`: STOP and raise a HOMER_QUESTION ("physical phone disconnected — waiting for reconnect"). Do NOT substitute an emulator. Local-AI (H1–H6) + offline tasks REQUIRE the real phone anyway.
+- Launch pattern (background, never foreground — foreground blocks the whole iter): `cd pockethands && nohup flutter run -d RF8R11D6J9T --debug > /tmp/gocode_phone_run.log 2>&1 &` then poll the log for `A Dart VM Service ... is available at: http://127.0.0.1:PORT/...` and Marionette-connect to `ws://127.0.0.1:PORT/<token>/ws`.
