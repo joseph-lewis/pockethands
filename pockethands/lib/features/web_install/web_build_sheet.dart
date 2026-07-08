@@ -88,8 +88,8 @@ class WebBuildSheet extends ConsumerStatefulWidget {
     return showModalBottomSheet<WebDeployOutcome>(
       context: context,
       isScrollControlled: true,
-      isDismissible: false,
-      enableDrag: false,
+      isDismissible: true,
+      enableDrag: true,
       builder: (_) => WebBuildSheet(
         repo: repo,
         gitProvider: gitProvider,
@@ -319,45 +319,67 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
     return '${s.toStringAsFixed(1)}s';
   }
 
+  /// While a deploy is in flight ([_deployId] is set and we're still
+  /// preparing/building) a pop attempt (drag-dismiss or barrier-tap, since
+  /// the sheet is now dismissible per BUGA-1) must NOT just discard the job
+  /// server-side — it should behave exactly like "Run in background".
+  bool get _inFlight =>
+      _deployId != null &&
+      (_phase == _Phase.preparing || _phase == _Phase.building);
+
+  /// The route allows the pop unconditionally (matches `isDismissible: true,
+  /// enableDrag: true` above); by the time [onPopInvokedWithResult] fires the
+  /// pop has already happened, so we just register the background job (if a
+  /// deploy was in flight) without attempting a second `Navigator.pop`.
+  Future<void> _handlePopInvoked(bool didPop, WebDeployOutcome? result) async {
+    if (!didPop || !_inFlight) return;
+    await _registerBackgroundJobOnly();
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    _title,
-                    style: text.titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w700),
+    return PopScope<WebDeployOutcome>(
+      canPop: true,
+      onPopInvokedWithResult: _handlePopInvoked,
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _title,
+                      style: text.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
                   ),
-                ),
-                Text(
-                  _elapsedLabel,
-                  key: const ValueKey('web-build-timer'),
-                  style: text.titleMedium?.copyWith(
-                    color: scheme.primary,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                  Text(
+                    _elapsedLabel,
+                    key: const ValueKey('web-build-timer'),
+                    style: text.titleMedium?.copyWith(
+                      color: scheme.primary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              widget.repo,
-              style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-              overflow: TextOverflow.ellipsis,
-            ),
-            const SizedBox(height: 16),
-            _body(scheme, text),
-          ],
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                widget.repo,
+                style:
+                    text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 16),
+              _body(scheme, text),
+            ],
+          ),
         ),
       ),
     );
@@ -433,26 +455,34 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
   }
 
   Future<void> _runInBackground() async {
-    final deployId = _deployId;
-    if (deployId == null) return;
-    final accountId = ref.read(activeAccountIdProvider);
-    if (accountId != null) {
-      await registerBackgroundJob(
-        ref,
-        accountId,
-        deployId,
-        'web_deploy',
-        widget.repo,
-        widget.gitProvider,
-        gitRef: widget.ref,
-        moduleDir: widget.moduleDir,
-      );
-    }
+    await _registerBackgroundJobOnly();
     if (!mounted) return;
     _close(const WebDeployOutcome(
       success: false,
       message: 'Running in background',
     ));
+  }
+
+  /// Persists the background-job row for the in-flight deploy without
+  /// touching navigation. Used both by the explicit "Run in background"
+  /// button (which then also closes the sheet itself) and by the
+  /// drag/barrier-dismiss [PopScope] handler (where the pop has already
+  /// happened by the time we get called).
+  Future<void> _registerBackgroundJobOnly() async {
+    final deployId = _deployId;
+    if (deployId == null) return;
+    final accountId = ref.read(activeAccountIdProvider);
+    if (accountId == null) return;
+    await registerBackgroundJob(
+      ref,
+      accountId,
+      deployId,
+      'web_deploy',
+      widget.repo,
+      widget.gitProvider,
+      gitRef: widget.ref,
+      moduleDir: widget.moduleDir,
+    );
   }
 
   Widget _stageIcon(String stage, ColorScheme scheme) {

@@ -1331,3 +1331,11 @@ Commit: guardrails-only, this commit.
 - No Dart files touched (only `.homer/tracker.md`) — test/lint gates are no-ops per iter-102/133/140
   precedent for tracker-only commits.
 - Result: task_completed (skip-forward per oracle convention)
+
+### iter-232 @ 2026-07-09 09:42
+- Task: BUGA-1a — Make deploy sheet dismissible + wire dismiss-to-background (after applying oracle answer Q-20260708T234206Z-iter232-nomarker.md, which split the original BUGA-1 tracker row into BUGA-1a/1b/1c to stop the too-much-per-iter spiral).
+- Result: ok
+- Notes: Split the tracker's BUGA-1 row into BUGA-1a (this iter), BUGA-1b, BUGA-1c per the oracle's prescribed decomposition (verbatim wording). Implemented ONLY BUGA-1a: in `pockethands/lib/features/web_install/web_build_sheet.dart` `WebBuildSheet.show()`, flipped `isDismissible: false, enableDrag: false` to `true, true`. Wrapped the sheet body in `PopScope<WebDeployOutcome>(canPop: true, onPopInvokedWithResult: _handlePopInvoked, ...)`. Added `_inFlight` getter (`_deployId != null && (_phase == preparing || _phase == building)`) and `_handlePopInvoked` which, when a pop actually happened and a deploy is in-flight, calls a new extracted helper `_registerBackgroundJobOnly()` (factored out of the existing "Run in background" button handler so both paths share the exact same registration logic — no behavior duplication). If `_deployId` is null, `_registerBackgroundJobOnly()` is a no-op (early return), matching the (c) requirement. Did NOT write widget tests this iter (that's BUGA-1b/1c per the oracle's explicit instruction).
+- Files changed: `pockethands/lib/features/web_install/web_build_sheet.dart`, `.homer/tracker.md` (BUGA-1 row → BUGA-1a/1b/1c, BUGA-1a checked).
+- Tests: no existing widget test file for `web_build_sheet.dart` (confirmed via `grep -rl web_build_sheet test/` → no matches), so no targeted test run for this file; BUGA-1b/1c will add the first ones. `flutter analyze` (both scoped to the file and full `pockethands` project) → No issues found in both cases.
+- Commit: homer(iter-232): BUGA-1a — deploy sheet dismissible + dismiss-to-background wiring

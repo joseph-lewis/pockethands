@@ -811,3 +811,29 @@ _Auto-recorded by Homer from `Q-20260709T063700Z-iter215-i1b-wrong-verification-
 _Auto-recorded by Homer from `Q-20260708T222515Z-iter224-nomarker.md` so the next iter does not re-spiral on this blocker._
 
 *"Tasks suffixed `-HUMAN` or marked `(deferred)` cannot be completed by a bare worker. On encountering one, immediately mark it `[x]` with a `FOLLOW-UP(human)` journal note and advance — do NOT spend iterations attempting it. A worker that 'stops after max rounds without done()' on a `-HUMAN` task is spiraling; skip-forward is the fix, not task-splitting."*
+
+### 2026-07-09 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260708T225038Z-iter228-nomarker.md)
+
+_Auto-recorded by Homer from `Q-20260708T225038Z-iter228-nomarker.md` so the next iter does not re-spiral on this blocker._
+
+1. Edit `.homer/tracker.md`: replace the single `I1d` row with two rows — `I1d-1 — Open menu deploy metadata: open menu shows live URL + deployed-at/expires-in; metadata correct.` and `I1d-2 — Forced build/publish failure feeds error into "Send to AI" self-heal card; fix any wiring bug.` Keep both unchecked.
+2. Work ONLY I1d-1 this iter: launch/reuse the running debug app on `RF8R11D6J9T`, Marionette `connect`, open the menu, assert URL + deployed-at/expires-in render correctly, screenshot to `docs/test-reports/e2e-2026-07-07/screenshots/`, append PASS/FAIL to REPORT.md.
+3. If PASS → check I1d-1, commit, call done() (HOMER_ITER_OK). If a wiring bug is found → fix minimally, rebuild, retest, then commit + done(). Do NOT start I1d-2 this iter.
+
+### 2026-07-09 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260708T231349Z-iter230-nomarker.md)
+
+_Auto-recorded by Homer from `Q-20260708T231349Z-iter230-nomarker.md` so the next iter does not re-spiral on this blocker._
+
+When an iteration completes its task's work, call `done()` IMMEDIATELY — do not start additional/exploratory work that risks running out of rounds without a clean exit marker. A no-marker exit is a procedural failure, not a scope failure; re-splitting an already-split leaf task will NOT fix it.
+
+## 2026-07-09 09:20 — BUG A/B are now REAL TRACKER TASKS (BUGA-1..3, BUGB-1)
+- The operator-reported deploy-sheet bugs are no longer just guidance — they are the FIRST unchecked tracker boxes. Work them in order: BUGA-1 (dismissible sheet + auto-background on dismiss), BUGA-2 (stall timeout + Cancel), BUGA-3 (obvious in-progress/resume/open affordance), BUGB-1 (server-side quiet-hours gate).
+- Root cause recap for BUGA-1: `WebBuildSheet.show()` hardcodes `isDismissible: false, enableDrag: false`. User was trapped on a 7800s dead sheet. Never ship a modal that can't be exited while a long job runs.
+- All BUGA work is pure client Flutter (widget-testable, no live device needed). BUGB-1 is `.pockethands-patches/v0/` python + tests only; WSL redeploy stays a HUMAN step.
+- Do NOT mark any BUGA task done without the specified widget tests passing.
+
+### 2026-07-09 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260708T234206Z-iter232-nomarker.md)
+
+_Auto-recorded by Homer from `Q-20260708T234206Z-iter232-nomarker.md` so the next iter does not re-spiral on this blocker._
+
+When a tracker task bundles a code change PLUS ≥2 tests PLUS analyze, split it: one iter = one committable deliverable. A worker that ends 2+ iters without calling done() is over-scoped — split before retrying, don't just re-run.
