@@ -609,3 +609,9 @@ _Auto-recorded by Homer from `Q-20260708T103007Z-iter147-stuck.md` so the next i
 _Auto-recorded by Homer from `Q-20260708T105236Z-iter150-stuck.md` so the next iter does not re-spiral on this blocker._
 
 Tasks explicitly tagged 'requires human/Marionette MCP' or 'on the physical device' CANNOT be completed by the bare OpenAI worker (no MCP). Do NOT retry tests/lint against them — mark DEFERRED-TO-HUMAN, flip the checkbox with a journal note, and skip forward. Only device-independent code changes are actionable by the loop.
+
+### 2026-07-08 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260708T210900Z-iter153-f2-livedevice.md)
+
+_Auto-recorded by Homer from `Q-20260708T210900Z-iter153-f2-livedevice.md` so the next iter does not re-spiral on this blocker._
+
+*"Notify/branch-guard tasks (F2–F6) that require a full live agent-turn E2E follow the approved a/b split: `*a` = code-path/widget/unit-test coverage (bare worker checks it); `*b` = live-device confirmation (deferred human+Marionette FOLLOW-UP). Do NOT burn round budget attempting the full live turn in a bare-worker iter."*

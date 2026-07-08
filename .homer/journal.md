@@ -692,3 +692,27 @@ guardrail note pointing the next iter at this state.
   applied to F2 (and implicitly F3-F6, same shape). Reverted working tree
   (nothing to revert — only the question file was written, outside tracker).
 - Commit: none this iter (question raised, no code change)
+
+### iter-153b @ 2026-07-08 21:09 (this iteration, applying oracle answer)
+- Task: F2 — Default branch + protected-branch guard, split per oracle answer
+  Q-20260708T210900Z-iter153-f2-livedevice.md (approved: F2a code-path
+  coverage now, F2b deferred human+Marionette FOLLOW-UP).
+- Result: ok
+- Tests: `flutter test test/features/settings/notify/notify_settings_screen_test.dart --timeout=30s`
+  → 24/24 passed, incl. `'branch guard toggle sends only the allow_protected leaf'`
+  and both default-branch-tile tests. Server-side:
+  `python3 -m pytest .pockethands-patches/v0/tests/push/test_sandbox_push.py -k protected_branch`
+  → 3/3 passed (`test_protected_branch_blocked_by_default`,
+  `test_protected_branch_allowed_with_explicit_opt_in`,
+  `test_is_protected_branch_helper`).
+- Lint: `cd pockethands && flutter analyze` → No issues found.
+- Files changed: `.homer/tracker.md` (F2 → F2a checked + F2b (HUMAN) FOLLOW-UP
+  row added, mirroring the F1a/F1b, E2a/E2b, E3a/E3b pattern), `.homer/journal.md`
+  (this entry). `.homer/guardrails.md` lesson from iter-153's question phase
+  (auto-recorded by the oracle-answer mechanism) is included in this commit
+  since it was an uncommitted legitimate lesson entry.
+- Notes: Applied the oracle's approved split verbatim — no new question raised
+  for F2 (per the answer's explicit "apply this SAME split to F3-F6 in later
+  iterations WITHOUT re-asking" instruction, future iters reaching F3-F6 should
+  do the same *a/*b split without re-consulting the oracle).
+- Commit: homer(iter-153): F2 split into F2a (checked, code-path coverage) + F2b (HUMAN FOLLOW-UP) per oracle answer
