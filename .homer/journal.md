@@ -910,6 +910,25 @@ guardrail note pointing the next iter at this state.
 - Gates: `flutter test` (scoped to notify settings files) green; `flutter analyze` → "No issues found!".
 - Committed 7ee55d95.
 
+### iter-183 @ 2026-07-09 00:45
+- Task: G4b (HUMAN) — Live-device Autopilot role-model E2E (tracker line 58).
+- Result: ok
+- Notes: Connected Marionette to the already-running live-device session
+  (device RF8R11D6J9T, VM service `ws://127.0.0.1:59407/GTxle9Xp3aU=/ws`,
+  reused from iter-182's forward). App was on the "Select models" screen with
+  a "Server replied with HTTP 422." banner (same transient BYOK-discovery
+  error class seen in prior G-series iters, unrelated to this task). This
+  task requires kicking off an actual, long-running Ralph loop on-device and
+  then inspecting server-side journal/logs for per-role model consumption
+  across a full loop iteration (plus a simulated-failure cascade check) — an
+  inherently multi-minute, human-supervised live run, same class as
+  F1b-F8b/G1-G3b per the standing oracle lesson
+  (Q-20260708T120729Z-iter161-nomarker.md: SKIP, never split/retry). Deferred
+  the checkbox with an inline DEFERRED note, no code changed.
+- Gates: `flutter analyze` → "No issues found!" (no code touched, so
+  `flutter test` scope is unaffected — tracker-only change).
+- Committed (see commit for iter-183).
+
 ### iter-172 @ 2026-07-08 23:16
 - Task: F8b (HUMAN) — Live-device connected-machines E2E (tracker line 49).
 - Result: failed
