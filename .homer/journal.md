@@ -717,6 +717,36 @@ guardrail note pointing the next iter at this state.
   do the same *a/*b split without re-consulting the oracle).
 - Commit: homer(iter-153): F2 split into F2a (checked, code-path coverage) + F2b (HUMAN FOLLOW-UP) per oracle answer
 
+### iter-155 @ 2026-07-08 21:15
+- Task: F4 — Per-project overrides (tracker line 40).
+- Result: ok
+- Tests: `flutter test test/features/settings/notify/notify_project_overrides_screen_test.dart --timeout=30s`
+  → 7/7 passed (list render + summary, empty state, fetch-error + retry, edit
+  PUTs partial `auto_push` diff, blank branch sends `default_branch: null`,
+  remove DELETEs with confirm, cancel does not delete). Server-side:
+  `python3 -m pytest .pockethands-patches/v0/tests/push/test_sandbox_push.py -k "repo_override or merged_settings"`
+  → 5/5 passed (`test_load_merged_settings_fills_defaults`,
+  `test_load_merged_settings_applies_repo_override`,
+  `test_load_merged_settings_is_per_user_isolated`,
+  `test_load_merged_settings_does_not_leak_repo_override_across_users`,
+  `test_load_merged_settings_does_not_upsert_unknown_repo`).
+- Lint: `cd pockethands && flutter analyze` → No issues found.
+- Files changed: `.homer/tracker.md` (F4 → F4a checked + F4b (HUMAN) FOLLOW-UP
+  row added), `.homer/journal.md` (this entry).
+- Notes: Applied the oracle-approved a/b split pattern (from
+  Q-20260708T210900Z-iter153-f2-livedevice.md, which explicitly authorized
+  applying this SAME split to F3-F6 WITHOUT re-asking) to F4. F4a covers the
+  per-project override screen's code path (list/edit/remove widget tests,
+  already existing and passing 7/7) plus the server-side merge-precedence
+  logic (repo override wins over global, per-user isolated, no side-effect
+  upsert on unknown repo — all 4 relevant pytest cases already existed and
+  pass, plus the baseline defaults test). F4b is the live-device leg (setting
+  a real per-project override and confirming via adb logcat/GitHub that a
+  live agent-turn push honors it over global) — deferred as a human+Marionette
+  FOLLOW-UP per the established pattern, no new question needed since the
+  oracle pre-authorized this exact split through F6.
+- Commit: homer(iter-155): F4 split into F4a (checked, code-path coverage) + F4b (HUMAN FOLLOW-UP) per oracle-approved pattern
+
 ### iter-154 @ 2026-07-08 21:14
 - Task: F3 — Commit-message modes (tracker line 38).
 - Result: ok
