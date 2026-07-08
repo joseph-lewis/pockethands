@@ -332,3 +332,11 @@
 - Lint: skipped (no code changes)
 - Files changed: .homer/guardrails.md (Prime lesson), .homer/questions/pending/Q-20260708T134500Z.md
 - Notes: Live server image confirmed pockethands-openhands:e3d9abf-patches-v80 — does NOT contain iter-102's configure_git_ops fix, so /git/push still 503s. WSL build tree is not in runbook §2.5 shape (no Dockerfile.pockethands, only v57-stage scaffold in .pockethands-patches) — Homer cannot rebuild/redeploy. Human must sync overlay files (commit 9a8a3fcb), rebuild+redeploy per §2.5, then restart the loop for device verification. Oracle Prime broke the SSH-verification spiral mid-iter and recorded the guardrail lesson.
+
+### iter-104 @ 2026-07-08
+- Task: E2 — Git Push (verify POST /git/push works now that v81 fix is deployed)
+- Result: failed (infra — server connection timed out)
+- Tests: skipped (no code changes)
+- Lint: skipped (no code changes)
+- Files changed: none (git status clean)
+- Notes: Relaunched `flutter run -d RF8R11D6J9T --debug`, Marionette-connected fresh VM URI. Navigated to conv aa732e189b31450fa0411664e7406c9f. First Push tap failed with "This conversation has no git repository yet." (sandbox was cold/reprovisioning — SSE showed WAITING_FOR_SANDBOX → PREPARING_REPOSITORY → ... → READY). Sent a fresh commit-only instruction ("E2 push test iter-104"), agent replied "E2 COMMIT DONE". Retried Push tap — UI now shows "Connection timed out. Check Tailscale is up and try again." at the bottom of chat, and a second git-bar-push tap failed because the element vanished from the tree (composer/snackbar covering it). This is a live infra issue (Tailscale/WSL server reachability), not a code bug — v81 image fix (iter-102) is still believed correct per iter-103's verified deploy. No file changes made this iter; git status is clean, nothing to revert.
