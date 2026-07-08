@@ -316,3 +316,15 @@ Added 2026-06-10 after the marionette "works once, fails to reconnect" bug. Root
 ### [2026-07-08 14:35] LESSON — git-bar Push button hides when composer has leftover text (collapse-on-typing)
 - `chat-git-bar-push` is only in Marionette's `get_interactive_elements` tree when the composer is idle/empty (`git_bar.dart`'s `composerActive` listenable collapses the bar to a single glyph `chat-git-bar-collapsed` whenever the text field is focused or non-empty — by design, PRD §11.8). iter-109 found a reused conv (aa732e189b31450fa0411664e7406c9f) with stale instruction text still sitting in `composer-text-field` from a prior iter — Push was invisible as a result, NOT a bug.
 - **Fix for next iter:** before hunting for `chat-git-bar-push`, clear the composer field first (select-all + delete, or just don't leave text behind after each test), THEN look for/tap `chat-git-bar-collapsed` to expand if still collapsed, THEN `chat-git-bar-push`.
+
+### 2026-07-08 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260708T044946Z-iter111-nomarker.md)
+
+_Auto-recorded by Homer from `Q-20260708T044946Z-iter111-nomarker.md` so the next iter does not re-spiral on this blocker._
+
+*"E2E device tasks that bundle launch + Marionette navigation + a network action (git push/pull, deploy) + remote verification are usually too big for one iter's round budget. Split such tasks into arrange / act / verify sub-rows up front. A worker that never calls done() is almost always over-scoped, not stuck."*
+
+### [2026-07-08 15:20] `flutter run --release` on emulator-5554 takes ~19 minutes on this Mac
+- **Trigger:** iter-111, no previously-running app process for THIS worktree was reachable (the only live `flutter run` PID belonged to an unrelated project, BusMinder), so a fresh `flutter run -d emulator-5554 --release` was launched.
+- **Failure:** `assembleRelease` Gradle task alone took 1142s (~19min) before install+launch, consuming almost the entire 30-min iter round budget before Marionette could even connect.
+- **Root cause:** release builds do full R8/ProGuard + resource shrinking; this box was also running other concurrent Gradle/Kotlin daemons (other worktrees), slowing it further.
+- **Rule going forward:** For E2E/device tasks, prefer `flutter run -d <device> --debug` (fast, hot-reloadable) over `--release` unless the task specifically requires a release build. Before launching a NEW `flutter run`, check `ps aux` for an EXISTING one whose `cwd`/args match THIS worktree's `pockethands/` path (not just any flutter process) — reuse it via its logged VM service URI instead of relaunching. If a fresh launch truly is needed, background it immediately and use early rounds for other setup (reading PRD/tracker/guardrails) while it builds, polling only every 2-3 min.
