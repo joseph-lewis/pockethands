@@ -1,5 +1,27 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-208b @ 2026-07-09 05:40
+- Task: I1 — Web build & deploy (SSE clone→detect→build→publish→live).
+- Result: failed
+- Notes: Followed up on iter-208(a)'s finding by launching a GUARANTEED-FRESH `flutter run`
+  session myself (not reusing/reconnecting to any stale VM URI from a prior iter's log —
+  `export PATH="$HOME/development/flutter/bin:$PATH"; cd pockethands; nohup flutter run -d
+  RF8R11D6J9T > ../.homer/iterations/iter-208/flutter_run.log 2>&1 &`). Got VM URI
+  `ws://127.0.0.1:53975/vwYx0SyJqr4=/ws`, connected via Marionette, navigated
+  Projects → joseph-lewis/pockethands → tapped `install-target-button` for a brand-new deploy.
+  Timer climbed cleanly 4.0s → 37.0s+ but the step list stayed stuck at "Cloning repo" the
+  entire time (never advanced to "Detecting web app"). This independently confirms iter-208(a)'s
+  finding with a session guaranteed not to be a stale zombie — ruling out "stuck on an old
+  sheet" as the explanation. The bug is real and reproducible: clone step never completes.
+  No code changed — this iter's contribution is a clean, session-freshness-controlled repro
+  plus a reusable recipe for launching a fresh Marionette-connectable session (see guardrails).
+  Next iter should go straight to server-side log correlation or client HTTP-call
+  instrumentation rather than repeating this repro a third time.
+- Tests: not run (no source change).
+- Lint: not run (no source change).
+- Files changed: `.homer/guardrails.md` (new lesson), `.homer/journal.md` (this entry).
+- Commit: `homer(iter-208b): I1 blocked — confirmed Cloning-repo hang on a guaranteed-fresh live session`
+
 ### iter-208 @ 2026-07-09 05:10
 - Task: I1 — Web build & deploy (SSE clone→detect→build→publish→live).
 - Result: failed

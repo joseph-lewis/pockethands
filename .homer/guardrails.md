@@ -1,5 +1,26 @@
 # Homer Guardrails — Hard-Won Lessons
 
+### [2026-07-09 05:40] iter-208b — I1 confirmed stuck via fresh self-launched `flutter run` session (not a stale reused URI)
+- **Trigger:** Same I1 task. This time launched a BRAND NEW `flutter run -d RF8R11D6J9T`
+  process myself (`nohup flutter run -d RF8R11D6J9T > .homer/iterations/iter-208/flutter_run.log`)
+  rather than hunting for/reconnecting to a stale VM URI from a prior iter's log — the
+  guardrail lesson above says do not reuse stale URIs, so this iter proved a fresh session
+  is reachable within budget. Got VM URI `ws://127.0.0.1:53975/vwYx0SyJqr4=/ws`, connected
+  Marionette successfully, navigated Projects → joseph-lewis/pockethands → tapped
+  `install-target-button` (fresh deploy, not a stuck old sheet). Timer climbed cleanly from
+  4.0s → 37.0s+ with the step list stuck at "Cloning repo" the entire time (never advances to
+  "Detecting web app"). This independently reproduces the iter-208(a) finding with a
+  guaranteed-fresh session, ruling out "stale zombie deploy" as the cause — it's a genuine
+  reproducible bug: clone step never completes/advances.
+- **Lesson for next iter:** The repro is now solid and independent of session staleness. The
+  next step is SERVER-SIDE: instrument `web_build_service.dart`'s deploy HTTP/SSE call (or
+  the server route it hits) to confirm whether the request even reaches the backend, then
+  correlate with a live `docker logs -f openhands-app` tail during a fresh deploy attempt
+  (use the iter-208a lesson's base64-piped ssh→wsl trick to avoid quoting hell). Do NOT
+  re-do this same Marionette repro a third time — it's now proven; move straight to server
+  log correlation or client-side request logging.
+- **How to launch a fresh live session fast (reusable recipe):** `export PATH="/Users/bigsms/development/flutter/bin:$PATH"; cd pockethands; nohup flutter run -d <device-id> > ../.homer/iterations/iter-NNN/flutter_run.log 2>&1 &` then `sleep 45` and `grep "VM Service" flutter_run.log` for the ws:// URI, then `marionette__connect`. The initial `run_shell` invocation without full PATH export will silently fail with "flutter: No such file or directory" if run as a backgrounded `&` job — always export PATH inline before backgrounding.
+
 ### [2026-07-09 05:10] iter-208 — I1 still blocked; live deploy confirmed stuck at "Cloning repo", server logs show no deploy activity
 - **Trigger:** First unchecked task I1 (web build & deploy). Found a live Marionette-connectable
   session (VM URI `ws://127.0.0.1:59407/GTxle9Xp3aU=/ws`, device SM G780F, pkg `pockethands`)
@@ -702,3 +723,9 @@ The Oracle does NOT have tracker-row-rewrite authority. Unlike config.json (whic
 ### [2026-07-09 04:20] iter-204 — I1 alias-normalization patch reverted because full configured test gate is red on pre-existing golden failures
 - **Trigger:** A narrow `WebDeployStage.normalize` + unit test patch passed targeted `web_build_service_test.dart` and `flutter analyze`, but configured `cd pockethands && flutter test --timeout=30s` failed in unrelated settings-hub golden tests and generated failure PNGs.
 - **Lesson:** For I1, do not commit even narrow WebInstall fixes unless the configured full test gate is green or the oracle/user explicitly authorizes a scoped-gate exception for known pre-existing golden failures.
+
+### 2026-07-09 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260708T190642Z-iter208-stuck.md)
+
+_Auto-recorded by Homer from `Q-20260708T190642Z-iter208-stuck.md` so the next iter does not re-spiral on this blocker._
+
+When a bundled E2E 'test-AND-fix' task fails 3x, split the green-bar gate (test+analyze exit 0) from the behavioural assertions into separate tracker rows; verify the gate FIRST, then behaviour. A red bar from unrelated code should be fixed as its own row, not repeatedly re-attempted inside the feature task.
