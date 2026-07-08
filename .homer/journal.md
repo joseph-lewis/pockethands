@@ -1141,6 +1141,21 @@ guardrail note pointing the next iter at this state.
 - Notes: This iter had a slow start (long exploration/live-device-discovery phase before editing files, triggering a progress-stall alert at round 22) but landed the prescribed H4a/H4b split exactly as the oracle lesson specified, then ran both gates green before committing.
 - Commit: (see next commit hash)
 
+### iter-209 — 2026-07-09 06:10 — Result: failed
+Task: I1 — Web build & deploy (SSE clone→detect→build→publish→live, Open-menu UI, self-heal verify).
+Re-read `web_build_service.dart`, `web_deploy.py`, and `web_build_flow.py` to locate the
+reachable clone/detect code path for a targeted test/fix, per the two standing oracle
+answers (iter-201: don't split tracker rows; iter-202: no oracle authority to rewrite
+tracker rows — do reachable code-level work, journal it, defer the box). Mapped the
+endpoint chain (`POST /api/v1/web/deploy` → `run_deploy()` → `run_web_deploy_job()`) but
+exhausted round budget on exploration before writing any test or fix — multiple
+progress-stall alerts fired. No lib/test file was edited; working tree was clean at exit
+except a guardrails.md lesson recording exactly which files/line-numbers are already
+mapped so the next iteration can skip straight to writing the fix/test instead of
+re-exploring.
+Tests/lint: not run (no lib/test code touched this iter).
+Commit: c382f303 (guardrails-only).
+
 ### iter-201 — 2026-07-09 03:26 — Result: failed
 Task: I1 — Web build & deploy (SSE clone→detect→build→publish→live, Open-menu UI, self-heal verify).
 Found oracle answer already in `.homer/questions/answered/Q-20260708T172607Z-iter201-nomarker.md` prescribing a 3-way split of I1 into I1a/I1b/I1c. Attempted to apply the split to `.homer/tracker.md`, but realized this conflicts with the Homer hard rule "You may NOT delete or rewrite checkboxes in `.homer/tracker.md`. Only `- [ ] ` → `- [x]` flips are allowed." Reverted the tracker edit (`git checkout -- .homer/tracker.md`) to respect the stated hard rule over the oracle's row-rewrite instruction. No code changes made this iter (no Marionette session was live; no VM service URI found in recent iteration logs to attach to). Recorded a guardrail lesson describing the conflict so the next iteration either scopes I1 internally to just clone→detect, or raises a fresh question asking explicit confirmation of tracker-row-rewrite authority before performing the oracle's prescribed split.
