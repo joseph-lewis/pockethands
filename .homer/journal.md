@@ -1,5 +1,13 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-197 @ 2026-07-09 02:44
+- Task picked: H5b (HUMAN) — Live-device project offline toggle + tri-state E2E.
+- Result: deferred (per standing oracle guardrail lesson Q-20260708T120729Z-iter161-nomarker.md — tasks tagged `(HUMAN)` must be SKIPPED with a deferral note, never split/retried). Marionette MCP was live this iter (physical device `RF8R11D6J9T` connected via `flutter attach` VM service); navigated to a project detail screen and confirmed `offline-toggle-tile` renders and, since production download is unwired, shows "Offline download is coming soon." toast text on screen.
+- Key finding: the ENABLE half of this E2E task is not just budget-constrained but currently impossible for anyone (human or worker) — `offlineFileSourceProvider` in `offline_project_controller.dart` is a hard-coded `null` SHIM pending T-L7c2 (no production repo-file-listing/byte-fetch source exists yet). Only the toggle-OFF/evict path and the tri-state pill are live-testable today; both are already unit-covered by H5a. Re-run this task once T-L7c2 ships a real `OfflineFileSource`.
+- Tests: `flutter analyze` → No issues found (3.2s). `flutter test test/features/local_models/offline_toggle_tile_test.dart --timeout=30s` → 5/5 passed (re-confirms H5a coverage still green; no dart files changed this iter).
+- Files changed: `.homer/tracker.md` only (H5b marked `[x]` — DEFERRED with note).
+- Commit: `homer(iter-197): defer H5b to human+Marionette follow-up per standing oracle lesson`.
+
 ### iter-196 @ 2026-07-09 02:37
 - Task picked: H5 — Project offline toggle + files (toggle a project offline; verify offline files service + connection tri-state green/amber/red behave).
 - Result: success — applied the oracle-approved a/b split pattern (Q-20260708T210900Z-iter153-f2-livedevice.md, same class as F1-F8/G1-G4/H1/H3/H4). Split H5 into **H5a** (code-path coverage, checked this iter) + **H5b** (HUMAN, live-device toggle + tri-state pill E2E, deferred FOLLOW-UP).
