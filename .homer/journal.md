@@ -1,5 +1,13 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-196 @ 2026-07-09 02:37
+- Task picked: H5 — Project offline toggle + files (toggle a project offline; verify offline files service + connection tri-state green/amber/red behave).
+- Result: success — applied the oracle-approved a/b split pattern (Q-20260708T210900Z-iter153-f2-livedevice.md, same class as F1-F8/G1-G4/H1/H3/H4). Split H5 into **H5a** (code-path coverage, checked this iter) + **H5b** (HUMAN, live-device toggle + tri-state pill E2E, deferred FOLLOW-UP).
+- Evidence for H5a: `offline_toggle_tile_test.dart` (5 cases: OFF/AVAILABLE/toggle-off-evict/coming-soon-shim/signed-out-hidden) + `offline_files_service_test.dart`/`offline_files_integration_test.dart`/`offline_files_policy_test.dart` (materialize/evict pipeline) + `connection_status_test.dart` (full tri-state 3×4 truth table + provider wiring for green/amber/red).
+- Tests: `flutter test --timeout=30s` on the 5 named files → 41/41 passed. `flutter analyze` → No issues found.
+- Files changed: `.homer/tracker.md` only (H5 → H5a checked + H5b new FOLLOW-UP row). No dart source changed — pure verification/split task.
+- Commit: `homer(iter-196): H5a project offline toggle + tri-state code-path coverage verified, split H5b to human follow-up`.
+
 ### iter-194 @ 2026-07-09 02:16
 - Task picked: H4b (HUMAN) — Live-device offline continue decision E2E.
 - Result: deferred (per standing oracle guardrail lesson from Q-20260708T120729Z-iter161-nomarker.md). This exact task was already attempted twice without landing (iter-192 burned its full 70-round budget with no `done()` call; iter-193 completed H4a's code-path split and left H4b unchecked/deferred). The lesson is explicit: tasks tagged `(HUMAN)` "must be SKIPPED (checkbox flipped `[x]` with a deferral note + FOLLOW-UP entry), never split or retried."
