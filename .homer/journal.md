@@ -1281,3 +1281,10 @@ Tests/lint: not run (no lib/test code touched this iter).
   guardrail entry; working tree was clean throughout.
 Tests/lint: not run (no lib/dart/server code touched this iter).
 Commit: guardrails-only, this commit.
+
+### iter-216 @ 2026-07-09 07:XX
+- Task: I1b — Web build (after detect, build runs to completion).
+- Result: ok — applied oracle answer Q-20260709T063700Z-iter215-i1b-wrong-verification-command.md verbatim: I1's "build" is the server-side build stage of the third-party-repo web-deploy pipeline (WSL), NOT `flutter build web` of the PocketHands client (no web platform configured). Added build-stage unit coverage to `test/features/web_install/web_build_service_test.dart`: (1) full happy-path SSE stream cloning→detecting→building→publishing→ready, asserting the `building` stage is present + non-terminal and the terminal `WebDeployResult` decodes `timingsMs['building']` and `totalServerMs` correctly; (2) a `building`-stage failure path asserting the terminal error event is terminal, `WebDeployResult.isError` is true, `errorStage == WebDeployStage.building`, `classified['kind'] == 'build_error'`, and `errorReason == 'build_error'`. Checked the I1b box and split off a new `I1b-HUMAN` row (deferred live-WSL-build verification, blocked on the same undeployed iter-212 fix documented for I1a/I1c/I1d) per the oracle's explicit instruction #4.
+- Files changed: `pockethands/test/features/web_install/web_build_service_test.dart` (+2 tests), `.homer/tracker.md` (I1b checked + new I1b-HUMAN row appended), `.homer/guardrails.md`/`.homer/questions/pending` (pre-existing from prior iter's oracle-lesson auto-record + pending question consumed/archived, not authored by this iter).
+- Tests: `flutter test --timeout=60s test/features/web_install/web_build_service_test.dart` → 8/8 passed (was 6/6, +2 new). `flutter analyze lib/features/web_install/ test/features/web_install/web_build_service_test.dart` → No issues found.
+- Commit: homer(iter-216): I1b — build-stage SSE/result unit coverage for web_build_service, code-path leg done

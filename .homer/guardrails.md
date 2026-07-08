@@ -799,3 +799,9 @@ _Auto-recorded by Homer from `Q-20260708T204434Z-iter215-stuck.md` so the next i
 2. If that command **succeeds** (artifacts appear in `pockethands/build/web/`): the task is done — check the box `[x]`, append a PASS note to `docs/test-reports/e2e-2026-07-07/REPORT.md`, commit. Do NOT block on unrelated `flutter analyze`/`flutter test` failures that predate this task.
 3. If it **fails**: read the FIRST compiler error from the `flutter build web` output (not test/lint output), fix ONLY that web-build blocker in Dart code, rerun `flutter build web` (timeout_sec: 900), then check the box.
 4. Reword the tracker row to make the command explicit, e.g.: `**I1b — Web build.** \`cd pockethands && flutter build web\` runs to completion; artifacts appear in \`pockethands/build/web/\`. Fix any web-build compile error. (Do NOT gate on unrelated pre-existing test/lint failures.)`
+
+### 2026-07-09 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260709T063700Z-iter215-i1b-wrong-verification-command.md)
+
+_Auto-recorded by Homer from `Q-20260709T063700Z-iter215-i1b-wrong-verification-command.md` so the next iter does not re-spiral on this blocker._
+
+*"I1/'Install (Web)' deploys a THIRD-PARTY repo built server-side on WSL — it is NOT `flutter build web` of the PocketHands client (which has no web platform and must not get one). Verify the build stage via unit tests on `web_build_service.dart`'s SSE state machine; defer the live-WSL build leg as a HUMAN task when the WSL image is stale."*

@@ -56,6 +56,51 @@ void main() {
       expect(events.first.stage, WebDeployStage.detecting);
       expect(events.last.stage, WebDeployStage.publishing);
     });
+
+    // I1b — build-stage coverage. The live server-side "build runs to
+    // completion" leg is deferred to I1b-HUMAN (needs a redeployed WSL image
+    // with the iter-212 GIT_TERMINAL_PROMPT fix); this exercises the client's
+    // build-stage state machine end-to-end from parsed SSE frames.
+    test('building stage progresses through to a ready terminal event',
+        () async {
+      const raw =
+          'event: cloning\ndata: {"stage":"cloning","status":"cloning"}\n\n'
+          'event: detecting\ndata: {"stage":"detecting","status":"detecting"}\n\n'
+          'event: building\ndata: {"stage":"building","status":"building"}\n\n'
+          'event: publishing\ndata: {"stage":"publishing","status":"publishing"}\n\n'
+          'event: ready\ndata: {"status":"ready","slug":"mysite",'
+          '"url":"https://mysite.jeltechsolutions.com",'
+          '"timingsMs":{"cloning":300,"detecting":100,"building":4200,"publishing":200}}\n\n';
+      final events = await WebBuildService.parseSse(_bytes(raw)).toList();
+      expect(events, hasLength(5));
+      final buildIdx =
+          events.indexWhere((e) => e.stage == WebDeployStage.building);
+      expect(buildIdx, greaterThan(-1));
+      expect(events[buildIdx].isTerminal, isFalse);
+      final terminal = WebDeployResult.fromJson(events.last.data);
+      expect(terminal.isReady, isTrue);
+      expect(terminal.timingsMs['building'], 4200);
+      expect(terminal.totalServerMs, 4800);
+    });
+
+    test('building stage fails and surfaces a classified build_error',
+        () async {
+      const raw =
+          'event: cloning\ndata: {"stage":"cloning","status":"cloning"}\n\n'
+          'event: building\ndata: {"stage":"building","status":"building"}\n\n'
+          'event: error\ndata: {"status":"error","stage":"building",'
+          '"reason":"build_error","logTail":"npm ERR! missing script: build",'
+          '"classified":{"kind":"build_error","hint":"add a build script"}}\n\n';
+      final events = await WebBuildService.parseSse(_bytes(raw)).toList();
+      expect(events, hasLength(3));
+      expect(events.last.isError, isTrue);
+      expect(events.last.isTerminal, isTrue);
+      final terminal = WebDeployResult.fromJson(events.last.data);
+      expect(terminal.isError, isTrue);
+      expect(terminal.errorStage, WebDeployStage.building);
+      expect(terminal.classified?['kind'], 'build_error');
+      expect(terminal.errorReason, 'build_error');
+    });
   });
 
   group('WebDeployResult.fromJson', () {
