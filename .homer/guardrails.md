@@ -1,5 +1,37 @@
 # Homer Guardrails — Hard-Won Lessons
 
+### [2026-07-09 05:10] iter-208 — I1 still blocked; live deploy confirmed stuck at "Cloning repo", server logs show no deploy activity
+- **Trigger:** First unchecked task I1 (web build & deploy). Found a live Marionette-connectable
+  session (VM URI `ws://127.0.0.1:59407/GTxle9Xp3aU=/ws`, device SM G780F, pkg `pockethands`)
+  already sitting on a stuck web-build sheet with `web-build-timer` at ~5953s, stuck at
+  "Cloning repo" step with no cancel affordance. Backed out, re-tapped `install-target-button`
+  to start a FRESH deploy on `joseph-lewis/pockethands` → new sheet appeared, timer climbed
+  to 96s and beyond, still stuck at "Cloning repo" (never advances to "Detecting web app").
+- **Server-side check:** `docker logs openhands-app --since 15m` on the WSL host (via nested
+  ssh→wsl, base64-piped to dodge quoting hell — plain nested `bash -lc "... | grep ..."`
+  fails with `'grep' is not recognized` because the outer WSL invocation sometimes drops into
+  a Windows cmd shell context depending on quoting; **use
+  `B64=$(base64 < script.sh | tr -d '\n'); ssh ... "wsl ... -- bash -lc \"echo $B64 | base64 -d | bash\""`**
+  to guarantee bash executes it, not cmd.exe) showed ZERO log lines matching
+  `clone|WebDeployJob|/api/v1/web/deploy|Traceback|ERROR|Exception` in the 15 min window
+  despite the app UI actively showing a running deploy with an incrementing timer. This means
+  either (a) the deploy request never reaches the server (client-side SSE/HTTP call silently
+  no-ops), or (b) the relevant deploy code path doesn't log anything identifiable, or (c) logs
+  are filtered/rotated before reaching `docker logs`. Did not have iter budget left to add
+  temporary logging or trace the client HTTP call (would need `web_build_service.dart` request
+  instrumentation + a fresh deploy + correlated server-side `docker logs -f` tail in parallel).
+- **Lesson for next iter:** Do NOT re-attempt the same "connect Marionette → tap install →
+  wait → check logs with plain grep" cycle — that's now failed identically in iter-201/206/207/208.
+  Instead: (1) grep `lib/features/web_install/web_build_service.dart` for the exact endpoint
+  path it POSTs to, (2) tail `docker logs -f openhands-app` on the WSL host via the base64-pipe
+  ssh trick ABOVE (not plain nested quoting) BEFORE tapping install, so the live request is
+  actually captured, (3) if truly zero server-side hits, the bug is client-side (dead/broken
+  HTTP client config, wrong base URL, or the SSE connection silently failing) — grep
+  `web_build_service.dart` + `api_client.dart` for base URL resolution bugs instead of assuming
+  server-side. Do not burn rounds on `sshpass ssh ... wsl ... bash -lc "cmd | grep"` with plain
+  quoting — it intermittently executes under cmd.exe not bash and errors with
+  `'grep' is not recognized as an internal or external command`.
+
 ### [2026-07-09 04:46] iter-207 — I1 still blocked; spent budget re-diagnosing live device state, no code change, no live session found
 - **Trigger:** First unchecked task I1 (web build & deploy), same as iter-201/206. Checked for a live Marionette-connectable session first (per iter-189/153 lessons) using the last-seen VM URI `ws://127.0.0.1:59313/dk6TroK2aTY=/ws` from a prior iter's agent.log — connection refused (device/session no longer live; `adb devices` still showed `RF8R11D6J9T` attached but no dart VM service was listening on that port). Explored `web_build_service.dart`/`web_error_dialog.dart`/tests to look for a code-only sub-slice of I1 that could be verified without a live device, but ran low on round budget before landing an edit.
 - **Lesson for next iter:** (1) Do NOT try to reconnect to a stale VM URI found in an old agent.log without first confirming a `flutter run`/`attach` process is actually alive (`ps aux | grep -i flutter` won't show it if driven by another host — instead check `lsof -i -P | grep LISTEN | grep dart` for an open port, then try connecting; if refused, the session is dead — do not retry the same URI). (2) I1's SSE clone→detect→build→publish→live flow already has full unit-test coverage per `test/features/web_install/*` (web_build_service_test.dart, web_error_dialog_test.dart, web_detect_service_test.dart etc.) — the REMAINING gap per iter-201/206 is genuinely a live-device E2E, which per the oracle answer `Q-20260708T174308Z-iter202-i1-split-authority.md` must stay a single unchecked row (tracker-row-split is NOT authorized). (3) Given 3+ consecutive iters (201/206/207) burning full round budgets on I1 with zero code progress, the next iter should IMMEDIATELY skip I1 (it's the task-skip policy's "blocked task, scan for independent runnable work" case) rather than re-attempting live-device discovery — pick the first HUMAN-tagged-free task further down (e.g. re-scan I2-L4 for anything not requiring live device/Marionette that hasn't been done), or if truly none exist among I1-L4, that's a strong signal the remaining tracker is genuinely at the human-E2E frontier and warrants a `blocking` question bundling the whole I-L human-E2E backlog rather than 1-task-per-iter re-spirals.

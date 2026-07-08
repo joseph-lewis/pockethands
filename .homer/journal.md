@@ -1,5 +1,25 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-208 @ 2026-07-09 05:10
+- Task: I1 — Web build & deploy (SSE clone→detect→build→publish→live).
+- Result: failed
+- Notes: Found a live Marionette-connectable session (VM `ws://127.0.0.1:59407/GTxle9Xp3aU=/ws`,
+  device SM G780F, pkg `pockethands`) already sitting on a stuck web-build sheet
+  (timer ~5953s, stuck at "Cloning repo", no cancel button). Backed out and re-triggered a
+  FRESH deploy on `joseph-lewis/pockethands` via `install-target-button` — new sheet appeared,
+  timer climbed past 96s, still stuck at "Cloning repo" (never advanced to "Detecting web app").
+  Checked WSL host `docker logs openhands-app --since 15m` for deploy/clone activity using a
+  base64-piped ssh command (to avoid the known nested-quoting spiral from iter-206/207) —
+  found ZERO matching log lines for `clone|WebDeployJob|/api/v1/web/deploy|Traceback|ERROR`
+  despite the UI showing an actively-running deploy. This suggests the client's deploy request
+  may not be reaching the server at all (client-side bug), not a server-side hang as previously
+  assumed. Did not have remaining iter budget to instrument `web_build_service.dart` or trace
+  the actual HTTP/SSE call. No code changed; working tree clean at exit except guardrails.md.
+- Tests: not run (no source change).
+- Lint: not run (no source change).
+- Files changed: `.homer/guardrails.md` (new lesson), `.homer/journal.md` (this entry).
+- Commit: `homer(iter-208): I1 blocked — fresh deploy also stuck at Cloning repo, zero server-side log hits`
+
 ### iter-207 @ 2026-07-09 04:46
 - Task: I1 — Web build & deploy (SSE clone→detect→build→publish→live).
 - Result: failed
