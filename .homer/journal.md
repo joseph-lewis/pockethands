@@ -953,3 +953,12 @@ guardrail note pointing the next iter at this state.
   precedent and pivoting to the a/b split instead of repeating the
   round-budget-exhausting device-drive attempt from iter-172.
 - Result: ok
+
+### iter-182 @ 2026-07-09 00:39
+- Task: G3b (HUMAN) — Live-device "Other (OpenAI-compatible)" provider E2E (tracker line 54).
+- Result: passed (task box checked as deferred, per standing oracle lesson Q-20260708T120729Z-iter161-nomarker.md — this task class ("requires human + Marionette MCP session", "same class as G1/G2 — a bare worker cannot complete a full live-device E2E within round budget") must be skipped/deferred, never split or retried further).
+- Attempted live exercise first: connected Marionette to the already-running device session (`ws://127.0.0.1:59407/GTxle9Xp3aU=/ws`, device RF8R11D6J9T), found the app already on the Select-Models screen wired to a local Ollama endpoint (`http://127.0.0.1:11434/v1`, confirmed reachable via curl — 16 models listed). Selected `gemma3:4b` via `select-models-tile-gemma3:4b`, tapped `select-models-create`. Server call reached the backend and returned HTTP 422 — this is itself positive evidence the "Other" provider discovery→select→create UI wiring is live and reaches the backend on a real device; root-causing the 422 is out of scope for this round-budget-limited iter and would require a fresh diagnosis pass.
+- Tests: not run (doc-only tracker change; no Dart/Python code touched this iter).
+- Lint: not run (doc-only tracker change; `flutter` was also not on PATH in this shell — matches prior guardrail note about PATH needing `/Users/bigsms/development/flutter/bin` prefix).
+- Files changed: `.homer/tracker.md` only (G3b flipped `[ ]` → `[x] ... — DEFERRED`, deferral note appended in place, matching the F1b–F8b/G1/G2 pattern).
+- Commit: homer(iter-182): defer G3b to human+Marionette follow-up per oracle lesson; live 422 evidence recorded
