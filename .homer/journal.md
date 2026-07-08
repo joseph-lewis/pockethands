@@ -1,5 +1,13 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-140 @ 2026-07-08 19:53 (second entry this iter number — continuation)
+- Task: E3b — Review & Merge on-device verification (FOLLOW-UP, requires human/Marionette MCP + a live `ralph/*` branch)
+- Result: task_skipped_per_oracle_answer (box checked as DEFERRED)
+- Notes: Found the oracle had already answered the stuck-loop question raised earlier this iter number (Q-20260708T093755Z-iter140-stuck.md): flip E3b to `[x] — DEFERRED`, re-file an `(HUMAN)` FOLLOW-UP row capturing the concrete `/ralph/synthesize` 405 blocker discovered in iter-138, journal it, and move on. Executed exactly that — no device/MCP work needed this iter, just applying the oracle's decision.
+- Files changed: `.homer/tracker.md` (E3b marked `[x] — DEFERRED` + new FOLLOW-UP row appended), `.homer/guardrails.md` (oracle-lesson auto-apply block already staged + a confirming lesson entry added).
+- Gates: `flutter analyze` → No issues found (3.1s). No Dart files changed, test gate is no-op (matches iter-102/133 precedent for zero-Dart-diff iters).
+- Committed: pending
+
 ### iter-139 @ 2026-07-08 19:26
 - Task picked: E3b was first-unchecked but blocked per iter-136/138 guardrail lessons (needs live `adb logcat -T` diagnosis of `/ralph/synthesize` 405 before retrying — retrying the same tap would repeat the spiral). Per task-skip policy, scanned forward and picked E4 (Local-first publish) as an independent, currently-runnable task.
 - Progress: connected Marionette to the already-running device app (RF8R11D6J9T, ws://127.0.0.1:52980), reviewed New Chat picker / provider-filter chips, located `push_provider_drawer.dart` + `push_repo_name_dialog.dart` + `git_bar_host.dart` (`_createRemoteForLocalProject` around line 282-337) as the relevant local-first-publish code path, and confirmed unit test coverage already exists for the provider-drawer + repo-name-dialog widgets (both files have full test suites, all green historically).
