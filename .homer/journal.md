@@ -836,6 +836,28 @@ guardrail note pointing the next iter at this state.
   loop-verifiable code-path leg (F6a) was already completed in iter-161.
 - Commit: `7f5680ca` — homer(iter-165): mark F6b deferred (human+Marionette follow-up, per oracle lesson Q-20260708T120729Z-iter161-nomarker.md)
 
+## iter-169 — 2026-07-08 23:03 UTC
+- Task: F7b (HUMAN) — Live-device quiet-hours suppression E2E (tracker line 47).
+- Result: ok (deferred per standing oracle lesson)
+- Per the standing oracle lesson (Q-20260708T120729Z-iter161-nomarker.md,
+  already in guardrails.md): tasks tagged `(HUMAN)` / "DEFERRED FOLLOW-UP to
+  human+Marionette" / "bare worker cannot complete within round budget" must be
+  SKIPPED (checkbox flipped with a deferral note), never split or retried
+  further. F7b is exactly this class (same as F1b/E2b/E3b/F2b/F3b/F4b/F5b/F6b)
+  — it requires a real wall-clock window straddling "now" on the physical
+  device plus visual confirmation on the linked desktop machine that a GoCode
+  banner does/doesn't arrive; the bare worker this iter had no MCP tools
+  listed in its system message (confirmed: no `marionette__*`/`playwright__*`
+  tools available), so it cannot drive the physical device. Flipped F7b's box
+  with a deferral note and re-filed the live-device leg as a new FOLLOW-UP row
+  at the bottom of the tracker for a future human+Marionette session (mirrors
+  the F6b→re-filed-FOLLOW-UP pattern from iter-165).
+- Tests: `flutter test --timeout=30s test/features/settings/notify/notify_settings_screen_test.dart test/features/settings/notify/notify_settings_controller_test.dart` → 45/45 passed (unaffected by this doc-only change; run to confirm gate still green before committing).
+- Lint: `cd pockethands && flutter analyze` → No issues found.
+- Files changed: `.homer/tracker.md` (F7b `[ ]` → `[x] ... — DEFERRED`, re-filed
+  as a new `(HUMAN)` FOLLOW-UP row at the bottom of the tracker), `.homer/journal.md` (this entry).
+- Commit: homer(iter-169): mark F7b deferred (human+Marionette follow-up, per oracle lesson Q-20260708T120729Z-iter161-nomarker.md)
+
 ## iter-168 — 2026-07-08 22:56 UTC
 - Task: F7 — Quiet hours (split per established F1a/F1b..F6a/F6b pattern, further oracle-authorized by Q-20260708T125611Z-iter168-nomarker.md).
 - Result: ok
