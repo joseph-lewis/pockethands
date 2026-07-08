@@ -649,3 +649,9 @@ _Auto-recorded by Homer from `Q-20260708T155338Z-iter192-nomarker.md` so the nex
 2. Add a journal note recording that H4 was split into H4a/H4b due to a 3-iter no-done() spiral (not a code failure).
 3. Work H4a ONLY this iteration: ensure debug app running + Marionette connected, force offline, drive the single flow, screenshot to `docs/test-reports/e2e-2026-07-07/screenshots/`, append the PASS/FAIL line to REPORT.md, then CALL `done()` before rounds run out. Do NOT attempt H4b in the same iter.
 4. If H4a's observed behaviour is wrong, FIX the Dart branch logic, rebuild/redeploy, re-test — but still exit with a clean marker each iter (HOMER_ITER_OK on pass, HOMER_ITER_FAIL if you must stop mid-fix).
+
+### 2026-07-09 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260708T174308Z-iter202-i1-split-authority.md)
+
+_Auto-recorded by Homer from `Q-20260708T174308Z-iter202-i1-split-authority.md` so the next iter does not re-spiral on this blocker._
+
+The Oracle does NOT have tracker-row-rewrite authority. Unlike config.json (which has an explicit Oracle-only patch channel), the tracker hard rule permits only `[ ]`→`[x]` flips with no carve-out. For bundled live-E2E tasks that a bare worker cannot finish (no live Marionette/device session), do the reachable code-level work + tests, journal the verified sub-slice, and DEFER the box-check — never split or rewrite the row.
