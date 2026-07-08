@@ -483,3 +483,35 @@ _Auto-recorded by Homer from `Q-20260708T093755Z-iter140-stuck.md` so the next i
 - **Trigger:** Same E4 task. Verified iter-142's hypothesis #2 (key string mismatch) is FALSE: `kGitBarPushKey = ValueKey('chat-git-bar-push')` and `kGitBarPullKey = ValueKey('chat-git-bar-pull')` in `git_bar.dart` — those are exactly the strings iter-142 already searched for and didn't find. Read `git_bar_host.dart` fully: `showPush = hasRemoteRepo || (localStatus?.hasFiles ?? false)`, `showPull = hasRemoteRepo || (localStatus?.hasRemote ?? false)`, both driven by `chatLocalGitStatusProvider` → `GitOpsApi.localStatus()` → `GET /api/v1/git/local-status`. Confirmed the server route exists in `.pockethands-patches/v0/openhands/server/routes/git_ops.py` (`do_local_status`).
 - **Refined hypothesis (still unverified — ran out of round budget):** iter-142's hypothesis #1 is most likely correct: on conv aa732e18, `hasRemoteRepo` is probably `false` (branch chip shows "dev" not a real repo binding) AND `localStatus` is probably resolving to `null` (transport error / 404 / still-loading) rather than `{hasFiles:true}`, so BOTH `showPush` and `showPull` evaluate false and the GitBar renders literally nothing (not even a muted button) because `git_bar.dart`'s `_buildExpanded` wraps each action in `if (showPush)`/`if (showPull)` — an empty `Row` with zero children is invisible to `get_interactive_elements`, which matches everything iter-142 and I observed.
 - **Rule going forward for E4:** Do NOT re-verify the key strings again (confirmed correct twice now). Next iter, go straight to: (1) hit `GET /api/v1/git/local-status?conversation_id=aa732e18` directly via `curl` against the running server (bypass the app) to see the raw JSON — if it 404s/errors, that's the root cause and the fix is either fixing the route/auth or starting a FRESH local-first conversation (New Chat → New Project, no remote) where the sandbox has files, since `chat_screen.dart` already gates `hasFiles` correctly. (2) If curl works and returns `has_files: true`, the bug is client-side (`chatLocalGitStatusProvider` not refreshing/erroring) — check `flutter logs`/`marionette__get_logs` for a `GitOpException` swallowed by the provider's `catch`. Prefer starting a BRAND NEW local-first conversation over conv aa732e18, since aa732e18's "dev"-branch/no-remote state is ambiguous and may not be a clean local-first test case at all.
+
+### 2026-07-08 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260708T095934Z-iter143-stuck.md)
+
+_Auto-recorded by Homer from `Q-20260708T095934Z-iter143-stuck.md` so the next iter does not re-spiral on this blocker._
+
+1. Run the two gates in isolation and capture the FIRST failure only:
+   `cd pockethands && flutter analyze 2>&1 | head -60`
+   then `cd pockethands && flutter test 2>&1 | head -80`.
+2. If either is RED: fix the specific reported error in the Dart code (do NOT touch E4 flow logic unless the error points there). Re-run both gates until green. Then commit — do NOT check E4's box yet.
+3. If BOTH gates are GREEN: E4's real assertion ("new remote repo created + branch pushed") requires Marionette/agent-browser MCP, which THIS runner lacks (per config). Mark E4 `[x]` with a journal note: *"E4 checked as code-verified only (gates green); on-device publish flow NOT exercised — no MCP access in the OpenAI runner. Flag for human on-device verification."* Then proceed to the next task.
+4. Do NOT run the full E4 test→fix→retest loop again without first reading the isolated gate output — that is the retry loop that failed 3×.
+
+### 2026-07-08 LESSON (iter-143 follow-up)
+
+`flutter analyze` is GREEN (no issues). Gates were not the blocker this round.
+This iter DOES have `marionette`/`playwright` MCP tools available (config has
+`runner.mcp.enabled: true` with both servers enabled) — the prior oracle answer
+assumed no MCP access, which was stale/wrong for this run. Marionette connected
+fine to the live device (RF8R11D6J9T) initially, but repeated
+`press_back_button` calls popped the app's route stack all the way out and
+exited the activity, breaking the VM service connection mid-exploration and
+wasting the rest of the iter re-establishing state. **Lesson: when driving
+Marionette against a live E2E device, do NOT press back button speculatively
+to "look around" — only pop a route you just pushed deliberately (e.g. a drawer
+you opened to inspect), and re-screenshot before every back-press to confirm
+you're not at the app root.** For E4 specifically: the actual publish flow
+(push-provider drawer → repo-name dialog → create-remote) requires composing a
+brand-new local project first (no existing repo binding) — none of the live
+chats on this device were local-first/no-remote conversations, so E4's
+precondition wasn't met by the existing chat list. Next iter attempting E4
+should create a fresh local project via the New Project flow first, THEN drive
+the publish UI, rather than probing existing chats.
