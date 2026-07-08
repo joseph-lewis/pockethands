@@ -327,5 +327,21 @@ void main() {
       expect((diff['quiet_hours'] as Map)['start'], '22:00');
       expect((diff['quiet_hours'] as Map)['tz'], 'Europe/London');
     });
+
+    // F6a — Desktop notifications + sound (GOCODE_NOTIFY_DESKTOP PRD §3):
+    // both setters send ONLY their own leaf under the `desktop` block.
+    test('setDesktopEnabled sends only the enabled leaf', () async {
+      await ctrl.setDesktopEnabled(false);
+      expect(fake.sentDiffs.last, <String, dynamic>{
+        'desktop': <String, dynamic>{'enabled': false},
+      });
+    });
+
+    test('setDesktopSound sends only the sound leaf', () async {
+      await ctrl.setDesktopSound(false);
+      expect(fake.sentDiffs.last, <String, dynamic>{
+        'desktop': <String, dynamic>{'sound': false},
+      });
+    });
   });
 }

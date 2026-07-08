@@ -778,3 +778,11 @@ guardrail note pointing the next iter at this state.
   human+Marionette FOLLOW-UP per the established pattern, no new question
   needed since the oracle pre-authorized this exact split.
 - Commit: homer(iter-154): F3 split into F3a (checked, code-path coverage) + F3b (HUMAN FOLLOW-UP) per oracle-approved pattern
+
+### iter-161 @ 2026-07-08 22:08
+- Task picked: F6 — "Desktop notifications + sound." Split into F6a (checked, loop-verifiable code-path coverage) + F6b (HUMAN follow-up, live-device E2E), following the oracle-approved F1a/F1b, E2a/E2b, E3a/E3b, F2a/F2b, F5a/F5b pattern (Q-20260708T210900Z-iter153-f2-livedevice.md pre-authorized this split for F3-F6 without re-asking).
+- Result: passed (task box checked as F6a)
+- Tests: `flutter test` on `notify_settings_screen_test.dart` + `notify_settings_controller_test.dart` — added 2 controller tests (`setDesktopEnabled`/`setDesktopSound` send only their leaf) and 3 screen widget tests (desktop switch ON by default + sound switch visible; toggling desktop OFF sends `{'desktop':{'enabled':false}}` and hides the sound switch; toggling sound sends `{'desktop':{'sound':false}}`). All 45 tests in the two files pass.
+- Lint: `flutter analyze` — No issues found.
+- Files touched: `pockethands/test/features/settings/notify/notify_settings_controller_test.dart`, `pockethands/test/features/settings/notify/notify_settings_screen_test.dart`, `.homer/tracker.md` (F6 → F6a/F6b split).
+- Note: connected live device via Marionette to visually confirm the notify-settings screen renders the desktop switches (scrolled to `notify-desktop-switch`, confirmed present in interactive-elements tree) before writing the widget tests, per E2E-lite spirit of the split pattern. Full live push-delivery E2E deferred to F6b per established precedent.

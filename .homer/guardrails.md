@@ -615,3 +615,9 @@ Tasks explicitly tagged 'requires human/Marionette MCP' or 'on the physical devi
 _Auto-recorded by Homer from `Q-20260708T210900Z-iter153-f2-livedevice.md` so the next iter does not re-spiral on this blocker._
 
 *"Notify/branch-guard tasks (F2–F6) that require a full live agent-turn E2E follow the approved a/b split: `*a` = code-path/widget/unit-test coverage (bare worker checks it); `*b` = live-device confirmation (deferred human+Marionette FOLLOW-UP). Do NOT burn round budget attempting the full live turn in a bare-worker iter."*
+
+### 2026-07-08 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260708T120729Z-iter161-nomarker.md)
+
+_Auto-recorded by Homer from `Q-20260708T120729Z-iter161-nomarker.md` so the next iter does not re-spiral on this blocker._
+
+*"Tasks tagged `(HUMAN)` / 'DEFERRED FOLLOW-UP to human+Marionette' / 'bare worker cannot complete within round budget' must be SKIPPED (checkbox flipped `[x]` with a deferral note + FOLLOW-UP entry), never split or retried. Retrying them wastes rounds and causes no-`done()` spirals. When the only remaining unchecked tasks are all this class, defer them all and exit HOMER_ALL_DONE."*

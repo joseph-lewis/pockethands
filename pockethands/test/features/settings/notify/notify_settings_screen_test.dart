@@ -411,6 +411,61 @@ void main() {
     });
   });
 
+  // ------------------------------------------------------------------------
+  // F6a: Desktop notifications + sound (GOCODE_NOTIFY_DESKTOP PRD §3).
+  // ------------------------------------------------------------------------
+
+  testWidgets('desktop switches: ON by default, sound switch visible',
+      (tester) async {
+    final fake = _FakeNotifyService();
+    await _pump(tester, fake);
+
+    final desktopSw = tester.widget<SwitchListTile>(
+        find.byKey(const ValueKey('notify-desktop-switch')));
+    expect(desktopSw.value, true);
+    final soundSw = tester.widget<SwitchListTile>(
+        find.byKey(const ValueKey('notify-desktop-sound-switch')));
+    expect(soundSw.value, true);
+  });
+
+  testWidgets(
+      'toggling desktop switch OFF PUTs the enabled leaf and hides the '
+      'sound switch', (tester) async {
+    final fake = _FakeNotifyService()
+      ..updateResult = _ok(
+        NotifySettings.defaults().copyWith(
+          desktop: const DesktopSettings(enabled: false),
+        ),
+      );
+    await _pump(tester, fake);
+
+    await tester.tap(find.byKey(const ValueKey('notify-desktop-switch')));
+    await tester.pumpAndSettle();
+
+    expect(fake.sentDiffs.single, <String, dynamic>{
+      'desktop': <String, dynamic>{'enabled': false},
+    });
+    expect(find.byKey(const ValueKey('notify-desktop-sound-switch')),
+        findsNothing);
+  });
+
+  testWidgets('toggling desktop sound PUTs the sound leaf', (tester) async {
+    final fake = _FakeNotifyService()
+      ..updateResult = _ok(
+        NotifySettings.defaults().copyWith(
+          desktop: const DesktopSettings(sound: false),
+        ),
+      );
+    await _pump(tester, fake);
+
+    await tester.tap(find.byKey(const ValueKey('notify-desktop-sound-switch')));
+    await tester.pumpAndSettle();
+
+    expect(fake.sentDiffs.single, <String, dynamic>{
+      'desktop': <String, dynamic>{'sound': false},
+    });
+  });
+
   testWidgets('quiet hours: off by default, time tiles hidden', (tester) async {
     final fake = _FakeNotifyService();
     await _pump(tester, fake);
