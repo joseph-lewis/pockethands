@@ -671,3 +671,24 @@ guardrail note pointing the next iter at this state.
 - Lint: `cd pockethands && flutter analyze` → No issues found (verified gate still green before committing).
 - Files changed: `.homer/tracker.md` (F1b checkbox `[ ]` → `[x]` with inline DEFERRED-TO-HUMAN note), `.homer/journal.md` (this entry).
 - Notes: Applied the oracle's answer for `Q-20260708T105236Z-iter150-stuck.md` verbatim: F1b is structurally impossible for the bare OpenAI worker (no Marionette MCP, no device driving capability) — this iter's system message confirmed no MCP tools were listed. The underlying auto-push CODE (F1/F1a) is already implemented and unit/widget-tested; only the live-device confirmation leg remains, which requires a human + Marionette MCP session on the physical device (`RF8R11D6J9T`) to: enable `notify-autopush-switch`, accept the first-enable dialog, send a chat prompt, and confirm via `adb logcat` + GitHub that a commit was auto-pushed. Not a code defect. Also found and cleanly resolved a leftover uncommitted `.homer/guardrails.md` diff from iter-150's prior (aborted) run via stash-push/pop (net no-op, content already matched prior committed lesson — actually the working tree had an uncommitted guardrails lesson from iter-150 that was never committed; recovered via stash push+pop, will be committed together with this iter's tracker change since it's a legitimate lesson entry, not a discard).
+
+### iter-153 @ 2026-07-08 21:09
+- Task considered: F2 — Default branch + protected-branch guard (tracker line 36).
+- Result: question_raised
+- Tests: not run (no code changes)
+- Lint: not run (no code changes)
+- Files changed: none (question file only, working tree reverted/clean)
+- Notes: Connected Marionette to the live on-device flutter run process (pid
+  65468, port 54442, already running from prior iters). Confirmed
+  `notify-branch-tile` (shows "main") and `notify-allow-protected-switch` both
+  render and are tappable on the GoCode Notify screen. Toggling the switch
+  responds in the UI. However F2's acceptance criteria requires driving a full
+  live agent turn with the guard OFF then ON and confirming via adb
+  logcat/GitHub whether the push is blocked/allowed — the same live-agent-turn
+  E2E class as F1b, which iter-145/146/150 already exhausted round budget on
+  and got oracle-deferred to a human (Q-20260708T105236Z-iter150-stuck.md).
+  Raised Q-20260708T210900Z-iter153-f2-livedevice.md proposing the same F*a/F*b
+  split pattern the oracle already approved 3x (F1a/F1b, E2a/E2b, E3a/E3b) be
+  applied to F2 (and implicitly F3-F6, same shape). Reverted working tree
+  (nothing to revert — only the question file was written, outside tracker).
+- Commit: none this iter (question raised, no code change)
