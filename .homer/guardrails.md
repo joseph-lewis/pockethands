@@ -1,5 +1,36 @@
 # Homer Guardrails — Hard-Won Lessons
 
+## 2026-07-08 iter-146 — F1 auto-push E2E: sent prompt but ran out of rounds before verifying commit
+- **Trigger:** Continuing F1 (tracker line 34) from iter-145. A live `flutter run` debug
+  session was already up on device `RF8R11D6J9T` (log:
+  `.homer/iterations/iter-145/flutter_run.log`); reconnected Marionette to
+  `ws://127.0.0.1:54442/Iaeo7FmhMBo=/ws` (find current port via
+  `lsof -p <flutter_tools pid>` — it re-listens on a NEW port each app restart, the
+  old iter-145 log's URI is stale).
+- **Progress this iter:** Opened Settings → GoCode Notify (autopush switch already
+  appeared enabled from iter-145's work — did not re-verify state explicitly).
+  Navigated Projects → `joseph-lewis/pockethands` (branch `dev`) → opened the
+  "Idle" chat (`chat-row-fdead0432c9b480f8e8c3cdca911fd66`, empty/no-messages
+  chat). Typed and SENT a prompt: "Append the line 'F1 auto-push test iter-146'
+  to HOMER_E2E_NOTES.md..." via the composer. Ran out of round budget
+  immediately after tapping send — never confirmed the agent turn completed nor
+  checked `git log`/GitHub for the resulting auto-push commit.
+- **No code changed this iter** (git status stayed clean; nothing to revert).
+- **Next iter MUST:** (1) reconnect Marionette to whatever port `flutter_tools`
+  is now listening on, (2) navigate to Projects → joseph-lewis/pockethands →
+  the SAME chat used here (or check if the agent turn from this iter already
+  completed — look for a new message in that chat / a new commit on `dev`
+  matching "F1 auto-push test iter-146" via `git log` on the actual GitHub repo,
+  not this Homer worktree — the auto-push target is the mobile-driven project's
+  own remote, unrelated to this Homer loop's git tree), (3) if the turn already
+  finished with a commit, checkbox F1 is provable — just confirm and check the
+  box. If the turn is still running, wait up to ~2-3 min polling chat state,
+  then check for the commit.
+- **Efficiency note:** finding the live VM service port via `lsof -p <pid> |
+  grep ESTABLISHED` + `curl -i` against candidate ports is faster than
+  re-launching `flutter run` from scratch — saved ~10 rounds this iter vs
+  iter-145's cold start.
+
 ## 2026-07-08 iter-145 — F1 auto-push E2E ran out of rounds mid-flow
 F1 requires: enable autopush switch (done, confirm dialog accepted), THEN send a
 prompt in a chat and verify a post-turn auto-push commit lands. Iter-145 spent

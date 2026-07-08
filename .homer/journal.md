@@ -571,3 +571,21 @@ commit landed on the remote branch. No Dart/code changes were made this iter
 `.homer/iterations/iter-145/flutter_run.log` so the next iter can resume
 without a fresh relaunch if the process/VM service is still alive. Added a
 guardrail note pointing the next iter at this state.
+
+### iter-146 @ 2026-07-08 20:20
+- Task picked: F1 — Auto-push after every prompt E2E (tracker line 34), continuing from iter-145.
+- Result: failed (round budget exhausted before verifying the auto-push commit; no box checked)
+- Tests: not run (no Dart/code changes this iter)
+- Lint: not run (no Dart/code changes this iter)
+- Files changed: `.homer/guardrails.md` (lesson) only.
+- Notes: Found the live `flutter run` process from iter-145 still alive (pid 65468,
+  device RF8R11D6J9T). Located its current VM service port via `lsof -p 65468`
+  (ports rotate on restart — was 54442 this iter, NOT the port recorded in
+  iter-145's guardrail note). Reconnected Marionette successfully. Navigated
+  Settings→GoCode Notify (switch already appeared enabled), then
+  Projects→joseph-lewis/pockethands (dev branch)→opened the empty "Idle" chat,
+  typed a test prompt ("Append the line 'F1 auto-push test iter-146' to
+  HOMER_E2E_NOTES.md...") and tapped send. Ran out of rounds immediately after
+  sending — did not confirm turn completion or check for the resulting commit.
+  git status in the Homer worktree stayed clean throughout (nothing to revert).
+- Commit: `<pending>` (guardrails.md lesson only, committed below)
