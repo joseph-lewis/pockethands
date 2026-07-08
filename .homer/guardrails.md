@@ -294,3 +294,9 @@ Added 2026-06-10 after the marionette "works once, fails to reconnect" bug. Root
   it is NOT a scope-fence and NOT oracle-resolvable) stating: "iter-102 authored the `configure_git_ops` overlay fix; the
   live image is still v80 without it; a human must rebuild+redeploy the WSL server (runbook §2.5) then device-verify a real
   push before E2 can be checked." Then exit HOMER_QUESTION. Do not tap Push again, do not re-SSH.
+
+### [2026-07-08 13:55] E2 git-push overlay DEPLOYED to v81 — deploy mechanism for future reference
+- Homer's iter-102 fix (configure_git_ops docker-exec wiring, commit 9a8a3fcb) was CORRECT and is now LIVE.
+- Deploy done by human: built `pockethands-openhands:e3d9abf-patches-v81` FROM v80 on WSL, bumped `/home/claude/openhands-app.env` POCKETHANDS_IMAGE, `systemctl --user restart openhands-app`. Verified HTTP 200 + fix present in the running container.
+- **WSL build layout (runbook §2.5 is partly stale):** the ACTIVE build tree is `/home/claude/openhands-build/current/` (NOT `.../openhands-upstream/`). Pattern: each image is `FROM pockethands-openhands:e3d9abf-patches-v{N-1}`, changed files staged in `.pockethands-patches/v0/v{N}-stage/`, `Dockerfile.v{N}` COPYs them to `/app/openhands/...` AND `/app/.pockethands-patches/v0/openhands/...`. Deploy = bump `POCKETHANDS_IMAGE` in `/home/claude/openhands-app.env` + `systemctl --user restart openhands-app`.
+- **For Homer:** you STILL cannot deploy (production mutation = human-only), but when you author an overlay fix, commit it cleanly and raise a user_blocking question naming the exact files + commit — that's exactly what let the human ship it fast. Your E2 escalation was a MODEL example of a correct human-only escalation (vs the earlier misdiagnosis).
