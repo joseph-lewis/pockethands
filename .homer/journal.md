@@ -407,3 +407,13 @@
 - Lint: skipped (no app code changes)
 - Files changed: .homer/guardrails.md only (lesson)
 - Notes: Reused already-running `flutter run -d RF8R11D6J9T --debug` (VM ws://127.0.0.1:53273/DNanRYPuDEk=/ws), Marionette-connected, navigated to conv aa732e189b31450fa0411664e7406c9f, tapped `chat-git-bar-push`. `adb logcat` confirmed `[GitBarHost] push FAILED ... no git repository yet` (client correctly reaching server, server 409s not_a_repo). Manually ran the exact `_ph_git_work_dir_resolver` probe command via `docker exec` on the live sandbox container — it correctly returned `/workspace/project/pockethands`, proving the resolver's find-command logic is NOT the bug. New working theory: `_ph_git_container_stash` (module-level dict shared across concurrent requests, keyed only by work_dir string) may be racy under real request concurrency — the resolver succeeds when probed in isolation but the runner factory that reads the stash may be hitting a different/empty entry. Recorded full findings + next-step plan in guardrails.md. WSL SSH nested-quoting note added (avoid sudo/journalctl through the ssh→wsl→bash chain; use `docker logs` instead). No code changed this iter — round budget was consumed by diagnosis; deferring the actual server-side logging/stash fix to next iter per the split-action guardrail (perform diagnosis this iter, implement fix next iter).
+
+### iter-120 @ 2026-07-08 16:47
+- Task picked: E2 — Git Push (device verification of deployed v81 fix)
+- Result: question_raised
+- Tests: skipped
+- Lint: skipped
+- Sentinel: skipped
+- Files changed: .homer/questions/pending/Q-20260708T164744Z-iter120-env.md
+- Commit: none
+- Notes: Environment blocker — Flutter CLI not in $PATH, cannot launch app on emulator-5554. Prior iters had Flutter access. All remaining tasks (E2–L4) transitively depend on device/app. Asked oracle for Flutter SDK location and whether Homer's runner config is missing it.
