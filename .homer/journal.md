@@ -1,5 +1,14 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-185 @ 2026-07-09 01:00
+- Task picked: H2 — `localModelEnabledProvider` reactivity (confirm local-model features turn ON only after ≥1 model is downloaded, reactive via drift stream, OFF after deleting all).
+- Result: success — no code change needed. Discovered `test/features/local_models/offline_ask_available_reactive_test.dart` already exists (pre-dates this Homer run, committed at c40d4a16 iter-002) and directly proves H2's exact acceptance criteria: `offlineAskAvailableProvider` (the drift `watchAll()` stream `localModelEnabledProvider` composes) flips false→true the instant a model row is inserted and true→false when the last model is deleted, with no invalidation/restart. `localModelEnabledProvider` itself early-returns `false` on host/web/desktop via a platform gate (kIsWeb / Platform.isIOS||isAndroid), so it's not host-testable directly — the reactive primitive it wraps IS the testable surface, and that's what the existing test pins.
+- Tests: `flutter test test/features/local_models/offline_ask_available_reactive_test.dart test/features/conversations/model_badge_local_rebind_test.dart --timeout=60s` → 7/7 passed (0 failures).
+- Lint: `flutter analyze` → No issues found (4.6s).
+- Files changed: `.homer/tracker.md` only (H2 checkbox flipped `[x]` with a note documenting which existing test satisfies it).
+- Marionette/live-device connect attempted first (per prior iter's flutter run process still alive, PID 92905) but VM service URI in `/tmp/marionette_vm_uri.txt` was stale/refused — that process is actually a simulator run for an unrelated app (`com.busminderexpress.ventura`), not PocketHands. Did not pursue live-device E2E since H2's acceptance criteria is a pure reactivity/unit-level contract already covered by host-safe tests, not a live-device-only concern like the H1b/G-series tasks.
+- Commit: see `homer(iter-185): H2 local-model reactivity — verified via existing offline_ask_available_reactive_test.dart`.
+
 ### iter-177 @ 2026-07-09 00:00 (approx)
 - Task picked: G1 — Add each free BYOK provider (live-device E2E).
 - Result: deferred (per standing oracle guardrail lesson from Q-20260708T120729Z-iter161-nomarker.md).
