@@ -101,6 +101,63 @@ void main() {
       expect(terminal.classified?['kind'], 'build_error');
       expect(terminal.errorReason, 'build_error');
     });
+
+    // I1c — publish-stage coverage. The live server-side "publish + URL
+    // responds" leg is deferred to a HUMAN device/live-server check (same
+    // WSL-deploy blocker as I1b-HUMAN); this exercises the client's
+    // publishing-stage state machine end-to-end from parsed SSE frames,
+    // proving the terminal `ready` event's `url`/`expiresAt`/`createdAt`
+    // fields (what the Open-menu deploy metadata reads, I1d) decode
+    // correctly off a realistic publish-stage SSE sequence.
+    test('publishing stage progresses to ready with a live url + expiry',
+        () async {
+      const raw =
+          'event: cloning\ndata: {"stage":"cloning","status":"cloning"}\n\n'
+          'event: detecting\ndata: {"stage":"detecting","status":"detecting"}\n\n'
+          'event: building\ndata: {"stage":"building","status":"building"}\n\n'
+          'event: publishing\ndata: {"stage":"publishing","status":"publishing"}\n\n'
+          'event: ready\ndata: {"status":"ready","slug":"mysite",'
+          '"url":"https://mysite.jeltechsolutions.com","fileCount":9,'
+          '"size":45678,"createdAt":1700000000,"expiresAt":1707776000,'
+          '"timingsMs":{"cloning":300,"detecting":100,"building":4200,'
+          '"publishing":650}}\n\n';
+      final events = await WebBuildService.parseSse(_bytes(raw)).toList();
+      expect(events, hasLength(5));
+      final publishIdx =
+          events.indexWhere((e) => e.stage == WebDeployStage.publishing);
+      expect(publishIdx, greaterThan(-1));
+      expect(events[publishIdx].isTerminal, isFalse);
+      final terminal = WebDeployResult.fromJson(events.last.data);
+      expect(terminal.isReady, isTrue);
+      expect(terminal.url, 'https://mysite.jeltechsolutions.com');
+      expect(terminal.slug, 'mysite');
+      expect(terminal.createdAt, 1700000000);
+      expect(terminal.expiresAt, 1707776000);
+      expect(terminal.timingsMs['publishing'], 650);
+      expect(terminal.totalServerMs, 5250);
+    });
+
+    test('publishing stage fails and surfaces a classified publish_error',
+        () async {
+      const raw =
+          'event: cloning\ndata: {"stage":"cloning","status":"cloning"}\n\n'
+          'event: building\ndata: {"stage":"building","status":"building"}\n\n'
+          'event: publishing\ndata: {"stage":"publishing","status":"publishing"}\n\n'
+          'event: error\ndata: {"status":"error","stage":"publishing",'
+          '"reason":"publish_error","logTail":"rsync: connection refused",'
+          '"classified":{"kind":"publish_error","hint":"host unreachable"}}\n\n';
+      final events = await WebBuildService.parseSse(_bytes(raw)).toList();
+      expect(events, hasLength(4));
+      expect(events.last.isError, isTrue);
+      expect(events.last.isTerminal, isTrue);
+      final terminal = WebDeployResult.fromJson(events.last.data);
+      expect(terminal.isError, isTrue);
+      expect(terminal.errorStage, WebDeployStage.publishing);
+      expect(terminal.classified?['kind'], 'publish_error');
+      expect(terminal.errorReason, 'publish_error');
+      // The result never carries a live url on a publish failure.
+      expect(terminal.url, isNull);
+    });
   });
 
   group('WebDeployResult.fromJson', () {
