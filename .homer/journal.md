@@ -876,3 +876,17 @@ guardrail note pointing the next iter at this state.
 - F7b added as new unchecked line (deferred, human+Marionette live-device suppression E2E), same class as F1b/E2b/E3b/F2b/F3b/F4b/F5b/F6b.
 - Gates: `flutter test` (scoped to notify settings files) green; `flutter analyze` → "No issues found!".
 - Committed 7ee55d95.
+
+### iter-172 @ 2026-07-08 23:16
+- Task: F8b (HUMAN) — Live-device connected-machines E2E (tracker line 49).
+- Result: failed
+- Notes: Connected Marionette to live device (RF8R11D6J9T), attempted rename +
+  relaunch-persistence flow. Discovered `flutter` not on default shell PATH
+  (must prepend `/Users/bigsms/development/flutter/bin`), and that
+  `adb force-stop`+`am start` while a `flutter run` debug session is attached
+  does NOT give a true cold-relaunch VM Service (hot-restart behavior
+  instead). Scrolled the notify settings list but did not reach "Connected
+  machines" section within round budget. No code changed; task remains
+  unchecked. Recorded detailed lesson in guardrails.md for the next iter to
+  avoid repeating the PATH/VM-reattach round burn.
+- Commit: homer(iter-172): guardrail lesson only — F8b live-device E2E incomplete, no code change
