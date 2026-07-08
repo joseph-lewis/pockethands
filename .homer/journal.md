@@ -391,3 +391,11 @@
 - Files changed: .homer/guardrails.md only (lesson).
 - Gates: N/A (no code change to the app; guardrails-only edit).
 - Result: failed (round budget exhausted mid-setup, no E2E driving completed)
+
+### iter-116 @ 2026-07-08
+- Task: E2 — Git Push (verify POST /git/push works now that v81 fix is deployed)
+- Result: failed (still reproduces "no git repository yet" in UI despite v81 live)
+- Tests: skipped (no code changes)
+- Lint: skipped (no code changes)
+- Files changed: none (git status clean, no working-tree edits)
+- Notes: Confirmed via WSL SSH that the live systemd-managed openhands-app container image is `pockethands-openhands:e3d9abf-patches-v81` (the iter-115 work_dir_resolver depth fix IS deployed). Reused the already-running `flutter run -d RF8R11D6J9T --debug` process from iter-114 (VM service `http://127.0.0.1:53273/DNanRYPuDEk=/`), Marionette-connected successfully, navigated to the existing conversation with prior E2 COMMIT DONE messages, tapped `chat-git-bar-push`. Result: git bar STILL shows "This conversation has no git repository yet." — same symptom as before v81. This conversation's sandbox may be cold/stale (per iter-104's finding that a freshly (re)provisioned sandbox needs a live agent turn before `/workspace/.../.git` exists) rather than the resolver being broken again — did not have round budget left to send a fresh prompt + wait for sandbox READY + retry Push in this iter. Next iter should: (1) send a trivial prompt in this same conversation to force sandbox wake/reprovision, wait for SSE READY, THEN retry Push; if it still fails, that's real evidence the v81 fix doesn't work end-to-end and needs a server-side docker-exec check against this conversation's actual sandbox container.
