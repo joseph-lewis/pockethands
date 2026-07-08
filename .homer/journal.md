@@ -417,3 +417,13 @@
 - Files changed: .homer/questions/pending/Q-20260708T164744Z-iter120-env.md
 - Commit: none
 - Notes: Environment blocker — Flutter CLI not in $PATH, cannot launch app on emulator-5554. Prior iters had Flutter access. All remaining tasks (E2–L4) transitively depend on device/app. Asked oracle for Flutter SDK location and whether Homer's runner config is missing it.
+
+### iter-124 @ 2026-07-08 17:08
+- Task picked: E2 — Git Push (per tracker order; first unchecked box).
+- Result: failed (clean fail, no code changes made)
+- Details: Resumed diagnosis per iter-118/iter-120 lessons pointing at conversation aa732e189b31450fa0411664e7406c9f. Found the conversation's sandbox container (`oh-agent-server-aa732e189b31450fa0411664e7406c9f`) no longer exists on the WSL host (`docker ps -a` returns nothing matching) — server-side state has moved on since those notes were written. A live `flutter run` for this worktree WAS already running (PID 22369, started 5:01PM) with device RF8R11D6J9T attached, VM service noted in `.homer/iterations/iter-121/flutter_run.log`, but round budget ran out before I could open the chat fresh, re-create the local commit, and re-tap Push to re-establish mid-state.
+- Tests: not run (no code changes)
+- Lint: not run (no code changes)
+- Files changed: .homer/guardrails.md (lesson only, committed separately at iter start for a carried-over prior lesson; this iter's own lesson appended in the same file)
+- Guardrail lesson added: see "iter-124 — E2's sandbox container (aa732e18…) is GONE" entry in guardrails.md — next iter must verify container existence FIRST and budget re-establishing mid-state early, not late.
+- Also committed at start of iter: carried-over uncommitted guardrails.md edit from a prior iteration (stashed/popped/committed cleanly, verified working tree was clean before proceeding).
