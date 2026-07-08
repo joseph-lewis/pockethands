@@ -1,5 +1,14 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-194 @ 2026-07-09 02:16
+- Task picked: H4b (HUMAN) — Live-device offline continue decision E2E.
+- Result: deferred (per standing oracle guardrail lesson from Q-20260708T120729Z-iter161-nomarker.md). This exact task was already attempted twice without landing (iter-192 burned its full 70-round budget with no `done()` call; iter-193 completed H4a's code-path split and left H4b unchecked/deferred). The lesson is explicit: tasks tagged `(HUMAN)` "must be SKIPPED (checkbox flipped `[x]` with a deferral note + FOLLOW-UP entry), never split or retried."
+- Diagnostics before deferring: confirmed `adb devices -l` reaches the physical device (`RF8R11D6J9T`, model SM_G780F) fine — the device itself is reachable. However no live `flutter run`/`flutter attach` debug session was found running (checked `ps aux` for flutter processes and recent `.homer/iterations/*/flutter_run*.log` — none from this session). Starting a fresh `flutter run` + waiting for the app to boot + Marionette-connect + force airplane mode + drive two sub-flows (model-present / no-model) was assessed as exceeding round budget again, consistent with the last two attempts' outcomes.
+- Tests: `flutter analyze` → No issues found (3.0s). `flutter test test/features/ide_chats/offline_continue_decision_test.dart --timeout=30s` → 7/7 passed (re-confirms H4a's underlying coverage is still green; no dart files changed this iter).
+- Lint: green (no code changes).
+- Files changed: `.homer/tracker.md` only (H4b marked `[x]` — DEFERRED with note, new FOLLOW-UP row re-filed for the human+Marionette session).
+- Commit: see `homer(iter-194): defer H4b to human+Marionette follow-up per standing oracle lesson`.
+
 ### iter-185 @ 2026-07-09 01:00
 - Task picked: H2 — `localModelEnabledProvider` reactivity (confirm local-model features turn ON only after ≥1 model is downloaded, reactive via drift stream, OFF after deleting all).
 - Result: success — no code change needed. Discovered `test/features/local_models/offline_ask_available_reactive_test.dart` already exists (pre-dates this Homer run, committed at c40d4a16 iter-002) and directly proves H2's exact acceptance criteria: `offlineAskAvailableProvider` (the drift `watchAll()` stream `localModelEnabledProvider` composes) flips false→true the instant a model row is inserted and true→false when the last model is deleted, with no invalidation/restart. `localModelEnabledProvider` itself early-returns `false` on host/web/desktop via a platform gate (kIsWeb / Platform.isIOS||isAndroid), so it's not host-testable directly — the reactive primitive it wraps IS the testable surface, and that's what the existing test pins.
