@@ -474,3 +474,11 @@
 - Files changed: .homer/tracker.md (E2b marked [x] SKIPPED + new FOLLOW-UP row appended), .homer/guardrails.md (auto-applied oracle lesson, already present from iter-133 prior context)
 - Gates: flutter analyze → No issues found. No Dart files changed, test gate is no-op (matches iter-102 precedent for zero-Dart-diff iters).
 - Committed: 2049fb1e
+
+## iter-136 — 2026-07-08 19:02
+- Task: E3 — Review & Merge (Autopilot branch)
+- Result: failed (round budget exhausted during device diagnostic; no code change needed/made)
+- Tests: skipped (no code changes)
+- Lint: skipped (no code changes)
+- Files changed: .homer/guardrails.md (lesson only)
+- Notes: Reconnected Marionette, navigated to live chats on device RF8R11D6J9T. Confirmed none of the live chats are on a `ralph/*` branch (E3's Review & Merge sheet only renders for ralph/* branches), and confirmed `review_merge_sheet_test.dart` already covers the widget-level button→callback wiring for the sheet. Ran out of round budget before landing a concrete fix or completing device verification. Recorded lesson for next iter to either provision a ralph/* branch chat or split E3 into E3a (mark widget-test leg done)/E3b (device follow-up), mirroring the oracle-approved E2a/E2b split.
