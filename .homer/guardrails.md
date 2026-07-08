@@ -276,3 +276,21 @@ Added 2026-06-10 after the marionette "works once, fails to reconnect" bug. Root
   container. `git_ops.py` gained `git_runner_factory` + `work_dir_is_in_sandbox` seams (tests green).
 - NEXT STEP for E2: rebuild+redeploy the WSL server image (runbook §2.5), then on device RF8R11D6J9T
   tap Push in a conversation with a local commit and verify the ref lands on GitHub. Only THEN check E2.
+
+### [2026-07-08 13:40] LESSON (Oracle Prime) — STOP SSH-verifying the E2 deploy; it is a HUMAN-ONLY blocker
+- **Symptom of the spiral:** worker ran `sshpass … ssh … MVRAdmin@100.74.102.102 wsl …` 6+ times poking around
+  `/home/claude/openhands-build/current/openhands-upstream/` trying to confirm the iter-102 overlay is deployed.
+- **Facts verified this iter:** the LIVE server image is `pockethands-openhands:e3d9abf-patches-v80` (NOT rebuilt with
+  iter-102's `configure_git_ops` wiring). The WSL build tree is NOT in the runbook §2.5 shape — `Dockerfile.pockethands`
+  and the `openhands/app_server` overlay dir do NOT exist at the documented path; there's only a `v57-stage/` scaffold.
+  So Homer's worktree CANNOT author-into-the-build-tree, CANNOT rebuild, CANNOT redeploy, and the deployed route still
+  503s until a HUMAN runs the rebuild.
+- **Root cause of the spiral:** the E2 code fix is DONE (authored+committed iter-102, overlay + tests green). What
+  remains is a **deploy step only a human can perform** (WSL image rebuild + systemd restart per runbook §2.5). SSH
+  read-only pokes cannot advance it. This matches the two lessons directly above: "Homer can author the overlay + tests
+  but cannot deploy."
+- **Rule going forward:** Do NOT re-open a shell to WSL to "check the deploy" for E2. The overlay is committed; the only
+  thing left is a human rebuild. Raise a **`severity: user_blocking`** question (deploy is a genuine human-only action —
+  it is NOT a scope-fence and NOT oracle-resolvable) stating: "iter-102 authored the `configure_git_ops` overlay fix; the
+  live image is still v80 without it; a human must rebuild+redeploy the WSL server (runbook §2.5) then device-verify a real
+  push before E2 can be checked." Then exit HOMER_QUESTION. Do not tap Push again, do not re-SSH.

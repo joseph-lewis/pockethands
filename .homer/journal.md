@@ -324,3 +324,11 @@
 - Files changed: .pockethands-patches/v0/openhands/server/routes/git_ops.py (git_runner_factory + work_dir_is_in_sandbox seams, lazy default factory preserves test monkeypatch), .pockethands-patches/v0/openhands/app_server/app.py (configure_git_ops wiring: docker-exec runner, conversation→container resolver w/ per-user ownership check)
 - Gates: pytest tests/git_ops → passed; python ast syntax OK on both files. flutter analyze/test skipped — zero Dart changes this iter.
 - Notes: Prime takeover mid-iter broke the stall; wiring follows the apk_build seam precedent. Next iter must deploy (runbook §2.5) then verify a real push from device before checking E2.
+
+## iter-103 — 2026-07-08 13:45
+- Task: E2 — Git Push (deploy-verify step after iter-102 overlay fix)
+- Result: question_raised (user_blocking)
+- Tests: skipped (no code changes)
+- Lint: skipped (no code changes)
+- Files changed: .homer/guardrails.md (Prime lesson), .homer/questions/pending/Q-20260708T134500Z.md
+- Notes: Live server image confirmed pockethands-openhands:e3d9abf-patches-v80 — does NOT contain iter-102's configure_git_ops fix, so /git/push still 503s. WSL build tree is not in runbook §2.5 shape (no Dockerfile.pockethands, only v57-stage scaffold in .pockethands-patches) — Homer cannot rebuild/redeploy. Human must sync overlay files (commit 9a8a3fcb), rebuild+redeploy per §2.5, then restart the loop for device verification. Oracle Prime broke the SSH-verification spiral mid-iter and recorded the guardrail lesson.
