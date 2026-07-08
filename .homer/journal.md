@@ -981,3 +981,12 @@ guardrail note pointing the next iter at this state.
 - Lint: not run (doc-only tracker change; `flutter` was also not on PATH in this shell — matches prior guardrail note about PATH needing `/Users/bigsms/development/flutter/bin` prefix).
 - Files changed: `.homer/tracker.md` only (G3b flipped `[ ]` → `[x] ... — DEFERRED`, deferral note appended in place, matching the F1b–F8b/G1/G2 pattern).
 - Commit: homer(iter-182): defer G3b to human+Marionette follow-up per oracle lesson; live 422 evidence recorded
+
+### iter-184 @ 2026-07-09 01:20
+- Task: H1 — Download an on-device model (tracker line 59, Model Manager real GGUF download).
+- Result: split into H1a (checked, code-path coverage) + H1b (HUMAN) FOLLOW-UP, same oracle-approved a/b pattern as F1-F8/G1-G4 (Q-20260708T210900Z-iter153-f2-livedevice.md) — a real multi-hundred-MB network download + verify is not completable within a bare-worker round budget. H1a's coverage cited: `model_manager_service_test.dart` (10 unit tests: happy-path download→registry→offline-available, checksum-mismatch cleanup, resume via HTTP Range, pause/cancel/delete) + `model_manager_screen_test.dart` (compatible/incompatible/downloaded screen states). Verified both files run green via `flutter test --timeout=30s`.
+- Also connected Marionette to an already-running live device session (device RF8R11D6J9T, VM ws://127.0.0.1:59463/9Uak_zwBJpA=/ws, discovered via the iter-173 `flutter_attach.log` fd still open on process 13647) — found the app parked on a Select-Models screen with `qwen3.6` local Ollama entries. This confirms the app is alive on-device for a future H1b session, but a real GGUF download was out of round-budget scope for this iter given prior guardrail lessons about live-device E2E tasks.
+- Tests: `flutter test --timeout=30s test/features/local_models/model_manager_service_test.dart test/features/local_models/model_manager_screen_test.dart` — all green.
+- Lint: `flutter analyze` — No issues found.
+- Files changed: `.homer/tracker.md` only.
+- Commit: homer(iter-184): H1 split into H1a (checked, code-path coverage) + H1b (HUMAN) FOLLOW-UP per oracle-approved pattern
