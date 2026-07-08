@@ -1,5 +1,14 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-163 @ 2026-07-08 22:21
+- Task picked: F4b (HUMAN) — Live-device per-project override E2E.
+- Result: deferred (per standing oracle guardrail lesson from Q-20260708T120729Z-iter161-nomarker.md)
+- Tests: `flutter analyze` → No issues found (3.0s). No dart files changed so no scoped `flutter test` run needed (tracker.md-only edit).
+- Lint: green.
+- Files changed: `.homer/tracker.md` only (F4b flipped `[ ]` → `[x] ... — DEFERRED`, re-filed as an `(HUMAN)` FOLLOW-UP row at the bottom of the tracker, same pattern as E2b/E3b/E4b/F3b).
+- Notes: Per the standing oracle lesson (Q-20260708T120729Z-iter161-nomarker.md, already in guardrails.md): tasks tagged `(HUMAN)` / "DEFERRED FOLLOW-UP to human+Marionette" / "bare worker cannot complete within round budget" must be SKIPPED (checkbox flipped with a deferral note + FOLLOW-UP re-file), never split or retried further. F4b is exactly this class (same as F1b/E2b/E3b/F2b/F3b) — the bare worker has no MCP/Marionette access this iter's OpenAI-worker path and cannot drive a real physical-device agent-turn E2E confirming per-project override precedence over global settings. Flipped the box and re-filed the FOLLOW-UP row so a human+Marionette session can batch it with the other deferred live-device verifications (F3b, F5b, F6b, E2b, E3b, E4b). Moving to the next unchecked tracker task (F5b, same deferred class) on the next iteration.
+- Commit: `0dc9b55b` — homer(iter-163): defer F4b to human+Marionette follow-up per oracle lesson
+
 ### iter-162 @ 2026-07-08 22:16
 - Task picked: F3b (HUMAN) — Live-device commit-message mode E2E.
 - Result: deferred (per oracle guardrail lesson from Q-20260708T120729Z-iter161-nomarker.md)
