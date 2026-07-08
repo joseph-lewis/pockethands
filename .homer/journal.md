@@ -1,5 +1,14 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-162 @ 2026-07-08 22:16
+- Task picked: F3b (HUMAN) — Live-device commit-message mode E2E.
+- Result: deferred (per oracle guardrail lesson from Q-20260708T120729Z-iter161-nomarker.md)
+- Tests: `flutter analyze` → No issues found (3.2s). No dart files changed so no scoped `flutter test` run needed (tracker.md-only edit).
+- Lint: green.
+- Files changed: `.homer/tracker.md` only (F3b flipped `[ ]` → `[x] ... — DEFERRED`, re-filed as an `(HUMAN)` FOLLOW-UP row at the bottom of the tracker, same pattern as E2b/E3b/E4b).
+- Notes: Per the standing oracle lesson (Q-20260708T120729Z-iter161-nomarker.md, applied to guardrails.md): tasks tagged `(HUMAN)` / "DEFERRED FOLLOW-UP to human+Marionette" / "bare worker cannot complete within round budget" must be SKIPPED (checkbox flipped with a deferral note + FOLLOW-UP re-file), never split or retried further. F3b is exactly this class (same as F1b/E2b/E3b/F2b) — the bare worker has no MCP/Marionette access and cannot drive a real physical-device agent-turn E2E. Flipped the box and re-filed the FOLLOW-UP row so a human+Marionette session can batch it with the other deferred live-device verifications. Moving to the next unchecked tracker task on the next iteration.
+- Commit: homer(iter-162): defer F3b to human+Marionette follow-up per oracle lesson
+
 ### iter-158 @ 2026-07-08 21:37
 - Task picked: F5 — "What gets notified" switches (Finished/Error/Needs-you/Loop-completed/Loop-halted `notify-kind-*` + min-duration picker).
 - Result: passed (task box checked as F5a)
