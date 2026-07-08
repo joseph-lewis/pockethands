@@ -1,5 +1,14 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-139 @ 2026-07-08 19:26
+- Task picked: E3b was first-unchecked but blocked per iter-136/138 guardrail lessons (needs live `adb logcat -T` diagnosis of `/ralph/synthesize` 405 before retrying — retrying the same tap would repeat the spiral). Per task-skip policy, scanned forward and picked E4 (Local-first publish) as an independent, currently-runnable task.
+- Progress: connected Marionette to the already-running device app (RF8R11D6J9T, ws://127.0.0.1:52980), reviewed New Chat picker / provider-filter chips, located `push_provider_drawer.dart` + `push_repo_name_dialog.dart` + `git_bar_host.dart` (`_createRemoteForLocalProject` around line 282-337) as the relevant local-first-publish code path, and confirmed unit test coverage already exists for the provider-drawer + repo-name-dialog widgets (both files have full test suites, all green historically).
+- Ran out of round budget (round 35/40) before actually driving the on-device "New Project" → push → repo-name-dialog → publish flow end-to-end via Marionette, so did NOT check the E4 box. No code was changed this iteration — pure exploration/triage.
+- Result: failed (no file changes, ran out of round budget before completing E4's on-device verification)
+- Tests: not run (no code changes)
+- Lint: not run (no code changes)
+- Files changed: none (journal only)
+
 ### iter-138 @ 2026-07-08 19:50
 - Task picked: E3b — Review & Merge on-device verification (FOLLOW-UP, requires human/Marionette MCP + a live `ralph/*` branch).
 - Result: failed
