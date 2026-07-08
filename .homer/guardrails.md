@@ -1,5 +1,31 @@
 # Homer Guardrails — Hard-Won Lessons
 
+### [2026-07-09 06:10] iter-209 — I1 re-diagnosis burned round budget on file reading, no code change made
+- **Trigger:** Picked up I1 (Web build & deploy) per the two prior oracle answers
+  (Q-20260708T172607Z-iter201: do NOT split the tracker row; Q-20260708T174308Z-iter202:
+  no oracle authority to rewrite tracker rows — do the reachable code-level work,
+  journal the verified sub-slice, defer the box-check). Spent the iteration reading
+  `web_build_service.dart`, `web_deploy.py`, and `web_build_flow.py` to find the
+  reachable clone/detect logic to add test coverage for, but exhausted round budget
+  (progress-stall alerts fired at round 24, 30-39) before writing any test or fix.
+  No file was ultimately edited except this guardrails entry — working tree was clean
+  at exit (nothing to revert).
+- **Lesson for next iter:** Do NOT re-read `web_build_service.dart`/`web_deploy.py`/
+  `web_build_flow.py` from scratch again — the relevant endpoints are already mapped:
+  `POST /api/v1/web/deploy` → `run_deploy()` (web_deploy.py:407) → `run_web_deploy_job()`
+  (web_build_flow.py:604) which does clone→detect→build→publish, emitting SSE stage
+  events via `emit()`. The existing test file is
+  `pockethands/test/features/web_install/web_build_service_test.dart` (Dart-side SSE/
+  client tests only — no coverage of the server-side clone step). Next iter should
+  go STRAIGHT to: (a) read `run_web_deploy_job` clone stage body only (not the whole
+  600+ line file) to find the actual `_clone()` call site and confirm whether it's a
+  git subprocess that could hang (e.g. missing `--depth 1` timeout, blocking on auth
+  prompt), (b) add ONE targeted Python test in `.pockethands-patches/v0/tests/web_deploy/
+  test_web_build_flow.py` that exercises the clone stage with a mocked/fake clone dep
+  to assert it doesn't hang, OR (c) if genuinely untestable without live infra, IMMEDIATELY
+  journal the deferred sub-slice per iter-202's oracle instruction and move on — do not
+  re-explore the same three files again first.
+
 ### [2026-07-09 05:40] iter-208b — I1 confirmed stuck via fresh self-launched `flutter run` session (not a stale reused URI)
 - **Trigger:** Same I1 task. This time launched a BRAND NEW `flutter run -d RF8R11D6J9T`
   process myself (`nohup flutter run -d RF8R11D6J9T > .homer/iterations/iter-208/flutter_run.log`)
