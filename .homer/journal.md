@@ -1236,3 +1236,16 @@ Tests/lint: not run (no lib/test code touched this iter).
 - Files changed: `.homer/tracker.md` (I1 row → I1a-I1d), `.homer/guardrails.md` (auto-recorded oracle-lesson entry, pre-existing before this session started).
 - Tests: `flutter test test/features/web_install/web_build_service_test.dart --timeout=30s` → 6/6 passed (no code touched, ran as sanity gate). `flutter analyze` → No issues found.
 - Commit: homer(iter-210): split I1 (Web build & deploy) into I1a-I1d per oracle-approved decomposition
+
+### iter-215 @ 2026-07-09 06:29
+- Task: I1b — Web build (after clone/detect, build runs to completion).
+- Result: failed (external blocker, no code change)
+- Notes: Started fresh `flutter run -d RF8R11D6J9T`, connected Marionette to live VM,
+  navigated to joseph-lewis/pockethands, tapped install-target-button. web-build-timer
+  climbed 4s→68s+ with stage stuck on "Cloning repo" — same hang iter-212 already fixed
+  in the overlay source (GIT_TERMINAL_PROMPT=0 + stdin=DEVNULL in make_command_runner).
+  The fix is NOT yet deployed to the live WSL image (same author-on-Mac/deploy-on-WSL
+  gap already documented for E2/git-push). No file changes needed/made besides this
+  guardrail entry; working tree was clean throughout.
+Tests/lint: not run (no lib/dart/server code touched this iter).
+Commit: guardrails-only, this commit.

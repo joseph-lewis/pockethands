@@ -1,5 +1,34 @@
 # Homer Guardrails — Hard-Won Lessons
 
+### [2026-07-09 06:29] iter-215 — I1b re-hang at "Cloning repo" even AFTER iter-212's GIT_TERMINAL_PROMPT fix; fix not yet deployed to live WSL image
+- **Trigger:** Picked up I1b (Web build). Started a fresh `flutter run -d RF8R11D6J9T`,
+  connected Marionette to the live VM URI, navigated Projects → joseph-lewis/pockethands,
+  tapped `install-target-button` to kick a fresh web-deploy SSE run. Watched
+  `web-build-timer` climb 4s→9s→31s→57s→68s+ while the stage list stayed on
+  **"Cloning repo"** (Detecting/Building/Publishing all still pending) — the EXACT
+  same hang signature iter-206/207/208 already root-caused and iter-212 already fixed
+  in the overlay (`.pockethands-patches/v0/openhands/server/routes/apk_build_flow.py`:
+  `make_command_runner._run()` now sets `GIT_TERMINAL_PROMPT=0` + `stdin=DEVNULL`).
+- **Root cause of THIS recurrence:** the iter-212 fix is an overlay source change only.
+  Per the standing deploy-mechanism lesson (search `runbook §2.5` / "v81 deploy WORKED"
+  entries below), overlay edits do **NOT** take effect on the live WSL server until a
+  human rebuilds the docker image and bumps `POCKETHANDS_IMAGE` + restarts
+  `openhands-app`. The live image is still pre-iter-212, so the same clone-hang bug is
+  still live in production — this is expected, not a new bug.
+  Confirmed no working-tree changes were needed/made this iter (git status clean at
+  start and end); the `flutter run` + Marionette session was the only activity.
+- **Lesson for next iter:** Do NOT re-attempt I1b/I1c/I1d live-device verification
+  again until a human has redeployed the WSL image with the iter-212 fix baked in
+  (runbook §2.5: build `pockethands-openhands:<sha>-patches-v82` or similar bumping
+  from the current v80/v81 base, update `openhands-app.env` POCKETHANDS_IMAGE, restart
+  service). This is the SAME "author-on-Mac / deploy-on-WSL" gap already documented for
+  E2 (git push) — same class of blocker, needs the same human action. Until that
+  redeploy happens, I1b/I1c/I1d are all `user_blocking` on the SAME root cause as E2 was
+  before its v81 deploy. Raising a `blocking` question (not `user_blocking`, since the
+  fix is already authored + committed, just needs a deploy) so this is visible without
+  halting the whole loop — but subsequent iters should scan for OTHER independently
+  runnable tracker tasks instead of re-tapping install-target-button a 3rd/4th time.
+
 ### [2026-07-09 06:10] iter-209 — I1 re-diagnosis burned round budget on file reading, no code change made
 - **Trigger:** Picked up I1 (Web build & deploy) per the two prior oracle answers
   (Q-20260708T172607Z-iter201: do NOT split the tracker row; Q-20260708T174308Z-iter202:
