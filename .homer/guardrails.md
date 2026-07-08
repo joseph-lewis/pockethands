@@ -438,3 +438,9 @@ _Auto-recorded by Homer from `Q-20260708T073355Z-iter126-stuck.md` so the next i
 _Auto-recorded by Homer from `Q-20260708T084534Z-iter133-nomarker.md` so the next iter does not re-spiral on this blocker._
 
 Tasks explicitly marked 'requires human/Marionette MCP' or 'requires physical device' are NOT completable by the bare no-MCP worker. Do NOT retry them across iterations — skip-forward: mark `[x] SKIPPED (auto)`, re-file as a `(HUMAN)` FOLLOW-UP row, journal it, and move to the next runnable task. Rewording/splitting does not fix a missing-capability blocker.
+
+### 2026-07-08 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260708T090730Z-iter136-nomarker.md)
+
+_Auto-recorded by Homer from `Q-20260708T090730Z-iter136-nomarker.md` so the next iter does not re-spiral on this blocker._
+
+E2E test-AND-fix tasks (PRD 'How to run each task') must be split across iters: one iter = Arrange+Act+Observe+Report (always ends with `done()`); a SEPARATE iter does the Fix→rebuild→redeploy→re-test. Never attempt observe + full fix cycle in a single iter — that is what causes the 'stopped after max rounds without calling done()' spiral.

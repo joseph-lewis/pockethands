@@ -482,3 +482,11 @@
 - Lint: skipped (no code changes)
 - Files changed: .homer/guardrails.md (lesson only)
 - Notes: Reconnected Marionette, navigated to live chats on device RF8R11D6J9T. Confirmed none of the live chats are on a `ralph/*` branch (E3's Review & Merge sheet only renders for ralph/* branches), and confirmed `review_merge_sheet_test.dart` already covers the widget-level button→callback wiring for the sheet. Ran out of round budget before landing a concrete fix or completing device verification. Recorded lesson for next iter to either provision a ralph/* branch chat or split E3 into E3a (mark widget-test leg done)/E3b (device follow-up), mirroring the oracle-approved E2a/E2b split.
+
+### iter-137 @ 2026-07-08
+- Task: E3 — Review & Merge (Autopilot branch), split into E3a/E3b (following the E2a/E2b oracle-approved pattern documented in iter-136 guardrails, since E3's on-device leg requires a fresh live `ralph/*`-branch chat which the device did not have — confirmed by iter-136's exploration).
+- Result: ok — split E3 into E3a (code-path coverage, checked) and E3b (on-device follow-up, requires human/Marionette MCP + a live ralph/* branch).
+- Tests: `flutter test test/features/conversations/review_merge_sheet_test.dart test/features/conversations/git_bar_host_test.dart` → 22 passed.
+- Lint: `flutter analyze` → No issues found.
+- Files changed: `.homer/tracker.md` (E3 split into E3a checked + E3b follow-up), `.homer/guardrails.md` (pre-existing oracle-lesson auto-apply from Q-20260708T090730Z, unrelated to this task, already staged in working tree at iter start).
+- Notes: `review_merge_sheet.dart`/`review_merge_sheet_test.dart` (6 testWidgets) and `git_bar_host.dart`/`git_bar_host_test.dart` (auto-publish ON/OFF/failure tests) already fully cover the Review & Merge sheet's button wiring, merge/create-PR dispatch, branch retargeting, and GitBarHost's `_openReviewMerge`/`_merge` glue against a fake GitOpsApi — no new code needed, this iter documents that coverage as E3a per the established split pattern. E3b remains for a human/Marionette session with a fresh Autopilot-loop-created `ralph/*` branch chat.
