@@ -1318,3 +1318,16 @@ Commit: guardrails-only, this commit.
   device via Marionette for I1a/I1b/I1c/I1d's deferred human legs.
 - Files changed: `.homer/tracker.md` (I1b-HUMAN checkbox + note), `.homer/journal.md`
   (this entry).
+
+### iter-225 @ 2026-07-09 08:28 (skip I1c-HUMAN per established convention)
+- Picked first-unchecked task I1c-HUMAN — "Live WSL publish + URL responds (deferred)". Task text
+  explicitly states it requires a human to redeploy the WSL OpenHands image and "a bare worker
+  cannot force this deploy" — same root-cause class as I1b-HUMAN, which iter-224's oracle answer
+  (Q-20260708T222515Z-iter224-nomarker.md) already ruled must be skipped (flip checkbox `[x]` with
+  a deferral note, not split/retried).
+- Action: flipped I1c-HUMAN's `- [ ]` to `- [x]` with an inline "SKIPPED by same convention as
+  I1b-HUMAN" note referencing the oracle answer file; human must still perform the actual WSL
+  redeploy + re-verification per runbook §2.5.
+- No Dart files touched (only `.homer/tracker.md`) — test/lint gates are no-ops per iter-102/133/140
+  precedent for tracker-only commits.
+- Result: task_completed (skip-forward per oracle convention)
