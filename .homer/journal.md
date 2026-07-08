@@ -427,3 +427,8 @@
 - Files changed: .homer/guardrails.md (lesson only, committed separately at iter start for a carried-over prior lesson; this iter's own lesson appended in the same file)
 - Guardrail lesson added: see "iter-124 — E2's sandbox container (aa732e18…) is GONE" entry in guardrails.md — next iter must verify container existence FIRST and budget re-establishing mid-state early, not late.
 - Also committed at start of iter: carried-over uncommitted guardrails.md edit from a prior iteration (stashed/popped/committed cleanly, verified working tree was clean before proceeding).
+
+### iter-125 @ 2026-07-08 17:30
+- Task picked: E2 — Git Push (tracker line 29)
+- Result: failed
+- Notes: Reused already-running flutter app (no relaunch needed), reconnected Marionette, tapped push, confirmed via adb logcat the same "no git repository yet" failure as iter-118/120. Read app_server/app.py's real resolver code path (_ph_git_find_container / _ph_git_work_dir_resolver) — found it uses dockerpy's exec_run from INSIDE the openhands-app container's own docker client, not a host-shell docker exec like iter-118's manual probe used. This is a different execution context that could plausibly fail silently (container name match / docker socket access) even though the host-shell probe succeeded. Did not attempt a live fix — round budget exhausted during investigation. Recorded a concrete next-iter diagnostic action (exec into openhands-app container itself, not the sandbox, and test its own docker client) in guardrails.md. No code changed; working tree was clean before and after (only .homer/guardrails.md and .homer/journal.md touched, no tracker box checked).
