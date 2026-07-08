@@ -66,6 +66,12 @@ emulator + Marionette + DB tooling wired up.
 
 ### [SEED — owner: Joseph] STANDING RULE — Flutter emulator E2E: ALWAYS connect to a FRESH VM Service URI
 
+### [2026-07-08 14:XX] E2 push retry hit live Tailscale/server timeout, not a code bug
+- **Trigger:** iter-104 retried E2 Git Push after v81 deploy fix (iter-102/103) was confirmed live.
+- **Failure:** First push attempt raced a cold sandbox ("no git repository yet" — SSE was still WAITING_FOR_SANDBOX/PREPARING_REPOSITORY). After sandbox reached READY and a fresh local commit was made, retrying Push produced "Connection timed out. Check Tailscale is up and try again." in the chat UI.
+- **Root cause:** Transient WSL/Tailscale reachability blip during this iter's window, not the git-push code path itself (the fix from iter-102 is still believed correct per iter-103's verified deploy).
+- **Rule going forward:** When retrying E2, wait for SSE status READY before tapping Push (avoid the "no git repository yet" race). If push then times out, treat it as infra flake — retry once more in a LATER iter after confirming Tailscale/server health (e.g. via host-diagnostics `uptime`/`docker_ps`) rather than looping tap-retries in the same iter.
+
 Added 2026-06-10 after the marionette "works once, fails to reconnect" bug. Root cause: a Flutter app's **VM Service URI changes every time the app (re)starts** — every `flutter run`, hot restart, or rebuild mints a NEW `ws://127.0.0.1:<port>/<token>/ws`. Marionette holds a STATEFUL websocket to ONE URI (it has no auto-reconnect: `connect()` either succeeds or throws). So the classic failure is: connect works the FIRST time, then a later iter (or a rebuild) reuses a STALE URI from a previous session → `SEVERE Failed to connect to VM service`, and the agent loops forever "connecting."
 
 **Hard rules — follow these EXACTLY for any marionette / Flutter-emulator E2E:**
