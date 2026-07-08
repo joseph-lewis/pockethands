@@ -1,5 +1,11 @@
 # Homer Guardrails — Hard-Won Lessons
 
+## 2026-07-08 iter-149 — F1b blocked by the same pre-existing not_a_repo bug (no new fix attempted, round budget exhausted)
+- **Trigger:** F1b (on-device auto-push E2E). Live `flutter run` session from iter-147/148 was still up (VM service :54442); reconnected Marionette successfully, tapped `chat-git-bar-push` on conv `7ed2210c73ce4e7eb74328ddbe1c2c3e`.
+- **Result:** `adb logcat` showed `[GitBarHost] push FAILED conv=7ed2210c73ce4e7eb74328ddbe1c2c3e: This conversation has no git repository yet.` — the SAME systemic `not_a_repo` bug extensively diagnosed on conv `aa732e18…` across iters 114/118/124/130/142 (see those entries above). This is not autopush-specific; it's the server-side git-resolver bug blocking E2/E4/F1b alike.
+- **Why no fix landed this iter:** Prior iters' diagnosis (iter-118/142) points at `_ph_git_find_container`/`_ph_git_work_dir_resolver` in `.pockethands-patches/v0/openhands/app_server/app.py` possibly failing container resolution from inside `openhands-app`'s own docker client context (untested — iter-118's "concrete next-iter action" to exec into `openhands-app` and test its OWN docker client was never completed). Attempting a blind server-side patch without that diagnostic step first risks a wrong fix; round budget ran out before the diagnostic could be run safely.
+- **Rule going forward:** Before any further F1b/E2/E4 attempts, complete iter-118's outstanding diagnostic FIRST: from inside the `openhands-app` container itself, call `docker.from_env().containers.get('oh-agent-server-<convid>').exec_run(...)` (the actual code path `_ph_git_find_container` uses) and compare to the host-shell `docker exec` result that already succeeds. If they diverge, that's the bug — fix the app-server's docker client access, not the resolver logic (already proven correct). Do NOT re-tap Push again without doing this — it will reproduce identically every time.
+
 ## 2026-07-08 iter-146 — F1 auto-push E2E: sent prompt but ran out of rounds before verifying commit
 - **Trigger:** Continuing F1 (tracker line 34) from iter-145. A live `flutter run` debug
   session was already up on device `RF8R11D6J9T` (log:

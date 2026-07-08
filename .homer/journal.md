@@ -639,3 +639,8 @@ guardrail note pointing the next iter at this state.
 - Lint: `cd pockethands && flutter analyze` → No issues found
 - Files changed: `.homer/tracker.md` (split F1 into F1a checked / F1b unchecked FOLLOW-UP), `.homer/guardrails.md` (oracle lesson, already committed prior iter)
 - Notes: Per oracle answer for Q-20260708T103007Z (runner has no MCP access, cannot complete on-device Marionette drive), split F1 into F1a (code-path coverage via existing `notify_settings_screen_test.dart` + server-side `test_sandbox_push.py`, both already passing/green — no new code needed, just verified and checked the box) and F1b (on-device E2E, requires human/Marionette MCP, left unchecked FOLLOW-UP). F1b deferred — on-device Marionette E2E requires MCP access the OpenAI runner does not have; needs human verification in morning review.
+
+### iter-149 @ 2026-07-08
+- Task: F1b — Auto-push on-device E2E verification (FOLLOW-UP, requires human/Marionette MCP)
+- Result: failed
+- Notes: Reconnected Marionette to already-running flutter session (VM :54442), tapped chat-git-bar-push on conv 7ed2210c73ce4e7eb74328ddbe1c2c3e. Reproduced the same pre-existing not_a_repo server bug documented across iters 114/118/124/130/142 on a different conv. No code fix attempted this iter (outstanding diagnostic from iter-118 re: openhands-app's own docker client context was not completed within round budget). Guardrail lesson added pointing next iter at the exact unfinished diagnostic step. No files changed; working tree clean, nothing to revert.
