@@ -655,3 +655,7 @@ _Auto-recorded by Homer from `Q-20260708T155338Z-iter192-nomarker.md` so the nex
 _Auto-recorded by Homer from `Q-20260708T174308Z-iter202-i1-split-authority.md` so the next iter does not re-spiral on this blocker._
 
 The Oracle does NOT have tracker-row-rewrite authority. Unlike config.json (which has an explicit Oracle-only patch channel), the tracker hard rule permits only `[ ]`→`[x]` flips with no carve-out. For bundled live-E2E tasks that a bare worker cannot finish (no live Marionette/device session), do the reachable code-level work + tests, journal the verified sub-slice, and DEFER the box-check — never split or rewrite the row.
+
+### [2026-07-09 04:20] iter-204 — I1 alias-normalization patch reverted because full configured test gate is red on pre-existing golden failures
+- **Trigger:** A narrow `WebDeployStage.normalize` + unit test patch passed targeted `web_build_service_test.dart` and `flutter analyze`, but configured `cd pockethands && flutter test --timeout=30s` failed in unrelated settings-hub golden tests and generated failure PNGs.
+- **Lesson:** For I1, do not commit even narrow WebInstall fixes unless the configured full test gate is green or the oracle/user explicitly authorizes a scoped-gate exception for known pre-existing golden failures.
