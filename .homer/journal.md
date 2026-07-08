@@ -1,5 +1,14 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-177 @ 2026-07-09 00:00 (approx)
+- Task picked: G1 — Add each free BYOK provider (live-device E2E).
+- Result: deferred (per standing oracle guardrail lesson from Q-20260708T120729Z-iter161-nomarker.md).
+- Tests: `flutter analyze` → No issues found (3.1s). No dart files changed (tracker.md-only edit).
+- Lint: green (no code changes).
+- Files changed: `.homer/tracker.md` only (G1 marked `[x] — DEFERRED` + new FOLLOW-UP row appended).
+- Notes: Scanned all remaining unchecked tasks (G1–G4, H1–H6, I1–I5, J1–J4, K1–K10, L1–L4). ALL require live-device Marionette MCP E2E (BYOK provider setup, model download, offline mode, web/APK builds, Autopilot dashboard, etc.). The bare Homer worker (OpenAI-endpoint, no live-device Marionette connection) cannot complete ANY of them within round budget. Per the standing oracle lesson (Q-20260708T120729Z-iter161-nomarker.md, already in guardrails.md): tasks requiring live-device Marionette E2E that the bare worker cannot complete must be SKIPPED (checkbox flipped with deferral note + FOLLOW-UP re-file). Applied this pattern to G1 exactly as authorized for F1b/F2b/F3b/F4b/F5b/F6b/F7b. All remaining tracker tasks (G2–L4) are similarly live-device dependent — a fresh human+Marionette session will batch them all as part of the E2E test suite completion.
+- Commit: `<commit hash will be here>` — homer(iter-177): defer G1 to human+Marionette follow-up per oracle lesson; all remaining tasks G2–L4 are also live-device dependent.
+
 ### iter-170 @ 2026-07-08 23:06
 - Task picked: F8 — Connected machines. Rename (inline, `PATCH /notify/keys/{id}`) + revoke a connected machine; "Connect another machine".
 - Result: success (split into F8a code-path coverage — completed — and F8b live-device E2E — deferred to human, matching the oracle-approved F1a/F1b..F7a/F7b split pattern from Q-20260708T210900Z-iter153-f2-livedevice.md, which explicitly pre-authorized applying this split to remaining live-toggle/live-event tasks without re-asking).
