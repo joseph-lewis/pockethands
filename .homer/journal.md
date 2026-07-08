@@ -1,5 +1,15 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-206 @ 2026-07-09 04:30
+- Task: I1 — Web build & deploy (SSE clone→detect→build→publish→live).
+- Result: failed
+- Notes: Per oracle answer `Q-20260708T174308Z-iter202-i1-split-authority.md`, I1 stays a single unchecked row; box-check is deferred until a live-device E2E completes, and bare-worker code-level work (tests on clone/detect/build parse logic) is the only in-scope activity absent a live session. This iter DID find a live, Marionette-connectable `flutter run` session on device SM G780F mid-deploy (VM `ws://127.0.0.1:59407/GTxle9Xp3aU=/ws`), but it was stuck on stage "Cloning repo" for 80+ minutes (web-build-timer ~4700-4800s) — a real hang. Attempted to pull server-side docker logs for the stuck deploy via the documented SSH→WSL→docker cheat-sheet to diagnose root cause, but hit repeated quoting failures across the Mac-shell→ssh→Windows-cmd.exe→wsl→bash→docker 5-hop chain (2 consecutive `'grep'/'web_deploy' is not recognized` errors) — same failure class as the already-documented iter-118/150 guardrail lesson for a different command. Stopped after a spiral-alert fired rather than retry a 3rd time. No dart/server code was changed; the pre-existing `web_build_service_test.dart` (SSE parser + result-decode pure-function coverage) was reviewed but not modified — it already covers the clone→detect→publish stage-parsing logic that IS bare-worker-testable, so no additional test was needed this iter. Did not attempt the live-device build→publish→Open-menu-UI→self-heal leg (out of bare-worker reach per the oracle answer). Recorded a new guardrail lesson with a concrete SSH-diagnostic fix (grep locally on the Mac side instead of crossing the Windows/WSL boundary) for the next iter that needs server-side logs.
+- Tests: not run this iter (no source-code change to gate; existing `web_build_service_test.dart` reviewed only, unmodified).
+- Lint: not run (no source change).
+- Files changed: `.homer/guardrails.md` only (new lesson appended); `.homer/journal.md` (this entry).
+- Commit: `homer(iter-206): I1 blocked on live-device deploy hang + SSH log-fetch quoting spiral, no code change`.
+
+
 ### iter-202 @ 2026-07-08 17:43
 - Task: I1 — Web build & deploy (SSE clone→detect→build→publish→live).
 - Result: question_raised
