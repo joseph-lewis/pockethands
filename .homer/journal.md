@@ -432,3 +432,12 @@
 - Task picked: E2 — Git Push (tracker line 29)
 - Result: failed
 - Notes: Reused already-running flutter app (no relaunch needed), reconnected Marionette, tapped push, confirmed via adb logcat the same "no git repository yet" failure as iter-118/120. Read app_server/app.py's real resolver code path (_ph_git_find_container / _ph_git_work_dir_resolver) — found it uses dockerpy's exec_run from INSIDE the openhands-app container's own docker client, not a host-shell docker exec like iter-118's manual probe used. This is a different execution context that could plausibly fail silently (container name match / docker socket access) even though the host-shell probe succeeded. Did not attempt a live fix — round budget exhausted during investigation. Recorded a concrete next-iter diagnostic action (exec into openhands-app container itself, not the sandbox, and test its own docker client) in guardrails.md. No code changed; working tree was clean before and after (only .homer/guardrails.md and .homer/journal.md touched, no tracker box checked).
+
+### iter-126 @ 2026-07-08 17:31
+- Task picked: E2 — Git Push (continuing multi-iter diagnostic, no code fix attempted)
+- Result: failed
+- Tests: skipped (no code changes)
+- Lint: skipped (no code changes)
+- Files changed: .homer bookkeeping only
+- Commit: none
+- Notes: Confirmed openhands-app container's own docker client CAN see docker.sock and resolve oh-agent-server-<cid> container (rules out socket-wiring hypothesis from iter-125). Got stuck on multi-layer ssh->wsl->bash->docker-exec quoting trying to run the actual exec_run probe; staged a probe script + started scp transfer but ran low on round budget. No working-tree changes to revert (git status was clean). See guardrails.md for full narrowing + next-iter action (scp probe script first, then docker cp + exec inside openhands-app).
