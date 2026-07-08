@@ -317,3 +317,10 @@
 - Remaining ambiguity: what the work_dir_resolver should return given sandbox working copies live in per-sandbox docker volumes (`openhands-workspace-<id>`) not host paths visible to the API-server container. Wrote Q-20260708T125500Z.md (severity: blocking, supersedes Q-20260708T024000Z.md) with 3 options; default guess = docker-exec GitRunner.
 - No code changes committed this iter (guardrails lesson + question only).
 - Result: question_raised
+
+## iter-102 — 2026-07-08 13:35
+- Task: E2 — Git Push (continued; fix authored per oracle answer)
+- Result: progress_committed (box NOT checked — needs WSL redeploy + device verification)
+- Files changed: .pockethands-patches/v0/openhands/server/routes/git_ops.py (git_runner_factory + work_dir_is_in_sandbox seams, lazy default factory preserves test monkeypatch), .pockethands-patches/v0/openhands/app_server/app.py (configure_git_ops wiring: docker-exec runner, conversation→container resolver w/ per-user ownership check)
+- Gates: pytest tests/git_ops → passed; python ast syntax OK on both files. flutter analyze/test skipped — zero Dart changes this iter.
+- Notes: Prime takeover mid-iter broke the stall; wiring follows the apk_build seam precedent. Next iter must deploy (runbook §2.5) then verify a real push from device before checking E2.
