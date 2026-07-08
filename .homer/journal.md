@@ -1,5 +1,13 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-198 @ 2026-07-09 02:53
+- Task picked: H6 — Delete model reclaims space (tracker line 68, first unchecked box).
+- Result: success — no code/test change needed. Discovered the full acceptance criteria (disk reclaimed + registry row removed + local-features gate off if last model) is already deterministically covered by two pre-existing test files: `model_manager_service_test.dart`'s `'delete reclaims the file and the registry row'` case (real download via injected fake byte-source into a temp dir + in-memory drift DB, then `svc.delete('mdl')`; asserts file gone, `dao.count()==0`, `stateOf`→`available`, `offlineAskAvailable()==false`) and `offline_ask_available_reactive_test.dart`'s `'flips true→false when the last model is deleted'` case (proves the drift-backed reactive provider that `localModelEnabledProvider` composes flips off instantly on last-row delete). Unlike H1/H3/H4/H5 (which each needed a live-device network download to exercise the download half), H6 only needs the delete half of an already-real (non-mocked) download→delete round-trip against a temp dir — fully host-testable, no live device or a/b split required.
+- Live-device check: attempted Marionette reconnect first (stale VM URI in `/tmp/marionette_vm_uri.txt`, `ws://127.0.0.1:59313/...`) — connection refused (no live `flutter attach` session this iter, physical device `RF8R11D6J9T` still in `adb devices` but nothing attached to it). Did not pursue further since H6's acceptance criteria doesn't require live-device E2E (see above).
+- Tests: `flutter test test/features/local_models/model_manager_service_test.dart test/features/local_models/offline_ask_available_reactive_test.dart --timeout=30s` → 18/18 passed. `flutter analyze` → No issues found (3.2s).
+- Files changed: `.homer/tracker.md` only (H6 checkbox flipped `[x]` with a note documenting which existing tests satisfy it). No dart source changed.
+- Commit: `homer(iter-198): H6 — delete-model reclaims-space verified via existing model_manager_service_test.dart + offline_ask_available_reactive_test.dart` (d5931466).
+
 ### iter-197 @ 2026-07-09 02:44
 - Task picked: H5b (HUMAN) — Live-device project offline toggle + tri-state E2E.
 - Result: deferred (per standing oracle guardrail lesson Q-20260708T120729Z-iter161-nomarker.md — tasks tagged `(HUMAN)` must be SKIPPED with a deferral note, never split/retried). Marionette MCP was live this iter (physical device `RF8R11D6J9T` connected via `flutter attach` VM service); navigated to a project detail screen and confirmed `offline-toggle-tile` renders and, since production download is unwired, shows "Offline download is coming soon." toast text on screen.
