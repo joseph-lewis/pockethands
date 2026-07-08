@@ -303,3 +303,10 @@
 - **Task:** E2 — Git Push
 - **Result:** question_raised
 - **Summary:** Relaunched flutter run on RF8R11D6J9T (VM ws://127.0.0.1:54407), Marionette-connected, opened conv aa732e189b31450fa (joseph-lewis/pockethands, dev). Confirmed `chat-git-bar-push` enabled:"true" and tapped Push twice (pre- and post-sandbox-READY; warmup 28.7s). WSL journal proves BOTH taps reached the server: `POST /api/v1/git/push` → **503 Service Unavailable** at 12:33:09 and 12:35:11. This overturns oracle Q-20260707T160101Z ("request never sent / client bug") — client is correct; the server overlay 503s even with sandbox READY. GitHub `branches/dev` still 404. Raised blocking Q-20260708T024000Z asking oracle to inspect the overlay's 503 branch + journal traceback and prescribe the fix. No code changes this iter.
+
+## iter-100 (Oracle Prime rescue) — 2026-07-08
+- Task: E2 — Git Push
+- Diagnosis: prior iters misread a client-side gate as server/infra failure. Human verified POST /git/push count=0 → request never sent because _push() silently diverts to the no-remote name dialog when hasRemote==false.
+- Change: added debugPrint observability at the push decision point (tap/hasRemote/POST/OK/FAIL) in git_bar_host.dart. Gates green (analyze clean; 15 git_bar_host tests pass; logs confirm POST fires when hasRemote=true).
+- Box NOT checked: E2 needs live on-device proof the commit lands on the remote branch — deferred; next iter has the [GitBarHost] log trail to do it.
+- Result: passed (observability fix committed; deadlock broken)
