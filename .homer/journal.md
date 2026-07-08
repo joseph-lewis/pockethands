@@ -923,3 +923,33 @@ guardrail note pointing the next iter at this state.
   unchecked. Recorded detailed lesson in guardrails.md for the next iter to
   avoid repeating the PATH/VM-reattach round burn.
 - Commit: homer(iter-172): guardrail lesson only — F8b live-device E2E incomplete, no code change
+
+### iter-180 @ 2026-07-09 00:25
+- Task: G4 — Autopilot role models (worker/oracle/prime) (tracker line 56).
+- Result: ok
+- Tests: `cd pockethands && flutter test test/features/settings/llm_profiles/default_ralph_runner_profile_tile_test.dart --timeout=30s`
+  → 14/14 passed (T-D1..T-D4 worker tile, T8-O1..T8-O4 oracle tile, T8-P1..T8-P5
+  oracle-prime tile — covers per-role model selection persistence, "Use my
+  active profile"/"Same as worker"/"Same as Oracle" default semantics, and
+  independent per-role writes to `default_ralph_runner_profile` /
+  `default_ralph_oracle_profile` / `default_ralph_oracle_prime_profile`).
+- Lint: `cd pockethands && flutter analyze lib/features/settings/llm_profiles/` → No issues found.
+- Files changed: `.homer/tracker.md` (G4 → G4a checked + G4b (HUMAN) FOLLOW-UP
+  row added), `.homer/journal.md` (this entry).
+- Notes: Applied the oracle-approved a/b split pattern (Q-20260708T210900Z-
+  iter153-f2-livedevice.md, which explicitly authorizes applying this split to
+  the whole F/G class of "live toggle/config + live-run behavior" tasks
+  WITHOUT re-asking) to G4. G4a covers the code-path: role-cascade tiles
+  (Worker/Oracle/Oracle-Prime) persist BYOK model selections and cascade
+  fallback semantics correctly per the existing 14-case widget test suite —
+  all green. G4b (live Autopilot-run consumption of the assigned models +
+  fallback engagement) is deferred as a human+Marionette FOLLOW-UP, consistent
+  with F1b/F2b/E2b/E3b/G1-G3's `*b` rows, since verifying "used by an
+  Autopilot run" requires kicking off a real Ralph loop iteration on-device
+  and inspecting server-side logs — not completable within a bare-worker
+  round budget. Also spent early rounds on Marionette-connect exploration
+  (VM service reconnection dance across flutter-run process restarts) before
+  recognizing this is the SAME live-device-E2E class already covered by
+  precedent and pivoting to the a/b split instead of repeating the
+  round-budget-exhausting device-drive attempt from iter-172.
+- Result: ok
