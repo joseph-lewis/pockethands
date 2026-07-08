@@ -1,5 +1,11 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-207 @ 2026-07-09 04:46
+- Task: I1 — Web build & deploy (SSE clone→detect→build→publish→live).
+- Result: failed
+- Notes: Same blocked class as iter-201/206. Tried reconnecting to last-seen Marionette VM URI from prior agent.log — connection refused, no live flutter run/attach session currently up on this Mac (adb shows device attached but no dart VM service listening). Explored web_install feature code + existing test coverage for a code-only sub-slice but did not land an edit within round budget. No code changed; working tree clean at exit. Added guardrail lesson recommending next iter skip I1 immediately (task-skip policy) given 3 consecutive burned iters, rather than re-attempting live-device discovery.
+- Commit: (none — no code change, guardrails.md lesson only, per failure path)
+
 ### iter-206 @ 2026-07-09 04:30
 - Task: I1 — Web build & deploy (SSE clone→detect→build→publish→live).
 - Result: failed
