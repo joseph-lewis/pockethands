@@ -12,6 +12,9 @@ import 'package:pockethands/features/web_install/web_build_service.dart';
 Stream<List<int>> _bytes(String s) =>
     Stream<List<int>>.value(utf8.encode(s));
 
+Stream<List<int>> _chunkedBytes(List<String> chunks) =>
+    Stream<List<int>>.fromIterable(chunks.map(utf8.encode));
+
 void main() {
   group('WebBuildService.parseSse', () {
     test('parses stage frames then a terminal ready event', () async {
@@ -38,6 +41,20 @@ void main() {
       expect(events, hasLength(2));
       expect(events[0].isHeartbeat, isTrue);
       expect(events[1].isError, isTrue);
+    });
+
+    test('parses frames split across byte chunks and flushes final tail',
+        () async {
+      final events = await WebBuildService.parseSse(_chunkedBytes(<String>[
+        'event: detect',
+        'ing\ndata: {"stage":"detect',
+        'ing","status":"detecting"}\n\nevent: publishing\n',
+        'data: {"stage":"publishing","status":"publishing"}',
+      ])).toList();
+
+      expect(events, hasLength(2));
+      expect(events.first.stage, WebDeployStage.detecting);
+      expect(events.last.stage, WebDeployStage.publishing);
     });
   });
 
