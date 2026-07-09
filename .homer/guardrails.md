@@ -1064,3 +1064,9 @@ Widget tests that pump `InstallAppBarAction` MUST override the full transitive p
 - If you (a future worker) reach this line and it is somehow unchecked again:
   re-mark it `[x]` HUMAN-deferred and move to the next unchecked task; do not
   attempt `flutter run` + Marionette crash-forcing unattended.
+
+### [2026-07-09 23:47] iter-516 LESSON (Prime rescue) — J3 is a CODE-PATH-VERIFY task, NOT a live-device task; the seam is already GREEN — don't circle it
+- **The stall:** worker read continue_in_gocode.dart / resume_seed.dart / resume_summarizer.dart / external_ide_chat_screen.dart for 4+ rounds changing zero files, hunting for a "conversation not found / seed / summarizer bug" that DOESN'T EXIST.
+- **The reality:** J3's entire flow is already covered by GREEN tests. `export PATH="$HOME/development/flutter/bin:$PATH" && cd pockethands && flutter test test/features/ide_chats/ --timeout=30s` → **70 tests pass**, and `flutter analyze lib/features/ide_chats/` → clean. The tests cover viewer render, Continue-in-GoCode repo auto-resolve + picker fallback, resume seed (buildResumeContext/buildIdeSeedMessage), sandbox warmup, offline→local-chat routing, and the offline summarizer degrade paths. There is no bug to fix.
+- **The fix that broke the logjam:** J3, like J1 (iter-512), is a **code-path verification** box — the acceptance criteria are satisfied by the existing GREEN test suite + clean analyze. Check the box with a detailed CODE-PATH-DONE note citing the specific test files, commit. Do NOT reach for a live `flutter run`/Marionette session for J3 (the live-device leg is the SEPARATE I4 FOLLOW-UP at tracker line 86, which is a distinct task).
+- **General rule for J-series (J3, J4, K1…):** before hunting a phantom bug, RUN the scoped test dir + analyze FIRST. If both are GREEN, the "Fix any bug" clause is vacuously satisfied — check the box with an evidence note. Only dig into code if a test is actually RED.
