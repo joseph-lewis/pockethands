@@ -1222,3 +1222,8 @@ Widget tests that pump `InstallAppBarAction` MUST override the full transitive p
 - The composer send control with key `composer-send-button` is currently an `InkResponse`, not an `IconButton`; tests must inspect `tester.widget<InkResponse>(...).onTap`, not `IconButton.onPressed`.
 - Fixed `test/clipboard_paste_composer_test.dart` at the three send-button assertions; scoped test `flutter test test/clipboard_paste_composer_test.dart --timeout=30s` is **7/7 GREEN** and full `flutter analyze` is green.
 - Continue L3 one failing file at a time; do **not** check L3 until a fresh full `flutter test` passes.
+
+### [2026-07-10] iter-542 LESSON — L3 full suite still has dozens of independent failures
+- **Trigger:** `cd pockethands && flutter test` after a targeted ProjectDetailScreen fix still ended `+2990 ~1 -47`.
+- **Lesson:** Do not treat L3 as a single-test fix; full-suite failures include chat_screen, apk_crash_dialog, synced IDE chats, and many more.
+- **Next:** Start by triaging the first failure from `.homer/iterations/iter-542/flutter_test_final.log`, then rerun full suite only after targeted files pass.

@@ -1984,3 +1984,8 @@ Gates: flutter test (5 ralph screen suites) --timeout=30s EXIT 0 (61 passed, 0 n
 - Result: success_slice
 - Changes: Updated `clipboard_paste_composer_test.dart` send-button assertions from `IconButton.onPressed` to `InkResponse.onTap`, matching the current Composer widget implementation.
 - Gates: `flutter test test/clipboard_paste_composer_test.dart --timeout=30s` passed 7/7; `flutter analyze` passed with no issues.
+
+## Iteration 542 — L3 full-app regression gate
+- Task: **L3 — Full-app regression gate.** After all fixes: `flutter test` (283+ tests) and `flutter analyze` both fully green.
+- Result: failed
+- Notes: Ran the full Flutter test suite. A targeted attempt to isolate ProjectDetailScreen synced IDE provider state reduced some local failures, but the full suite still failed with `+2990 ~1 -47` across multiple independent areas (first listed failures: `chat_screen_test.dart`, `apk_crash_dialog_test.dart`, `project_detail_screen_test.dart`). Reverted all code/test edits per guardrail failure path; raw logs are in `.homer/iterations/iter-542/flutter_test_final.log`.
