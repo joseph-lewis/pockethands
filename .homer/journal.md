@@ -1394,3 +1394,11 @@ Commit: guardrails-only, this commit.
   → 3/3 passed. `flutter analyze lib/features/web_install/web_build_sheet.dart
   test/features/web_install/web_build_sheet_test.dart` → No issues found.
 - Commit: homer(iter-247): BUGA-2 — deploy sheet stall detection + Cancel button
+
+### iter-249 — 2026-07-09
+- Task: BUGA-3 — In-progress deploy is OBVIOUS + instant re-show from the app bar.
+- Implemented `_BackgroundDeployIndicator` in `pockethands/lib/features/apk_install/install_app_bar_action.dart`: `InstallAppBarAction.build()` now watches `runningBackgroundJobsForRepoProvider` FIRST; if a `web_deploy` job is `status='running'` for this repo, it renders an unmissable animated spinner + badge + "Deploying…" (key `web-background-deploy-indicator`) instead of the normal Install/Open buttons. Tapping it reopens `WebBuildSheet.show(..., resumeDeployId: job.jobId)` to resume watching the SAME running deploy. When the job leaves the running set (completed), it falls through to the existing Install/Open logic driven by drift-persisted install state.
+- New test: `test/features/apk_install/install_app_bar_action_background_job_test.dart` (passes) verifies the indicator supersedes the normal buttons while a background job is running.
+- Tests: `flutter analyze lib/features/apk_install/install_app_bar_action.dart` clean; `flutter test test/features/apk_install/install_app_bar_action_test.dart test/features/apk_install/install_app_bar_action_background_job_test.dart test/install_deploy_appbar/background_job_indicator_test.dart --timeout=30s` all green. Confirmed (via stash probe) the 5 pre-existing failures in `test/features/web_install/install_multi_target_persistent_test.dart` are unrelated/pre-existing, not caused by this change.
+- Note: this iteration required an Oracle Prime takeover (round 27) to unstick worker exploration; Prime implemented the core widget + reopening logic and diagnosed the pre-existing web_install test reds, then handed back for gates/commit.
+- Result: success — box checked, committed.

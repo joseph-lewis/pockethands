@@ -22,6 +22,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/cache/app_database.dart' show BackgroundJob;
+import '../../core/cache/cache_scope.dart' show activeAccountIdProvider;
+import '../web_install/background_jobs_provider.dart';
 import '../web_install/web_build_service.dart';
 import '../web_install/web_build_sheet.dart';
 import '../web_install/web_detect_service.dart';
@@ -74,6 +77,27 @@ class InstallAppBarAction extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // BUGA-3 — an UNMISSABLE in-progress affordance when a deploy for this repo
+    // is running in the BACKGROUND (i.e. the sheet was dismissed). Driven by the
+    // persistent `runningBackgroundJobsForRepoProvider` (not the in-session
+    // `webInstallBuildingProvider`, which resets when the sheet is dismissed), so
+    // the app-bar shows the running deploy from anywhere in the project. Tapping
+    // it INSTANTLY re-opens the sheet with the job's `resumeDeployId`.
+    final accountId = ref.watch(activeAccountIdProvider);
+    if (accountId != null) {
+      final runningJobs = ref
+          .watch(runningBackgroundJobsForRepoProvider(
+            (accountId: accountId, repoFullName: fullName),
+          ))
+          .maybeWhen(data: (jobs) => jobs, orElse: () => const <BackgroundJob>[]);
+      final webJob = runningJobs.where((j) => j.kind == 'web_deploy').isNotEmpty
+          ? runningJobs.firstWhere((j) => j.kind == 'web_deploy')
+          : null;
+      if (webJob != null) {
+        return _BackgroundDeployIndicator(action: this, job: webJob);
+      }
+    }
+
     final apk = ref.watch(apkDetectProvider(_query)).maybeWhen(
           data: (d) => d,
           orElse: () => null,
@@ -610,6 +634,67 @@ class _WebBuildingButton extends StatelessWidget {
         child: CircularProgressIndicator(strokeWidth: 2),
       ),
       label: const Text('Building…'),
+    );
+  }
+}
+
+/// BUGA-3 — the UNMISSABLE in-progress affordance shown in the app bar whenever a
+/// web deploy for this repo is running in the BACKGROUND (the sheet was dismissed
+/// via BUGA-1's dismiss-to-background). Unlike [_WebBuildingButton] (in-session
+/// only), this is driven by the persistent `runningBackgroundJobsForRepoProvider`
+/// so it stays visible from anywhere in the project until the job completes.
+/// Tapping it INSTANTLY re-opens the deploy sheet with the job's `resumeDeployId`
+/// so the user watches the SAME running deploy — no new deploy is kicked off.
+class _BackgroundDeployIndicator extends ConsumerWidget {
+  const _BackgroundDeployIndicator({required this.action, required this.job});
+
+  final InstallAppBarAction action;
+  final BackgroundJob job;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    return TextButton.icon(
+      key: const ValueKey('web-background-deploy-indicator'),
+      onPressed: () => _reopen(context, ref),
+      // A badged, animated spinner — deliberately loud so the running deploy is
+      // impossible to miss from the app bar.
+      icon: SizedBox(
+        width: 18,
+        height: 18,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            CircularProgressIndicator(
+              strokeWidth: 2,
+              color: scheme.primary,
+            ),
+            Container(
+              key: const ValueKey('web-background-deploy-badge'),
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: scheme.primary,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ],
+        ),
+      ),
+      label: const Text('Deploying…'),
+    );
+  }
+
+  Future<void> _reopen(BuildContext context, WidgetRef ref) async {
+    // Re-show the SAME running deploy by threading the job id as resumeDeployId
+    // (already wired in web_build_sheet.dart / BackgroundJobIndicator).
+    await WebBuildSheet.show(
+      context,
+      repo: job.repoFullName,
+      gitProvider: job.gitProvider,
+      ref: job.ref,
+      moduleDir: job.moduleDir,
+      resumeDeployId: job.jobId,
     );
   }
 }
