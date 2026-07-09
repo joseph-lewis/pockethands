@@ -1414,3 +1414,27 @@ Commit: guardrails-only, this commit.
 ### [iter-252] I1d-1 — Open menu deploy metadata
 - **Result:** question_raised
 - **Notes:** Investigated I1d-1 (Open menu URL/deployed-at/expires-in). No live device available (Marionette connection refused, no running `flutter run` session). Existing widget test `web_open_metadata_test.dart` should verify this in-code, but 2 of its tests are pre-existing failures: cannot find `web-open-menu` key, meaning `InstallAppBarAction` collapses to hidden/install state instead of open state in the test harness. Suspected cause: `pumpBar()` doesn't override `detectCacheStoreProvider`/`serverConfigProvider` which `apkDetectProvider`/`webDetectProvider` depend on, so those FutureProviders may never resolve to data in the test sandbox. Did not have round budget left to confirm root cause with a debug override + rerun. Raised `Q-<ts>-iter252-i1d1-test-failure.md` (severity: blocking) proposing to split off a test-fix subtask before re-attempting I1d-1, per prior guardrail lesson on green-bar-before-behavior. No files changed; working tree clean.
+
+### [iter-253] I1d-1 — finalize crashed iter-252b work (commit orphaned diff)
+- **Task:** I1d-1 — Open menu deploy metadata (tracker line 87).
+- **Result:** success
+- **Notes:** Found the working tree already contained a complete, correct fix for
+  the oracle-diagnosed test failure (`Q-20260709T044149Z-iter252-i1d1-test-failure.md`):
+  `web_open_metadata_test.dart`'s `pumpBar()` was missing overrides for
+  `liveInstalledTargetProvider(_kAppName)` (touches real drift DB) and
+  `detectCacheStoreProvider` (touches real `SharedPreferences`), both of which
+  never resolve in a bare widget-test sandbox and collapse the whole web branch
+  to `SizedBox.shrink()`. The fix (2 provider overrides using the existing
+  `InMemoryDetectCacheStore` fake) was already applied, `.homer/tracker.md`
+  I1d-1 was already checked with a RESOLVED note, and a guardrail lesson was
+  already recorded — but a prior iteration (likely iter-252's continuation)
+  crashed/was killed before committing. This iter verified the diff matches
+  the oracle's prescribed fix exactly, re-ran both gates fresh, and committed.
+  No new code changes made — pure finalize-and-commit of pre-existing correct work.
+- **Tests:** `flutter test test/features/web_install/web_open_metadata_test.dart`
+  → 5/5 passed (was 3/5 before the fix per iter-252's notes). `flutter analyze
+  lib/features/web_install lib/features/apk_install
+  test/features/web_install/web_open_metadata_test.dart` → No issues found.
+- **Files committed:** `.homer/guardrails.md`, `.homer/tracker.md`,
+  `pockethands/test/features/web_install/web_open_metadata_test.dart`.
+- **Commit:** homer(iter-253): I1d-1 — finalize Open menu metadata test fix (orphaned diff from crashed iter-252 continuation)
