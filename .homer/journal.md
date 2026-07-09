@@ -1,5 +1,25 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-529 @ 2026-07-10 01:45
+- Task: K8 — Billing / Plans screen. Open Plans; verify it renders (do NOT
+  enter payment details — read-only check). Expected: renders without crash.
+- Result: ok
+- Notes: Code-path verification (mirrors K1/K3/K4/K5/K6/K7 style — no code
+  changes needed). `flutter` wasn't on PATH; exported
+  `/Users/bigsms/development/flutter/bin` for the gates. Ran the scoped
+  billing suite: `flutter test test/features/billing/ --timeout=30s` →
+  38/38 GREEN, covering `CurrentPlanBadge` per-tier rendering, the
+  `UpgradePromptBanner` gate messaging + CTA→Plans navigation, and
+  `PlansScreen` itself (card rendering for Free/Pro/Power, cycle toggle,
+  current-plan marker, Upgrade CTA calling checkout + opening the returned
+  URL, Manage-billing portal call for paid plans only, checkout-error
+  SnackBar without opening a URL). No real Stripe checkout is invoked —
+  the URL-open call is mocked, satisfying the "do NOT enter payment
+  details" constraint. `flutter analyze lib/features/billing/
+  test/features/billing/` → No issues found. Checked the K8 box with a
+  verification note.
+
+
 ### iter-526 @ 2026-07-10 01:26
 - Task: K5 — Knowledge Store Health + Memory toggle. View health; toggle
   `memory_enabled`. Expected: health renders, memory toggle persists
