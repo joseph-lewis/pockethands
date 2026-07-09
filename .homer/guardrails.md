@@ -1227,3 +1227,8 @@ Widget tests that pump `InstallAppBarAction` MUST override the full transitive p
 - **Trigger:** `cd pockethands && flutter test` after a targeted ProjectDetailScreen fix still ended `+2990 ~1 -47`.
 - **Lesson:** Do not treat L3 as a single-test fix; full-suite failures include chat_screen, apk_crash_dialog, synced IDE chats, and many more.
 - **Next:** Start by triaging the first failure from `.homer/iterations/iter-542/flutter_test_final.log`, then rerun full suite only after targeted files pass.
+
+### [2026-07-10 iter-542 PRIME] L3 slice: apk_crash_dialog_test needs direct provider-family overrides
+- `InstallAppBarAction` watches `apkDetectProvider(ApkDetectQuery(...))`, `webDetectProvider(WebDetectQuery(...))`, and `apkInstalledProvider(pkg)` directly; overriding only `apkDetectServiceProvider`/`apkInstallerProvider` can leave the AppBar action hidden in widget tests.
+- For `test/features/apk_install/apk_crash_dialog_test.dart`, override those exact families for `repo: me/app`, `gitProvider: github`: APK installable, web not installable, installed true.
+- Scoped gate is green: `flutter test test/features/apk_install/apk_crash_dialog_test.dart --timeout=30s`; full `flutter analyze` is green. Continue L3 one failing file at a time; do not check L3 until full `flutter test` passes.
