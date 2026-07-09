@@ -1935,3 +1935,31 @@ Task: L2 — Ralph/Autopilot dashboard suite.
 Result: ok
 Notes: CODE-PATH VERIFIED, no code changes needed. `flutter test test/ralph_dashboard_screen_test.dart test/ralph_stream_screen_test.dart test/ralph_progress_screen_test.dart test/ralph_queue_screen_test.dart test/ralph_archives_screen_test.dart --timeout=30s` — 61/61 GREEN. Pre-existing suites already cover Dashboard (status card + queue strip + blockedReason banner + Stop-confirm), Stream (SSE open, header render, append-only lines/live-tail, rollover, hang/productive banners, heartbeat, end-event, backgrounding cancels subscription, Stop), Progress (§5.2 sections + error state), Queue (list render, add/remove/clear POSTs, reorder + rollback, ETA subtitle), Archives (list + tap-to-open). `flutter analyze` on the 5 lib screens + 5 test files → No issues found. PATH note: `flutter` needs `export PATH="$PATH:/Users/bigsms/development/flutter/bin"` prefix in this worktree shell (same recurring note as iter-522/527). Live-device "real loop state" leg HUMAN-deferred (same class as I4/E2/E3/K10/L1).
 Gates: flutter test (5 ralph screen suites) --timeout=30s EXIT 0 (61 passed, 0 new/changed code); flutter analyze EXIT 0 No issues found.
+
+### iter-535 @ 2026-07-10 02:45
+- Task: L3 — Full-app regression gate (`flutter test` 283+ tests + `flutter
+  analyze` both fully green).
+- Result: partial progress, no box checked (54 failures remain out of 55)
+- Notes: Worker stalled circling the full-suite run without editing files;
+  Oracle Prime took over (round 32), identified the FIRST failing test
+  (`test/share_intake_test.dart:514`) as a stale cast — the composer send
+  button widget changed from `IconButton`/`onPressed` to
+  `InkResponse`/`onTap` per the D4 gesture-arena fix (guardrails ~L460),
+  but the test still cast to `IconButton`. Fixed the cast + assertion.
+  `flutter test test/share_intake_test.dart --timeout=30s` → 11/11 GREEN.
+  `flutter analyze test/share_intake_test.dart` → No issues found.
+  Reverted incidental golden-image diffs under
+  `test/features/settings/settings_hub/failures/` that were untouched by
+  this diff (stale artifacts from a prior run, not part of this fix).
+  Committed the 1-file fix as `homer(iter-535)`. L3's box stays unchecked:
+  54 of 55 originally-failing tests are still red (full run captured in
+  `.homer/iterations/iter-535/full_test_run.log`). Appended a guardrail
+  lesson instructing future iters to keep attacking L3 one failing file
+  at a time (scoped `flutter test test/<file>`) rather than re-running
+  the whole 55-failure suite repeatedly, which is what caused the stall.
+- Tests: `flutter test test/share_intake_test.dart --timeout=30s` (11/11
+  pass); full-suite run captured for reference, not re-run this iter
+  (would exceed iter budget — 4+ min wall time observed).
+- Lint: `flutter analyze test/share_intake_test.dart` clean.
+- Files changed: `pockethands/test/share_intake_test.dart` (cast fix),
+  `.homer/guardrails.md` (Prime lesson).
