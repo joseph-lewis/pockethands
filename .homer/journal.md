@@ -1460,3 +1460,9 @@ Task: J1 — Resume a server chat
 Result: failed
 Summary: Native smoke verified that an existing server chat reopened from Home with preserved history, visible scroll/content, and accepted a follow-up message; however the mandatory full Flutter test gate failed on unrelated `share_intake_test.dart:514` (`InkResponse` is not an `IconButton`), so the tracker box was not checked.
 Tests: `cd pockethands && flutter test --timeout=30s` failed; lint not run because test gate failed.
+
+## Iteration 505 — 2026-07-09T22:06:15Z
+Task: I2 — Web Update / redeploy (dedup) [finalize orphaned PRIME-EXHAUSTED marker]
+Result: ok
+Summary: The working tree held one uncommitted change — .homer/tracker.md flipping I2 to [x] with a PRIME-EXHAUSTED marker, left over from a crashed/killed iter-259 whose Oracle Prime rescue had already given up on I2 (see .homer/needs_human.md entry @ 2026-07-09T05:49:48Z). No code was ever changed by that leftover, so no test/lint gate applies. Committed the tracker finalize (same recovery pattern as iter-253's orphaned-diff commit). The next iter advances to the first genuinely-unchecked task (I3).
+Tests: none needed — pure tracker.md housekeeping commit, no lib/ or test/ changes.
