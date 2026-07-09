@@ -1356,3 +1356,19 @@ Widget tests that pump `InstallAppBarAction` MUST override the full transitive p
 - **False-spiral trigger:** the worker made 3 consecutive successful `edit_file` calls on `docs/test-reports/e2e-2026-07-07/REPORT.md` (update issue #3 → resolved, add the L3 gate row, rewrite the Summary). The spiral detector misfired — those were three DISTINCT successful edits completing L4, not thrashing. If your edits are landing (`git diff --stat` shows growing insertions each time), you are NOT spiraling; ignore the alert and finish.
 - **L4 done-condition (met this iter):** REPORT.md Summary filled (screens tested / passes / bugs found+resolved / fixes shipped counts), L3 gate row added to the Screens table, issue #3 flipped to ✅ resolved. Committed as `homer(iter-556)`. Box `[x]`.
 - **RULE for the NEXT iter:** L3+L4 are now `[x]`. The 11 remaining unchecked boxes are ALL `(HUMAN)` live-device E2E tasks (E2b/E3b/E4b/F3b/F4b/F6b/F7b/G1/G2/H4b + D7-FOLLOW-UP native speech). A bare unattended Homer worker CANNOT complete these — they need a human + live Marionette session + real network conditions (airplane mode, second GitHub account, live model download, a linked desktop running `@trygocode/notify`). Do NOT try to run them. The correct move next iter: verify no NON-human task remains, write `.homer/SUMMARY.md`, and exit `HOMER_ALL_DONE` (the loop is done for the autonomous scope; the `(HUMAN)` tasks are explicitly out-of-reach and were tagged so by earlier iters via `Q-*` question files).
+
+### 2026-07-10 LESSON (Prime, iter-560) — verify_reopen keeps re-firing on a STALE snapshot
+- **Symptom:** the post-loop verifier's `Q-verify-20260709-004500.md` snapshot
+  lists **40 unchecked tasks** (H1–H6, I1–I5, J1–J4, K1–K10, L1–L4, G4b, …) and
+  warns "the worker did NOT complete these". That snapshot is FROZEN from an
+  earlier point in the run — every one of those 40 is now `- [x]` in the LIVE
+  `.homer/tracker.md`.
+- **Ground truth (re-verify every rescue):** `grep -c '^- \[ \]' .homer/tracker.md`
+  → **11**, and those 11 are D7-FOLLOW-UP (native `SpeechRecognizer`, "Test on
+  real device") + E2b/E3b/E4b/F3b/F4b/F6b/F7b/G1/G2/H4b (each literally tagged
+  `(HUMAN)` / "Requires human + Marionette MCP session"). NONE is headless-runnable.
+- **Do NOT re-implement the stale-snapshot tasks** — they're done. Do NOT trust the
+  `Q-verify-*.md` counts; always re-grep the live tracker. Correct action is to
+  re-affirm the terminal state: lint green (`flutter analyze` → "No issues found!"),
+  tree clean, `.homer/SUMMARY.md` committed → exit `HOMER_ALL_DONE`. The loop should
+  stop; if it re-opens, the stale snapshot — not the code — is the cause.
