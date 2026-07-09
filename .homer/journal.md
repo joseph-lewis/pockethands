@@ -2050,3 +2050,24 @@ Gates: flutter test (5 ralph screen suites) --timeout=30s EXIT 0 (61 passed, 0 n
 - Result: ok
 - Notes: Oracle Prime took over briefly (worker had stalled 6+ rounds exploring without editing) to break the logjam. Root cause: `project_detail_screen_test.dart`'s FAB-path test failed with "A Timer is still pending even after the widget tree was disposed" — `SandboxWarmupController._handleFailure` scheduled retries via an un-cancelable `await Future.delayed(2s)`, so when the fake adapter's empty stream closed with no READY, the resulting retry timer outlived the disposed widget tree. FIX (production code): `sandbox_warmup_controller.dart` now stores the retry in a cancelable `Timer? _retryTimer` field, cancelled in `dispose()`. Verified: `flutter test test/project_detail_screen_test.dart test/sandbox_warmup_controller_test.dart test/new_chat_screen_test.dart test/new_chat_picker_screen_test.dart test/home_new_chat_button_test.dart --timeout=30s` → 67/67 GREEN. `flutter analyze` → No issues found. Did NOT check the L3 box (full-app gate not yet complete); continuing one slice at a time per iter-536/538 pattern. Appended durable guardrail lesson (Timer-leak diagnosis pattern) for future L3 slices.
 - Commit: `homer(iter-550): L3 slice — fix leaked retry Timer in SandboxWarmupController`.
+
+### iter-551 @ 2026-07-10 05:16 (Oracle Prime assist)
+- Task: L3 — Full-app regression gate (slice). Fix
+  `test/features/settings/settings_hub/settings_hub_golden_test.dart` per the
+  iter-545 failing-file inventory.
+- Result: partial_success_committed
+- Notes: Worker got stuck exploring diff images (no editor tools to view
+  PNGs directly). Oracle Prime took over, diagnosed the goldens as STALE
+  (baselined 2026-06-05, screen grew 4 legitimate content commits since —
+  Project Configs row, GoCode Notify consolidation, local-models row,
+  nav-shell change), regenerated via `flutter test --update-goldens
+  test/features/settings/settings_hub/settings_hub_golden_test.dart
+  --timeout=30s`, verified 6/6 green without the flag, `flutter analyze`
+  clean, and recorded a guardrails lesson. Worker committed the 6 updated
+  `test/goldens/settings_hub/*.png` + tracked `failures/*.png` diff
+  artifacts + guardrails.md. Do NOT check L3's box yet — remaining per
+  iter-545 inventory: project_detail_screen_test(3) [older duplicate file],
+  profiles_list_controller_test(4), project_settings_screen_test(1),
+  projects_offline_cache_widget_test(1), llm_profiles_screen_test(6),
+  push_notification_ide_launch_test(1), push_notification_ral... (see
+  guardrails.md for full list).
