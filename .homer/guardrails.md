@@ -1149,3 +1149,9 @@ Widget tests that pump `InstallAppBarAction` MUST override the full transitive p
   servers list, paste-import, request-form, Recommended MCPs (feature flag), and
   the admin gate (`mcp_admin_screen_test`). Check the K3 box, cite these suites
   in the tracker note (mirror K1/K2 style), commit — NO new code needed.
+
+### [2026-07-10] iter-524 LESSON (Oracle Prime rescue) — the RulesGlobalScreen FAB save-test hang is a drift `.timeout()` Timer, NOT a pumpAndSettle problem
+- **Symptom:** un-skipping the "FAB opens editor; Save PUTs" widget test wedged the isolate for 4+ min then died with `Bad state: Cannot close sink while adding stream`. iter-519/520 tried "wire a real in-memory drift DB" — that made it WORSE: the DAO write races the `.timeout(_cacheOpTimeout)` Timer forever.
+- **Root cause:** `SettingsCacheRepository.writeBlob` (and `readBlob`) call `_dao...timeout(_cacheOpTimeout)`. That trailing Timer never drains in test wall-time, so pumpAndSettle (and even bounded pumps) leave a pending Timer that wedges teardown.
+- **Fix (do this for ANY widget test whose screen writes through SettingsCacheRepository):** override `cacheScopeProvider.overrideWithValue(null)` in the harness. Then `if (scope == null) return` short-circuits both blob ops before the DAO/`.timeout()` call — zero Timers spawned. Do NOT bother wiring a real `NativeDatabase.memory()`; it's the wrong lever and reintroduces the hang.
+- Verified: `flutter test test/rules_global_screen_test.dart` → 17/17 in 2s.

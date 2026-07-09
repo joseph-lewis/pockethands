@@ -1795,3 +1795,10 @@ Tests: none needed — pure tracker.md housekeeping commit, no lib/ or test/ cha
   clean) and checked the K3 box with a CODE-PATH VERIFIED note.
 - Gates: `flutter test <5 mcp suites> --timeout=30s` EXIT 0 (52 passed, 0
   new/changed code); `flutter analyze` No issues found.
+
+## iter-524 (2026-07-10) — Oracle Prime rescue
+- Task: FOLLOW-UP re-enable RulesGlobalScreen "FAB opens editor; Save PUTs" widget test (was skip: true, hung 4+ min).
+- Diagnosis: prior iters wrongly blamed pumpAndSettle + tried real in-memory drift DB. True blocker = `.timeout(_cacheOpTimeout)` Timer in SettingsCacheRepository.writeBlob/readBlob never draining in test time.
+- Fix: override cacheScopeProvider=null in harness (null-scope no-op branch, no Timer) + unskip + defensive bounded pump loop. Only touched test file.
+- Gates: flutter test test/rules_global_screen_test.dart --timeout=30s → 17/17 GREEN in 2s; flutter analyze → No issues found.
+- Result: passed
