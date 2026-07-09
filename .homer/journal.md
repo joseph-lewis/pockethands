@@ -1410,3 +1410,7 @@ Commit: guardrails-only, this commit.
 - **Note:** confirmed pre-existing unrelated failures in `test_payload_contract.py` / `test_dispatcher_presence.py` (present on baseline before my change too — decoder/fixture drift, not touched by this task).
 - **Gates:** Python-only backend patch (no Flutter/Dart touched) — per guardrails this task doesn't require `flutter test`/`flutter analyze`; ran `python3 -m pytest` for the affected suite instead.
 - Result: success
+
+### [iter-252] I1d-1 — Open menu deploy metadata
+- **Result:** question_raised
+- **Notes:** Investigated I1d-1 (Open menu URL/deployed-at/expires-in). No live device available (Marionette connection refused, no running `flutter run` session). Existing widget test `web_open_metadata_test.dart` should verify this in-code, but 2 of its tests are pre-existing failures: cannot find `web-open-menu` key, meaning `InstallAppBarAction` collapses to hidden/install state instead of open state in the test harness. Suspected cause: `pumpBar()` doesn't override `detectCacheStoreProvider`/`serverConfigProvider` which `apkDetectProvider`/`webDetectProvider` depend on, so those FutureProviders may never resolve to data in the test sandbox. Did not have round budget left to confirm root cause with a debug override + rerun. Raised `Q-<ts>-iter252-i1d1-test-failure.md` (severity: blocking) proposing to split off a test-fix subtask before re-attempting I1d-1, per prior guardrail lesson on green-bar-before-behavior. No files changed; working tree clean.
