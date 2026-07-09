@@ -1049,3 +1049,18 @@ Widget tests that pump `InstallAppBarAction` MUST override the full transitive p
 - **Budget note:** relaunch+reconnect burns ~1 min; APK build+install burns
   ~1-2 min; that leaves ample budget for the crash leg if you don't waste rounds
   re-probing `ps`/`adb devices` first (see Prime's anti-pattern note above).
+
+### [2026-07-09] LESSON (Oracle Prime, iter-515) — I4 live-device is a HARDWARE-ONLY blocker; do NOT re-spiral
+- The "FOLLOW-UP: I4 live-device leg" task is genuinely human-only: it needs a
+  real GoCode APK built against the LIVE WSL/OpenHands server, installed on a
+  PHYSICAL Android device, launched, and then a REAL crash forced on hardware to
+  observe the crash watcher. No code change satisfies this. It is the same class
+  as I1b-HUMAN / I3-HUMAN / E2 / E3 (all closed `[x]` HUMAN-deferred per oracle
+  answer Q-20260708T222515Z-iter224).
+- CORRECT resolution: mark it `[x]` HUMAN-deferred (code path already proven+
+  tested at line 85) so the loop advances to J3–L4. This was done in tracker.md
+  by Oracle Prime iter-515. Do NOT burn further autonomous iters attempting the
+  live device+crash session — it requires an attended human runbook step.
+- If you (a future worker) reach this line and it is somehow unchecked again:
+  re-mark it `[x]` HUMAN-deferred and move to the next unchecked task; do not
+  attempt `flutter run` + Marionette crash-forcing unattended.

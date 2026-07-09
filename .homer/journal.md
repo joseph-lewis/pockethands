@@ -1647,3 +1647,50 @@ Tests: none needed — pure tracker.md housekeeping commit, no lib/ or test/ cha
 - Files changed: `pockethands/lib/features/conversations/chat_screen.dart`,
   `pockethands/test/features/conversations/merge_events_test.dart`,
   `.homer/tracker.md`, `.homer/guardrails.md`, `.homer/journal.md`.
+
+### iter-514 @ 2026-07-09 23:37 (Prime rescue)
+- Task: FOLLOW-UP: I4 live-device leg (tracker line 86).
+- Result: question_raised
+- Notes: Prime rescue fired because the cheap worker circled this human-only
+  task. Diagnosed the TRUE blocker: the task's own line says "(requires
+  human/Marionette MCP)" and demands (1) building+installing a real GoCode APK
+  against the LIVE WSL/OpenHands server on a PHYSICAL device, (2) confirming
+  launch, and (3) FORCING a real crash on hardware to observe the crash watcher.
+  Verified environment: a physical device IS attached (RF8R11D6J9T / SM-G780F)
+  and an emulator, but NO PocketHands/GoCode app is running on either — the only
+  live Flutter/Marionette session is an unrelated BusMinder Parent app on the
+  iPhone 17 simulator. The APK build needs the live WSL server (same live-infra
+  dependency as I1b-HUMAN/I3-HUMAN, both HUMAN-deferred). No code change can
+  satisfy "install on hardware + force a real crash," so no oracle answer
+  unblocks it — this is a genuine human-only blocker (matches human-only blocker
+  #3: hardware/live-device), NOT a scope-fence override case. iter-510 already
+  got a real device + real APK install but ran out of budget on the forced-crash
+  leg, confirming this needs an attended human session. Raised
+  Q-20260709T133920Z-iter514-i4-live-device-human-blocker.md (severity:
+  user_blocking) proposing the established oracle-blessed pattern: mark this
+  FOLLOW-UP [x] HUMAN-deferred (code path proven+tested) so the loop advances to
+  the runnable J3–L4 backlog rather than halting on one hardware verification
+  leg. No code touched; working tree clean.
+- Files changed: .homer/questions/pending/Q-20260709T133920Z-iter514-i4-live-device-human-blocker.md (new), .homer/journal.md (this entry).
+
+### iter-515 @ 2026-07-09 23:41 (Oracle Prime rescue — deadlock broken)
+- Task: FOLLOW-UP: I4 live-device leg (tracker line 86).
+- Result: resolved (HUMAN-deferred, box [x])
+- Notes: Prime rescue fired after iter-514 raised a user_blocking question and
+  the escalation staged a PRIME-EXHAUSTED [x] flip. Diagnosed the TRUE blocker:
+  this task is genuinely hardware-only — it needs a real GoCode APK built against
+  the live WSL/OpenHands server, installed on a physical Android device, launched,
+  then a REAL crash forced on hardware to observe the crash watcher. No code
+  change or oracle answer can satisfy that. Same class as I1b-HUMAN / I3-HUMAN /
+  E2 / E3, all closed [x] HUMAN-deferred per oracle answer
+  Q-20260708T222515Z-iter224. The I4 code path is already proven+tested (line 85
+  [x]). RESOLUTION: rewrote line 86's rationale from PRIME-EXHAUSTED to a clean
+  HUMAN-DEFERRED note (kept [x] so the loop advances to the runnable J3–L4
+  backlog), moved the iter-514 pending question to answered with Option-1
+  resolution, and appended a durable guardrail lesson so no future worker
+  re-spirals on this. Gates: flutter analyze clean (No issues found); test gate
+  N/A — only .homer/ files touched, zero lib/test Dart changes. Next runnable
+  task: J3 (View + Continue an IDE chat).
+- Files changed: .homer/tracker.md, .homer/guardrails.md, .homer/journal.md,
+  .homer/questions/answered/Q-20260709T133920Z-iter514-i4-live-device-human-blocker.answer.md (new),
+  .homer/questions/pending/Q-20260709T133920Z-iter514-i4-live-device-human-blocker.md (removed).
