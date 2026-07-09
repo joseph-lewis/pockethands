@@ -2125,3 +2125,31 @@ Gates: flutter test (5 ralph screen suites) --timeout=30s EXIT 0 (61 passed, 0 n
   push_notification_ide_launch_test(1), push_notification_ral... (see
   guardrails.md for full list).
 - Commit: `homer(iter-552): L3 slice — fix profiles_list_controller_test connectivity platform-channel crash`.
+
+## Iter 554 — 2026-07-10
+- Task: L3 — Full-app regression gate (worked one failing-file slice:
+  `test/llm_profiles_screen_test.dart`, 6 failures in the capability-gate
+  group), per the iter-545/551/553 failing-file inventory.
+- Result: success_committed
+- Notes: Root cause was NOT a test-logic bug — the three Ralph/Autopilot
+  tiles (`DefaultRalphRunnerProfileTile`, `DefaultRalphOracleProfileTile`,
+  `DefaultRalphOraclePrimeProfileTile`) had been relocated out of
+  `LlmProfilesScreen` into a new `AutopilotModelsScreen`
+  (`lib/features/settings/llm_profiles/autopilot_models_screen.dart`,
+  Five-Bug Fix PRD §2.3 T1.4 — LLM Profiles now shows a single "Autopilot
+  models" menu item that pushes to the sub-screen). The capability-gate
+  group's `harness()` still pumped `LlmProfilesScreen`, so
+  `find.byKey(ValueKey('default-ralph-runner-profile'))` (and the oracle /
+  oracle-prime siblings) found 0 widgets on `longPress()`. Fix: added the
+  `autopilot_models_screen.dart` import and changed the capability-gate
+  harness to `MaterialApp(home: AutopilotModelsScreen())`. Test-only change,
+  no production code touched. An Oracle Prime takeover (round 23) diagnosed
+  this after the worker circled reading files without editing; Prime made
+  the harness edit, worker verified gates + committed.
+  Verified: `flutter test test/llm_profiles_screen_test.dart --timeout=30s`
+  → 46/46 GREEN. `flutter analyze test/llm_profiles_screen_test.dart` → No
+  issues found. Did NOT check the L3 box (full-app gate not yet complete);
+  continuing one slice at a time. Remaining per iter-545/551/553 inventory:
+  push_notification_ide_launch_test(1), push_notification_ralph_decoder_test(2),
+  project_detail_screen_test.dart(3, verify still failing before assuming).
+- Commit: `homer(iter-554): fix llm_profiles capability-gate tests (tiles moved to AutopilotModelsScreen) (L3 slice)`.
