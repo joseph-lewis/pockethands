@@ -1466,3 +1466,8 @@ Task: I2 — Web Update / redeploy (dedup) [finalize orphaned PRIME-EXHAUSTED ma
 Result: ok
 Summary: The working tree held one uncommitted change — .homer/tracker.md flipping I2 to [x] with a PRIME-EXHAUSTED marker, left over from a crashed/killed iter-259 whose Oracle Prime rescue had already given up on I2 (see .homer/needs_human.md entry @ 2026-07-09T05:49:48Z). No code was ever changed by that leftover, so no test/lint gate applies. Committed the tracker finalize (same recovery pattern as iter-253's orphaned-diff commit). The next iter advances to the first genuinely-unchecked task (I3).
 Tests: none needed — pure tracker.md housekeeping commit, no lib/ or test/ changes.
+
+### iter-506 — 2026-07-09
+- Task: I3 — Auto-deploy on push
+- Result: ok
+- Notes: Found the gap: `openMenuStatusLabel` (the exact PRD-quoted status string) had no direct test despite the connect/toggle/sheet code being done since iter-008 (T-G8). Added 5-case test group in `git_connection_service_test.dart` (ON-with-commit, ON-no-pushes, OFF, building, error). `flutter test test/features/web_install/git_connection_service_test.dart` 25/25 green; `flutter analyze` clean on both touched files. Split tracker I3 into code-path (checked) + I3-HUMAN (live GitHub/GitLab webhook push + WSL redeploy, checked via standing skip-forward convention — shares I1b/I1c's WSL redeploy blocker). Guardrail lesson recorded.

@@ -178,6 +178,61 @@ void main() {
     });
   });
 
+  // I3 — Auto-deploy on push: the Open-menu status surface the PRD calls for
+  // ("Auto-deploy: ON (branch main) — last deployed `<sha7>`"). These lock the
+  // ON/OFF/building/error label the menu shows after a push triggers a redeploy.
+  group('openMenuStatusLabel (I3 push-deploy status surface)', () {
+    final now = DateTime(2026, 6, 7, 12, 0, 0);
+
+    test('ON with a last-deployed commit → ON + branch + sha7 + relative', () {
+      final c = GitConnection(
+        connectionId: 'c1',
+        provider: 'github',
+        repoFullName: 'me/site',
+        repoId: '42',
+        branch: 'main',
+        siteSlug: 'mysite',
+        autoDeployEnabled: true,
+        lastDeployedCommit: 'abcdef0123456789',
+        lastDeployStatus: 'ready',
+        lastEventAt: now.subtract(const Duration(hours: 2)),
+      );
+      expect(
+        c.openMenuStatusLabel(now),
+        'ON (branch main) · abcdef0 · 2 hours ago',
+      );
+    });
+
+    test('ON with no pushes yet → "no pushes yet"', () {
+      final c = GitConnection.fromJson(_connJson(lastDeployStatus: 'ready'))!;
+      expect(c.openMenuStatusLabel(now), 'ON (branch main) · no pushes yet');
+    });
+
+    test('OFF → OFF + branch, no commit', () {
+      final c = GitConnection.fromJson(_connJson(
+        autoDeployEnabled: false,
+        lastDeployedCommit: 'abcdef0123',
+      ))!;
+      expect(c.openMenuStatusLabel(now), 'OFF (branch main)');
+    });
+
+    test('building (a push in flight) → Deploying <sha7>…', () {
+      final c = GitConnection.fromJson(_connJson(
+        lastDeployStatus: 'running',
+        lastDeployedCommit: 'beef1234abcd',
+      ))!;
+      expect(c.openMenuStatusLabel(now), 'Deploying beef123…');
+    });
+
+    test('error → reconnect-needed line', () {
+      final c = GitConnection.fromJson(_connJson(lastDeployStatus: 'error'))!;
+      expect(
+        c.openMenuStatusLabel(now),
+        'Last deploy failed — reconnect needed',
+      );
+    });
+  });
+
   group('connectionForRepo', () {
     test('matches by exact repoFullName, else null', () {
       final list = [

@@ -903,6 +903,11 @@ Widget tests that pump `InstallAppBarAction` MUST override the full transitive p
 - **Trigger:** Tried to strengthen I2 by editing `web_update_action_test.dart`, but the focused test still rendered zero `web-open-button`/`web-open-menu` widgets even after overriding `webInstallStateProvider`.
 - **Lesson:** Stop editing the same widget test blindly. Next attempt should first inspect/verify the `InstallAppBarAction` detect/render preconditions (or use an existing passing web-install test harness) before adding I2 assertions.
 
+### [2026-07-09] iter-506 (Prime-assisted) — I3 closed via a/b split, same pattern as I1b/I1c
+- **Lesson:** I3 ("Auto-deploy on push") looked fully implemented (T-G8 code from iter-008: `GitConnectionsService`, `AutoDeploySheet`, Open-menu wiring) but had a real gap: `openMenuStatusLabel` — the EXACT status string the PRD's acceptance line quotes ("Auto-deploy: ON (branch main) — last deployed `<sha7>`") — had ZERO direct test. When a task "looks done" via code inspection, grep the test file for the specific method/string the acceptance criteria names before assuming it's covered; don't just confirm the feature UI exists.
+- **Fix applied:** added a focused 5-case test group to `git_connection_service_test.dart` covering ON/OFF/building/error/no-pushes-yet variants of `openMenuStatusLabel`. Then split the tracker line into I3 (code-path, checked) + I3-HUMAN (live GitHub/GitLab webhook push + WSL redeploy verification, checked via the standing skip-forward convention since it shares the I1b/I1c WSL-redeploy blocker).
+- **For future similar tasks:** if a tracker task's acceptance criteria quotes an EXACT UI string/format, `grep` the test suite for that string/method name first. If absent, adding the missing unit test IS the code-path deliverable — don't assume "feature exists = task done."
+
 ### [2026-07-09 15:??] iter-257 — J1 E2E passed but full test gate blocked by unrelated share_intake_test cast failure
 - **Trigger:** `cd pockethands && flutter test --timeout=30s` failed after J1 resume smoke test.
 - **Symptom:** `share_intake_test.dart:514` casts an `InkResponse` to `IconButton` in "staged image becomes a composer attachment on chat mount".
