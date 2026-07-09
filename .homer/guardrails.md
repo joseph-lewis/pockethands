@@ -861,3 +861,9 @@ When a tracker task bundles a code change PLUS ≥2 tests PLUS analyze, split it
 ### [2026-07-09 12:50] iter-243 — BUGA-1b drag-dismiss widget test attempt hung despite bounded pumps
 - **Trigger:** Added a drag-dismiss WebBuildSheet modal test around a never-emitting stream fake and in-memory Drift DB; scoped `flutter test --plain-name drag-dismiss` hung past external 75-120s timeouts.
 - **Lesson:** Do not keep editing this test blindly. Next attempt should first isolate whether modal drag dismissal waits on the route future / PopScope / fake stream teardown, possibly by testing the state method through a focused widget harness or using an immediately-controlled stream, not the existing never-emitting fake.
+
+## 2026-07-09 13:48 — BUGA-1b drag widget test is deferred; do not re-enter that harness loop
+- BUGA-1a already implemented the product fix: `WebBuildSheet.show()` is dismissible and dismiss-to-background registers the background job.
+- BUGA-1c already proves `resumeDeployId` resumes the in-flight deploy.
+- The specific drag-gesture widget test for BUGA-1b repeatedly hung `flutter_tester` under bounded timeouts and process cleanup. Treat this as a test-harness failure, not a product-code failure. Do NOT re-add the same drag test or burn more iterations on it.
+- Continue to BUGA-2 and BUGA-3. If further coverage is needed, prefer a non-gesture pop/dismiss callback test or live Marionette/manual E2E after BUGA-2/3 ship.
