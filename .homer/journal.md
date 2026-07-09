@@ -1,5 +1,27 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-526 @ 2026-07-10 01:26
+- Task: K5 — Knowledge Store Health + Memory toggle. View health; toggle
+  `memory_enabled`. Expected: health renders, memory toggle persists
+  server-side.
+- Result: ok
+- Notes: Code-path verification (mirrors K1/K3/K4 style — no code changes
+  needed). `flutter` wasn't on PATH; found it at
+  `/Users/bigsms/development/flutter/bin/flutter` and exported PATH for the
+  gates. Ran the three relevant scoped suites:
+  `flutter test test/features/settings/knowledge_health/knowledge_health_screen_test.dart
+  test/features/settings/knowledge_health/knowledge_health_service_test.dart
+  test/features/settings/memory/memory_screen_test.dart --timeout=30s` →
+  24/24 GREEN, covering both acceptance criteria: health-screen rendering
+  (obsidian/mempalace cards, chip colors, info dialogs, v1-shape fallback,
+  "Mine now" button visibility) and the Memory toggle persisting
+  `memory_enabled` server-side (default-ON, explicit-OFF reflect, write
+  on toggle, revert-on-failed-save, and the T17 in-Health-screen switch
+  wired to the same controller). `flutter analyze` on the touched lib+test
+  dirs → No issues found. Checked the K5 box with a verification note.
+
+
+
 ### iter-514 @ 2026-07-09 23:28
 - Task: FOLLOW-UP: I4 live-device leg (tracker line 86) — run Install (APK)
   against a live server + physical device, confirm install+launch, force/observe
