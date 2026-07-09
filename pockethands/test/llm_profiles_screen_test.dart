@@ -32,6 +32,7 @@ import 'package:pockethands/core/auth/github_oauth_service.dart';
 import 'package:pockethands/core/cache/cache_scope.dart';
 import 'package:pockethands/features/conversations/profiles_service.dart';
 import 'package:pockethands/features/settings/llm_profiles/capability_probe_service.dart';
+import 'package:pockethands/features/settings/llm_profiles/autopilot_models_screen.dart';
 import 'package:pockethands/features/settings/llm_profiles/llm_profiles_screen.dart';
 import 'package:pockethands/features/settings/llm_profiles/llm_provider.dart';
 import 'package:pockethands/features/settings/llm_profiles/model_discovery_service.dart';
@@ -1455,7 +1456,10 @@ void main() {
           ),
           capabilityProbeServiceProvider.overrideWithValue(probe),
         ],
-        child: const MaterialApp(home: LlmProfilesScreen()),
+        // The three Ralph/Autopilot tiles moved out of LlmProfilesScreen into
+        // AutopilotModelsScreen (Five-Bug Fix PRD §2.3 T1.4). Pump that screen
+        // so the capability-gate tiles (worker/oracle/oracle-prime) render.
+        child: const MaterialApp(home: AutopilotModelsScreen()),
       );
     }
 
