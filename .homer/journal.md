@@ -1978,3 +1978,9 @@ Gates: flutter test (5 ralph screen suites) --timeout=30s EXIT 0 (61 passed, 0 n
 - **Task:** **L3 — Full-app regression gate.** After all fixes: `flutter test` (283+ tests) and `flutter analyze` both fully green.
 - **Result:** failed
 - **Notes:** Full Flutter test gate still exits 1 (`+2989 ~1 -48`). A scoped attempt identified/fixed one web install widget dependency locally, but L3 remains broadly red with failures including clipboard paste composer and APK crash dialog tests, so changes were reverted per guardrail failure policy.
+
+## 2026-07-10 iter-540 — L3 regression slice: clipboard paste composer
+- Task: **L3 — Full-app regression gate** (bounded slice per Prime guardrails; do not check L3 until full suite green)
+- Result: success_slice
+- Changes: Updated `clipboard_paste_composer_test.dart` send-button assertions from `IconButton.onPressed` to `InkResponse.onTap`, matching the current Composer widget implementation.
+- Gates: `flutter test test/clipboard_paste_composer_test.dart --timeout=30s` passed 7/7; `flutter analyze` passed with no issues.

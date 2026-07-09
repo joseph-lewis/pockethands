@@ -1217,3 +1217,8 @@ Widget tests that pump `InstallAppBarAction` MUST override the full transitive p
 - **Trigger:** `export PATH="$HOME/development/flutter/bin:$PATH"; cd pockethands && flutter test --timeout=30s --reporter expanded`.
 - **Failure:** full suite still exits 1 with 48 failing tests after one scoped web install widget fix; first listed failures include `clipboard_paste_composer_test.dart`, `apk_crash_dialog_test.dart`, and many others.
 - **Rule:** Do not mark L3 complete from a partial targeted fix; L3 requires the whole suite green. Future iters should fix remaining failures in narrow batches, rerunning specific files before the full gate.
+
+### [2026-07-10 iter-540 PRIME] L3 slice: clipboard_paste_composer_test uses InkResponse for composer send button
+- The composer send control with key `composer-send-button` is currently an `InkResponse`, not an `IconButton`; tests must inspect `tester.widget<InkResponse>(...).onTap`, not `IconButton.onPressed`.
+- Fixed `test/clipboard_paste_composer_test.dart` at the three send-button assertions; scoped test `flutter test test/clipboard_paste_composer_test.dart --timeout=30s` is **7/7 GREEN** and full `flutter analyze` is green.
+- Continue L3 one failing file at a time; do **not** check L3 until a fresh full `flutter test` passes.
