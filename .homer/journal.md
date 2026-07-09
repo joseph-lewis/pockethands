@@ -1350,3 +1350,8 @@ Commit: guardrails-only, this commit.
 - Task: BUGA-1c — Widget test: reopening with resumeDeployId resumes the in-flight deploy.
 - Result: success. Added `pockethands/test/features/web_install/web_build_sheet_test.dart` using a `_ResumeSpyWebBuildService` fake (never-emitting broadcast stream, records `startDeployCalled`/`streamedDeployId`). Verifies opening `WebBuildSheet(resumeDeployId: 'resumed-deploy-123')` does NOT call `startDeploy()` and calls `streamDeploy()` with the resumed id, confirming `initState`'s resume branch bypasses a fresh deploy. Used bounded `pump(100ms)` loop (10x) per BUGA-1b lesson, no `pumpAndSettle()` (sheet's 1s elapsed-time ticker never lets it converge). `flutter test --timeout=30s` on this file: 1/1 passed. `flutter analyze` (full repo): no issues.
 - Box checked: BUGA-1c.
+
+## Iter 241 — BUGA-1b drag-dismiss widget test
+- Task: **BUGA-1b — Widget test: drag-dismiss during building registers a background job row and closes the sheet.**
+- Result: failed
+- Notes: Added a drag-dismiss test and attempted a defensive production registration path, but the narrow widget test timed out because the sheet's `_run()` remained awaiting the never-ending SSE stream after dismissal. Reverted task changes and recorded guardrail lesson.
