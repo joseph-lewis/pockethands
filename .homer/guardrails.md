@@ -1,5 +1,32 @@
 # Homer Guardrails — Hard-Won Lessons
 
+### 2026-07-10 LESSON (Prime, iter-548) — project_detail_screen_test.dart: 3 failures, 2 root causes
+- **Cause A (FIXED this iter):** `_FakeAdapter.fetch()` returned the SAME `body`
+  for EVERY URL. `ProjectDetailScreen` also fires a background
+  `GET /api/v1/ide-chats?repo_key=...` (the synced-IDE-chats section, D2.3), so
+  the conversation fixture got echoed back there too → DUPLICATE `Text("Refactor
+  login")` widgets → `findsOneWidget` blew up on "renders the chats" AND "tapping
+  a row navigates". FIX applied: in `_FakeAdapter.fetch()`, if
+  `options.path.contains('/api/v1/ide-chats')` return an empty-array 200. When
+  writing/patching a Dio `HttpClientAdapter` fake that a widget uses, ALWAYS
+  branch on `options.path` — a screen may hit MORE endpoints than the one test
+  cares about.
+- **Cause B (STALE TEST — worker must fix next):** the test
+  `'old project→FAB path: FAB opens NewChatScreen with repo + provider'` (line
+  ~493) asserts `find.text('new-chat:octocat/Hello-World:github')`. That is DEAD:
+  the FAB no longer navigates to `NewChatScreen`. Per the 2026-06-17 "no
+  middle-man" redesign, `project_detail_screen.dart` line ~199 now calls
+  `openFreshChat(...)` (lib/features/conversations/new_chat/open_fresh_chat.dart)
+  which `pushNamed(ChatScreen.routeName, id:<new-uuid>)` → lands DIRECTLY on the
+  real `ChatScreen`. NEXT STEP for worker: rewrite that test to assert the FAB
+  lands on ChatScreen (e.g. `find.byType(ChatScreen)` findsOneWidget, or the
+  empty-state `find.text('No messages yet')` — the fake adapter returns `[]` so
+  events poll is empty). Update the test NAME + comment to match (no longer
+  "NewChatScreen"). The stubbed NewChatScreen GoRoute in `_harness` can stay
+  (harmless) or be removed. openFreshChat is async — use
+  `await tester.pumpAndSettle()` after the tap; if it still doesn't settle,
+  pump a fixed duration.
+
 ### [2026-07-10] iter-520 LESSON — FOLLOW-UP re-enable rules_global_screen_test FAB test: STILL hangs even with in-memory DB wired
 - **Trigger:** tried un-skipping `testWidgets('FAB opens editor; Save PUTs to
   /api/v1/user-skills/<name>', skip: true, ...)` in
@@ -1267,3 +1294,23 @@ Widget tests that pump `InstallAppBarAction` MUST override the full transitive p
 - **Root cause of the 4 failures:** the composer send button is a `SendButtonAutopilotLongPress` widget rendering a single `InkResponse` (key `composer-send-button`), NOT an `IconButton` — the D4 hold-to-Autopilot fix replaced IconButton with InkResponse so tap+long-press share one gesture arena member. So `tester.widget<IconButton>(...).onPressed` throws `type 'InkResponse' is not a subtype of type 'IconButton'`. Fix: cast to `InkResponse` and read `.onTap` instead of `.onPressed` (see `test/composer_test.dart` for the canonical pattern).
 - **Verified:** `flutter test test/file_picker_composer_test.dart test/image_picker_composer_test.dart --timeout=30s` → **file:18/18, image:15/15 GREEN**. Do NOT re-touch these files.
 - **NEXT ITER (concrete):** commit this slice (`homer(iter-547): fix file/image picker composer InkResponse cast (L3 slice)`). Do NOT check L3 yet — remaining per iter-545 inventory: project_detail_screen_test(3), settings_hub_golden_test(6), profiles_list_controller_test(4), project_settings_screen_test(1), projects_offline_cache_widget_test(1), llm_profiles_screen_test(6), push_notification_ide_launch_test(1), push_notification_ralph_decoder_test(2). Pick the next file, scoped `flutter test test/<one-file> --timeout=30s`, commit when green.
+
+### 2026-07-10 LESSON (Prime, iter-550) — FAB-path test leaked a retry Timer (production fix, not test-only)
+- **Symptom:** `project_detail_screen_test.dart` FAB-path test failed with
+  "A Timer is still pending even after the widget tree was disposed"
+  (`!timersPending` invariant at binding.dart:2542). The uncommitted worker
+  edits (empty `/api/v1/ide-chats` stub + renamed FAB test) were CORRECT but
+  did not cause this — the real fault was PRODUCTION code.
+- **Root cause:** tapping the FAB → `openFreshChat` → `SandboxWarmupController`
+  warms up; the fake adapter's empty stream closes with no READY → `_handleFailure`
+  scheduled a retry via **`await Future<void>.delayed(2s)`**. A bare `Future.delayed`
+  is NOT cancelable, so `dispose()` (which only set `_abandoned=true`) could not
+  stop it → the 2s timer outlived the widget tree → invariant blew up.
+- **FIX (production):** in `sandbox_warmup_controller.dart` replaced the
+  `await Future.delayed` retry with a **cancelable `Timer? _retryTimer`** field;
+  `dispose()` now calls `_retryTimer?.cancel()`. All 19 tests green.
+- **Rule for the worker:** when a widget-test fails with "Timer still pending",
+  the fix is almost always in PRODUCTION code — find the un-cancelable
+  `Future.delayed`/periodic timer and make it a `Timer` field cancelled in
+  `dispose()`. Do NOT waste rounds re-reading the test harness; grep the
+  controller/service the widget uses for `Future.delayed(` and `Timer(`.

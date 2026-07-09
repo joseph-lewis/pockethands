@@ -55,6 +55,22 @@ class _FakeAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     requests.add(options);
+    // The screen also fires a background `GET /api/v1/ide-chats` request
+    // (the "synced IDE chats" section, D2.3). This adapter's `body`/
+    // `statusCode` configure the app-conversations response only — the
+    // synced-IDE-chats fetch must fail safe to an empty list here so it
+    // never echoes back the same conversation fixture (which previously
+    // caused duplicate "Refactor login" widgets to render).
+    if (options.path.contains('/api/v1/ide-chats')) {
+      final bytes = utf8.encode(jsonEncode(const <Object>[]));
+      return ResponseBody.fromBytes(
+        bytes,
+        200,
+        headers: {
+          Headers.contentTypeHeader: ['application/json'],
+        },
+      );
+    }
     final bytes = utf8.encode(jsonEncode(body));
     return ResponseBody.fromBytes(
       bytes,
@@ -475,13 +491,14 @@ void main() {
     });
 
     testWidgets(
-        'old project→FAB path: FAB opens NewChatScreen with repo + provider',
+        'project→FAB path: FAB opens ChatScreen directly (no middle-man)',
         (tester) async {
-      // §2.7 regression: the home redesign removed the Projects *section*
-      // from the home body, but the legacy way of starting a chat —
-      // Projects tab → project → ProjectDetailScreen FAB → NewChatScreen —
-      // must still work. This asserts the FAB navigates to the new-chat
-      // route carrying the project's repo + gitProvider.
+      // 2026-06-17 redesign (open_fresh_chat.dart): tapping the FAB no
+      // longer routes through a "Start new chat" launcher — it mints a
+      // fresh conversation id client-side and pushes STRAIGHT to the real
+      // ChatScreen (openFreshChat). This asserts the FAB lands on
+      // ChatScreen; the fake adapter answers the events poll with an
+      // empty array, so the screen settles on its empty-state placeholder.
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
       final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
@@ -497,12 +514,9 @@ void main() {
       await tester.tap(fab);
       await tester.pumpAndSettle();
 
-      // Landed on the new-chat destination with the project repo +
-      // provider carried through (gitProvider defaults to 'github').
-      expect(
-        find.text('new-chat:octocat/Hello-World:github'),
-        findsOneWidget,
-      );
+      // Landed directly on ChatScreen (no intermediate NewChatScreen).
+      expect(find.byType(ChatScreen), findsOneWidget);
+      expect(find.byType(NewChatScreen), findsNothing);
     });
 
     testWidgets('overflow menu → Delete chat → confirm fires a DELETE',
