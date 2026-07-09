@@ -1973,3 +1973,8 @@ Gates: flutter test (5 ralph screen suites) --timeout=30s EXIT 0 (61 passed, 0 n
 - Task: **L3 — Full-app regression gate.** After all fixes: `flutter test` (283+ tests) and `flutter analyze` both fully green.
 - Result: failed
 - Notes: Stashed pre-existing dirty tree, ran full Flutter suite with `--timeout=30s`; suite remains red with dozens of failures across project detail, settings hub goldens, web install, LLM profiles, APK install, and push notification tests. Reverted attempted test adjustments per failure path.
+
+## Iteration 539 — L3 full-app regression gate
+- **Task:** **L3 — Full-app regression gate.** After all fixes: `flutter test` (283+ tests) and `flutter analyze` both fully green.
+- **Result:** failed
+- **Notes:** Full Flutter test gate still exits 1 (`+2989 ~1 -48`). A scoped attempt identified/fixed one web install widget dependency locally, but L3 remains broadly red with failures including clipboard paste composer and APK crash dialog tests, so changes were reverted per guardrail failure policy.

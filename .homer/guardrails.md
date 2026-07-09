@@ -1212,3 +1212,8 @@ Widget tests that pump `InstallAppBarAction` MUST override the full transitive p
 - **Trigger:** `cd pockethands && flutter test --timeout=30s --reporter=compact` after stashing dirty state.
 - **Failure:** 46+ failures remain, including project detail duplicate text expectations, settings hub golden diffs, web install button missing keys, LLM profile screen expectations, and push notification route assertions.
 - **Rule:** Do not mark L3 complete until the full-suite failures are fixed or intentionally split into scoped follow-up tracker tasks; partial one-off fixes are insufficient.
+
+### [2026-07-10] iter-539 LESSON — L3 full-suite gate still has broad failures
+- **Trigger:** `export PATH="$HOME/development/flutter/bin:$PATH"; cd pockethands && flutter test --timeout=30s --reporter expanded`.
+- **Failure:** full suite still exits 1 with 48 failing tests after one scoped web install widget fix; first listed failures include `clipboard_paste_composer_test.dart`, `apk_crash_dialog_test.dart`, and many others.
+- **Rule:** Do not mark L3 complete from a partial targeted fix; L3 requires the whole suite green. Future iters should fix remaining failures in narrow batches, rerunning specific files before the full gate.
