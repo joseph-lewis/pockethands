@@ -1339,3 +1339,9 @@ Commit: guardrails-only, this commit.
 - Files changed: `pockethands/lib/features/web_install/web_build_sheet.dart`, `.homer/tracker.md` (BUGA-1 row → BUGA-1a/1b/1c, BUGA-1a checked).
 - Tests: no existing widget test file for `web_build_sheet.dart` (confirmed via `grep -rl web_build_sheet test/` → no matches), so no targeted test run for this file; BUGA-1b/1c will add the first ones. `flutter analyze` (both scoped to the file and full `pockethands` project) → No issues found in both cases.
 - Commit: homer(iter-232): BUGA-1a — deploy sheet dismissible + dismiss-to-background wiring
+
+## [2026-07-09 iter-235] BUGA-1b — attempted widget test, hit a flutter_tester SIGTERM crash tied to WebBuildSheet's Timer.periodic ticker; reverted
+- **Task:** BUGA-1b — Widget test: drag-dismiss during building registers a background job row and closes the sheet.
+- **What I did:** Wrote `test/features/web_install/web_build_sheet_test.dart` with a fake `WebBuildService` (never-emitting `StreamController` for `streamDeploy`) to keep the sheet in `building` phase, then `Navigator.pop()` to simulate a drag-dismiss and assert a `background_jobs` row got persisted + the sheet closed. Iterated on two real bugs in the test itself (Stream.empty() completing immediately → real network hang; pumpAndSettle() never converging due to the sheet's Timer.periodic ticker) but even after fixing both, `flutter test --timeout=30s` on the file crashed the flutter_tester subprocess with SIGTERM.
+- **Result:** failed. Reverted the test file (`git checkout`/rm, working tree clean). Guardrail lesson recorded with next-steps for a future iter (try without `--timeout=30s` to see the real error; or dispose the sheet's ticker explicitly before test end; or test at a narrower grain).
+- **Branch:** homer/20260707-152350, no commit this iter (nothing to commit — task not completed).
