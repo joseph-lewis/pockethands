@@ -844,7 +844,29 @@ When a tracker task bundles a code change PLUS ≥2 tests PLUS analyze, split it
 
 ### [2026-07-09 iter-235] BUGA-1b widget test — WebBuildSheet's Timer.periodic ticker kills the flutter_tester process on SIGTERM after pop
 - **Trigger:** Wrote `test/features/web_install/web_build_sheet_test.dart` to cover drag-dismiss-while-building → background job registration (BUGA-1b). Used a `WebBuildService` fake whose `streamDeploy()` returns a never-emitting `StreamController.stream` (so the sheet stays in `building` phase), then called `Navigator.pop()` to simulate a drag-dismiss, expecting `PopScope.onPopInvokedWithResult` → `_registerBackgroundJobOnly()` to fire and the sheet to close.
-- **Symptom:** `flutter test --timeout=30s` on JUST this file crashed the `flutter_tester` shell subprocess with `SIGTERM (-15)` + a `PathNotFoundException` cleaning up `flutter_test_listener.*` — NOT a normal assertion failure, an actual process kill. Reproduced 3x after fixing the `Stream.empty()` → real-network-hang bug (switched to `StreamController`) AND switching both `pumpAndSettle()` calls to bounded `pump(Duration(...))` loops (10x100ms) because `WebBuildSheet` starts a `Timer.periodic(1s)` elapsed-time ticker the moment it opens (`_ticker` field, cancelled only in `dispose()`/`_stopTimer()`), which makes `pumpAndSettle()` never converge (there's always a pending timer-driven frame).
+- **Symptom:** `flutter test --timeout=30s` on JUST this file crashed the `flutter_tester` shell subprocess with `SIGTERM (-15)` + a `Pat
+
+### [2026-07-09 iter-508] I4 — ApkBuildSheet widget test: fake service+installer pattern, and the `dart:io` + fake-async gotcha
+- **Trigger:** I4 needed code-verifiable coverage of `ApkBuildSheet`'s happy
+  path + classified-failure path. `ApkBuildService` is a concrete class (not
+  abstract), so faking it means `extends ApkBuildService` and overriding
+  `startBuild`/`streamBuild`/`getResult`/`downloadApk`. `ApkInstaller` IS
+  abstract — `extends` requires implementing every abstract member including
+  `getInstalledVersion` (easy to miss; it's not called on the happy path but
+  the compiler still requires it).
+- **Gotcha:** the sheet runs a `Timer.periodic(1s)` elapsed-time ticker →
+  NEVER use `pumpAndSettle()` (it never converges); use bounded `pump()`
+  loops. Additionally, if your fake `downloadApk()` does REAL `dart:io` file
+  writes (as mine did, to give the installer a real path), those futures
+  will NOT resolve inside the default fake-async widget-test zone — wrap the
+  pump loop in `tester.runAsync(() async { ... })` or the test hangs/fails
+  silently on the download step. Fixed by wrapping `_settle()` in `runAsync`.
+- **Verified:** `flutter test --timeout=30s test/features/apk_install/apk_build_sheet_test.dart`
+  → 2/2 passed. `flutter analyze` (whole project) → No issues found.
+- **Reusable pattern:** see `test/features/apk_install/apk_build_sheet_test.dart`
+  for the fake-service + fake-installer + `runAsync`-wrapped-pump template —
+  reuse it for any future sheet/service pair that mixes SSE streams with real
+  file I/O in tests.hNotFoundException` cleaning up `flutter_test_listener.*` — NOT a normal assertion failure, an actual process kill. Reproduced 3x after fixing the `Stream.empty()` → real-network-hang bug (switched to `StreamController`) AND switching both `pumpAndSettle()` calls to bounded `pump(Duration(...))` loops (10x100ms) because `WebBuildSheet` starts a `Timer.periodic(1s)` elapsed-time ticker the moment it opens (`_ticker` field, cancelled only in `dispose()`/`_stopTimer()`), which makes `pumpAndSettle()` never converge (there's always a pending timer-driven frame).
 - **Root cause NOT fully isolated in this iter** — even with bounded pumps the flutter_tester process itself got SIGTERM'd, which smells like the outer `flutter test --timeout=30s` flag killing the whole subprocess (not just the one test) because SOMETHING in the widget tree still has an un-cancelled `Timer.periodic` outliving the test's pumped frames (test framework asserts "pending timer" and force-kills via the `--timeout` mechanism differently than a normal timeout-exceeded assertion).
 - **What to try next time:** (1) Don't fight `pumpAndSettle` timing — instead call `await tester.binding.delayed(Duration.zero)` is NOT the fix; the real fix is likely to NOT let the sheet's `_ticker` survive past the test — i.e. after popping, explicitly `await tester.pumpWidget(Container())` (or pump an empty tree) to force `dispose()` before the test ends, OR avoid `--timeout=30s` on this specific file (try without it first to see the REAL error, which the 30s cutoff may be masking as a raw SIGTERM). (2) Consider testing `_registerBackgroundJobOnly()` behavior via a narrower unit-style test that doesn't require the full `Timer.periodic` sheet-open flow — e.g. test `BackgroundJobsDao` directly (already covered by `background_jobs_test.dart`) plus a lighter integration that pumps only 1-2 frames before popping (may avoid triggering the ticker-related teardown issue). (3) Reverted the test file entirely this iter to avoid committing a flaky/crashing test.
 

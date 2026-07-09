@@ -1500,3 +1500,26 @@ Tests: none needed — pure tracker.md housekeeping commit, no lib/ or test/ cha
   now clean except the guardrails.md lesson, which is being committed as this
   iteration's sole change (a lesson-only commit, matching the guardrail-fail
   protocol: revert code, record lesson, exit HOMER_ITER_FAIL).
+
+### iter-508 @ 2026-07-09 (this iter)
+- Task: I4 — APK build & install (tracker line 85).
+- Result: ok
+- Notes: Added `pockethands/test/features/apk_install/apk_build_sheet_test.dart`,
+  a widget test for `ApkBuildSheet` covering the happy path (start build → SSE
+  stages → download → native install → success card, asserting version text
+  and the `apk-build-success`/`apk-build-done-button` keys) and the classified-
+  failure path (error SSE event → `apk-build-failure` card with the server's
+  classified hint text and `apk-build-close-button`). Used fake subclasses of
+  the concrete `ApkBuildService` and abstract `ApkInstaller` overridden via
+  Riverpod provider overrides — no live server/device required. Crash-watcher
+  behavior itself was already covered by pre-existing
+  `apk_crash_watcher_test.dart`/`apk_crash_test.dart`/`apk_crash_dialog_test.dart`.
+  Checked I4's box and added a FOLLOW-UP line for the live-device leg (actual
+  install+launch+crash-trigger on hardware), mirroring the F1b pattern already
+  used elsewhere in this tracker for install/on-device follow-ups.
+  Gates: `flutter test --timeout=30s test/features/apk_install/apk_build_sheet_test.dart`
+  → 2/2 passed. `flutter analyze` (whole project) → No issues found.
+- Files changed: `pockethands/test/features/apk_install/apk_build_sheet_test.dart`
+  (new), `.homer/tracker.md` (I4 checked + FOLLOW-UP line added),
+  `.homer/guardrails.md` (lesson on fake-service/fake-installer + runAsync
+  pattern), `.homer/journal.md` (this entry).
