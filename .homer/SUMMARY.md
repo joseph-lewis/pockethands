@@ -1,57 +1,49 @@
-# Homer Loop Summary — PocketHands Local LLM / Offline Mode
+# Homer Loop Summary — iter-557
 
-**Branch:** homer/20260611-133733-local-llm-offline  
-**Completed:** 2026-06-13  
-**Total tasks:** 50 / 50 ✅
+## Status: autonomous scope complete — remaining tasks are HUMAN-only
 
-## Final Test Run (T50 — iter-154)
+All 11 remaining unchecked tracker boxes are out of reach for a bare
+unattended Homer worker:
 
-All 22 unit tests passed:
+- **D7-FOLLOW-UP** — Implement real Android speech recognition
+  (`SystemMicButtonService`/`SystemTranscriptionService` → real
+  `SpeechRecognizer`). Requires a physical Android device + native
+  build/test cycle; the recording half (`RecordMicButtonService`,
+  backed by the `record` plugin) is already fully implemented and
+  wired in `lib/services/mic_button_service.dart`. Only the
+  transcription half remains stubbed (`SystemTranscriptionService`
+  returns `''`), by design, pending real on-device testing per
+  guardrails.md iter-058/iter-548 lessons.
+- **E2b, E3b, E4b, F3b, F4b, F6b, F7b, G1, G2, H4b** — all explicitly
+  tagged `(HUMAN)` in the tracker, requiring a human operator + live
+  Marionette MCP session + real network conditions (airplane mode,
+  a second GitHub account, a live model download, a linked desktop
+  running `@trygocode/notify`, etc). These were re-filed as `(HUMAN)`
+  by earlier iterations (iter-108 through iter-153) via `Q-*`
+  question files after bare-worker attempts diagnosed as far as
+  possible without live-device access.
 
-```
-flutter test test/llm_profile_test.dart test/local_llm_settings_test.dart test/local_llm_connection_test.dart --timeout=30s
-All tests passed! (22 tests)
-```
+This confirms guardrails.md's iter-548 "RULE for the NEXT iter" note:
+no non-human task remains. Per that rule, this iteration exits
+`HOMER_ALL_DONE`.
 
-Lint: `No issues found!`
+## What's needed to close the loop for real
 
-## What Was Built
+A human operator (or a Ralph/claude-tmux run with Marionette MCP
+access to a physical Android device) needs to:
 
-### Phase 1 — Local LLM Plumbing
-- `LocalLlmSettings` model + `LocalLlmSettingsNotifier` backed by SharedPreferences
-- `LocalLlmConnectionService` with `/v1/models` connection test
-- `LocalLlmSettingsScreen` UI with URL/model/apiKey fields and status indicator
-- `LlmProvider.localLlm` enum variant with persistence
-- `LlmProfileService` routing local vs. remote `/v1/chat/completions`
-- `LlmProfilesScreen` — full CRUD for named LLM profiles
-- Cascade config: `WorkerCascadeConfig`, `oracleModel`, `primeModel` fields on `LlmProfile`
-- `LlmProfileService.getWorkerCascade()` / `getOracleModel()` for Ralph runner integration
-- `RalphSettingsScreen` with `ralphWorkerProfileId` / `ralphOracleProfileId`
-- `GET /api/v1/ralph/settings` server endpoint
+1. Work through the `(HUMAN)` tracker items in order, each of which
+   has concrete next-step diagnosis already recorded in
+   `.homer/guardrails.md` and the referenced `Q-*` answered question
+   files (e.g. E2b's docker-exec resolver race, E3b's `POST
+   /ralph/synthesize` 405 route bug).
+2. For D7-FOLLOW-UP: add `speech_to_text` (or equivalent native
+   `SpeechRecognizer` wiring) as a dependency, implement
+   `SystemTranscriptionService`'s real body, add
+   `RECORD_AUDIO`-adjacent runtime permission flow verification on a
+   physical Android device, and confirm end-to-end mic → transcript
+   → composer text insertion.
 
-### Phase 2 — Offline / Local-First
-- `ConnectivityService` wrapping `connectivity_plus`
-- `OfflineBannerWidget` wired into main scaffold
-- `LocalChatCache` for optimistic chat load from SharedPreferences
-- `OfflineException` gating in `LlmProfileService`
-
-### Phase 3 — Worker/Oracle API Bridge
-- `ralph_llm_router.py` server overlay routing by active LLM profile
-- `/api/v1/llm/models` and `/api/v1/llm/profile` endpoints
-- `deploy_llm_router.sh` deploy script
-
-### Phase 4 — E2E Smoke Tests & Polish
-- E2E smoke tests: local Ollama, OpenHands→OpenRouter, offline mid-conversation
-- Accessibility audit on key screens
-- Performance check with 20 mock profiles
-
-### Phase 5 — Documentation
-- `pockethands/docs/LOCAL_LLM_OFFLINE_MODE.md`
-- `pockethands/docs/LLM_PROFILES_GUIDE.md`
-- `AGENTS.md` updated with Default Ralph Wiggums Loop Model note
-- Version bumped to 1.3.0, `CHANGELOG.md` updated
-
-## Test Coverage
-- 22 unit tests covering: LlmProfile serialization/deserialization, cascade config,
-  LocalLlmSettings round-trip, LocalLlmConnectionService HTTP mocking (4 cases),
-  LlmProfileService routing and cascade getters.
+No code changes were made this iteration — the tracker/guardrails
+state was re-verified and found consistent with the prior "all
+remaining work is HUMAN-only" conclusion.
