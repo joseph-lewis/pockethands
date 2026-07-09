@@ -1,5 +1,31 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-547 @ 2026-07-10 04:49
+- Task: L3 — Full-app regression gate (slice). Fix
+  `test/file_picker_composer_test.dart` and
+  `test/image_picker_composer_test.dart` per the iter-545 failing-file
+  inventory.
+- Result: ok
+- Notes: Root cause was tests casting the composer send button widget to
+  `IconButton` when it's actually rendered as a single `InkResponse`
+  (`SendButtonAutopilotLongPress`, key `composer-send-button`) since the D4
+  hold-to-Autopilot fix — `.onPressed` doesn't exist on `InkResponse`, so
+  the cast threw `type 'InkResponse' is not a subtype of type
+  'IconButton'`. Fixed 4 assertion sites (2 in each file) to
+  `tester.widget<InkResponse>(...).onTap` matching the canonical pattern
+  already used in `test/composer_test.dart`. An Oracle Prime takeover
+  intervened mid-iter (worker's 3 back-to-back edits on
+  `image_picker_composer_test.dart` looked like a spiral but were 3
+  legitimate distinct-site fixes); Prime confirmed both suites GREEN
+  (file:18/18, image:15/15) and recorded a guardrails lesson, then handed
+  back. Worker then ran `flutter analyze` → No issues found, and
+  committed. Do NOT check L3's box yet — remaining per iter-545 inventory:
+  project_detail_screen_test(3), settings_hub_golden_test(6),
+  profiles_list_controller_test(4), project_settings_screen_test(1),
+  projects_offline_cache_widget_test(1), llm_profiles_screen_test(6),
+  push_notification_ide_launch_test(1),
+  push_notification_ralph_decoder_test(2).
+
 ### iter-531 @ 2026-07-10 01:50
 - Task: K10 — Logout + re-login. Log out (`_LogoutRow` confirm) → verify
   cache wipe + onboarding → sign back in with GitHub. Expected: clean
