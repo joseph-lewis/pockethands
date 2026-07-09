@@ -15,6 +15,7 @@ import 'package:pockethands/features/apk_install/apk_crash.dart';
 import 'package:pockethands/features/apk_install/apk_crash_watcher.dart';
 import 'package:pockethands/features/apk_install/apk_detect_service.dart';
 import 'package:pockethands/features/apk_install/apk_installer.dart';
+import 'package:pockethands/features/apk_install/detect_cache_store.dart';
 import 'package:pockethands/features/apk_install/install_app_bar_action.dart';
 import 'package:pockethands/features/web_install/web_build_service.dart';
 import 'package:pockethands/features/web_install/web_detect_service.dart';
@@ -86,6 +87,11 @@ Future<void> _pump(
         webDetectServiceProvider.overrideWithValue(_FakeWebDetect(web)),
         apkInstallerProvider.overrideWithValue(_FakeInstaller()),
         apkCrashChannelProvider.overrideWithValue(_FakeCrashChannel()),
+        // In-memory detect cache so apkDetectProvider/webDetectProvider don't
+        // touch the disk-backed PrefsDetectCacheStore (which errors/hangs in a
+        // bare widget-test sandbox → the FutureProvider errors → the gate
+        // renders nothing). Mirrors install_app_bar_action_test.dart.
+        detectCacheStoreProvider.overrideWithValue(InMemoryDetectCacheStore()),
         // Default: no persisted server sites (deterministic, no network). The
         // deployed-flip cases override webInstalledUrlProvider directly, which
         // short-circuits this. T-D3 made the URL derive from this list.

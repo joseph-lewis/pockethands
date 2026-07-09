@@ -1,5 +1,33 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-509 @ 2026-07-09 22:39 (Prime-assisted)
+- Task: I5 — Multi-target install picker (tracker line 87).
+- Result: ok
+- Notes: `install_multi_target_test.dart` and `install_multi_target_persistent_test.dart`
+  already existed with full coverage of the picker's state machine (web-only →
+  Install; deployed web → Open; both targets → "Install as… [Android] [Web]"
+  picker; neither → nothing rendered) but were both failing: the widget
+  rendered nothing even with correctly-faked detect services. Root cause:
+  neither file overrode `detectCacheStoreProvider`, so `apkDetectProvider`/
+  `webDetectProvider` fell through to the real disk-backed
+  `PrefsDetectCacheStore`, which errors in the bare widget-test sandbox → the
+  FutureProvider errors → the install gate silently renders nothing (3rd
+  occurrence of this pattern, see guardrails iter-252/iter-507). Fix: added
+  `detectCacheStoreProvider.overrideWithValue(InMemoryDetectCacheStore())` to
+  both files' ProviderScope overrides, matching the pattern already used in
+  `install_app_bar_action_test.dart`.
+- Tests: `flutter test test/features/web_install/install_multi_target_test.dart
+  test/features/web_install/install_multi_target_persistent_test.dart
+  --timeout=30s` → all cases pass. `flutter analyze` on both files → No issues
+  found. Directory-wide `flutter test test/features/web_install/
+  test/features/apk_install/` has 17 pre-existing failures in unrelated files
+  (crash_dialog, auto_deploy_sheet, web_dedup_e2e, etc.) — untouched by this
+  diff, out of scope for I5.
+- Files committed: `.homer/guardrails.md`, `.homer/journal.md`,
+  `.homer/tracker.md`,
+  `pockethands/test/features/web_install/install_multi_target_test.dart`,
+  `pockethands/test/features/web_install/install_multi_target_persistent_test.dart`.
+
 ### iter-215 @ 2026-07-09 06:37 (second pass, same slot)
 - Task: I1b — Web build (tracker line 70), applying oracle answer
   `Q-20260708T204434Z-iter215-stuck.md` which prescribed verifying via
