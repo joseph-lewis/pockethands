@@ -511,9 +511,11 @@ void main() {
       expect(find.byKey(const ValueKey('composer-attachment-0')),
           findsOneWidget);
       // Send button enabled (attachment-only is a valid send).
-      final sendBtn = tester.widget<IconButton>(
+      // The send button is rendered as an InkResponse (onTap+onLongPress share
+      // one gesture arena member — see D4 fix in guardrails), not an IconButton.
+      final sendBtn = tester.widget<InkResponse>(
           find.byKey(const ValueKey('composer-send-button')));
-      expect(sendBtn.onPressed, isNotNull);
+      expect(sendBtn.onTap, isNotNull);
 
       // Staging area drained.
       final element = tester.element(find.byType(MaterialApp));
