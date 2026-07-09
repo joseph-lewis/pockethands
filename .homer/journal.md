@@ -1963,3 +1963,8 @@ Gates: flutter test (5 ralph screen suites) --timeout=30s EXIT 0 (61 passed, 0 n
 - Lint: `flutter analyze test/share_intake_test.dart` clean.
 - Files changed: `pockethands/test/share_intake_test.dart` (cast fix),
   `.homer/guardrails.md` (Prime lesson).
+
+### iter-536 @ 2026-07-10 02:16
+- Task: L3 — Full-app regression gate (scoped slice: `composer_test.dart` from the failing-test backlog).
+- Result: ok
+- Notes: Following the iter-535 guardrail to attack L3 one failing file at a time, fixed the two pre-existing `composer_test.dart` failures caused by the D4 send-button implementation changing the stable `composer-send-button` widget from an `IconButton` to an `InkResponse`. Updated the test casts from `tester.widget<IconButton>(...).onPressed` to `tester.widget<InkResponse>(...).onTap` for the disabled/enabled assertions. Verified with `flutter test test/composer_test.dart --timeout=30s` → 34/34 GREEN and full `flutter analyze` → No issues found. Did NOT check the L3 box because the full-app regression gate is not complete yet; remaining failures should continue one file at a time (next known slice: `clipboard_paste_composer_test.dart`).
