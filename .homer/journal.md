@@ -1743,6 +1743,27 @@ Tests: none needed — pure tracker.md housekeeping commit, no lib/ or test/ cha
   `.homer/tracker.md` (K1 checkbox + note), `.homer/journal.md` (this entry).
 - Result: task_completed
 
+## iter-520 — FOLLOW-UP re-enable rules_global_screen_test FAB test
+- Task: FOLLOW-UP: re-enable the RulesGlobalScreen "FAB opens editor; Save PUTs
+  to /api/v1/user-skills/<name>" widget test (tracker line 94).
+- Result: failed
+- Summary: Attempted to remove `skip: true` from the FAB test in
+  `pockethands/test/rules_global_screen_test.dart`. Confirmed the in-memory
+  `AppDatabase`/`appDatabaseProvider` override from iter-519 IS present in
+  `_harness` for this test — ruling out the originally-suspected cause. Ran
+  the scoped test (`flutter test test/rules_global_screen_test.dart
+  --timeout=30s --plain-name "FAB opens editor"`) and it still hangs the full
+  30s, then the flutter_tester subprocess crashes with
+  `TestDeviceException(SIGTERM)`. This is a genuine deadlock in the
+  tap-save → saveSkill → PUT → refresh → GET → writeBlob → pumpAndSettle
+  chain, not a missing-mock issue. Reverted the un-skip (`git checkout -- .`)
+  — test stays `skip: true`; the FOLLOW-UP tracker line is unchanged.
+  Recorded a guardrail lesson with concrete next-attempt guidance
+  (tester.pump() step-through tracing) so future iters don't re-try the same
+  blind un-skip.
+- Files: `.homer/guardrails.md` (lesson only — code change was reverted).
+- Tests: n/a (no code change landed; guardrails-only commit).
+
 ## iter-519 — K2 System Prompt + Rules (global & project)
 - Verified K2 code paths via the rules/system-prompt test suites. Found
   `rules_global_screen_test.dart` widget tests failing on a pending

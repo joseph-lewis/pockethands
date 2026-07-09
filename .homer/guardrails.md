@@ -1,5 +1,38 @@
 # Homer Guardrails — Hard-Won Lessons
 
+### [2026-07-10] iter-520 LESSON — FOLLOW-UP re-enable rules_global_screen_test FAB test: STILL hangs even with in-memory DB wired
+- **Trigger:** tried un-skipping `testWidgets('FAB opens editor; Save PUTs to
+  /api/v1/user-skills/<name>', skip: true, ...)` in
+  `pockethands/test/rules_global_screen_test.dart` (~L410) per the tracker
+  FOLLOW-UP line. The in-memory `AppDatabase`/`appDatabaseProvider` override
+  (iter-519's fix) is already wired into `_harness` for ALL tests in this file,
+  including this one — so the "no DB override" theory in the original
+  FOLLOW-UP note is NOT the remaining cause.
+- **Symptom:** removing `skip: true` and running
+  `flutter test test/rules_global_screen_test.dart --timeout=30s --plain-name
+  "FAB opens editor"` hangs for the full 30s timeout, then the flutter_tester
+  subprocess crashes with `TestDeviceException(Shell subprocess crashed with
+  SIGTERM (-15))` — a genuine deadlock in the test body (tap save →
+  `saveSkill` → PUT → `refresh()` → GET → `writeBlob` → `pumpAndSettle`
+  chain), not a missing-mock issue. `pumpAndSettle` never returns; something
+  keeps scheduling frames/microtasks past the adapter's scripted PUT+GET
+  replies.
+- **Not yet root-caused.** Candidates for next attempt: (a) the `_FakeAdapter`
+  might not resolve the PUT/GET futures in the same microtask tick
+  `pumpAndSettle` expects (needs a `pump()` step-through with explicit
+  durations instead of `pumpAndSettle()`); (b) `RulesListController.refresh()`
+  re-entrant call from `saveSkill()` after `saveSkill` already set
+  `busyName` could be racing state updates that keep triggering rebuilds.
+  Needs a `tester.pump(Duration(...))` step-through investigation, not another
+  blind un-skip attempt.
+- **Action taken:** reverted the un-skip (`git checkout -- .`) — the test
+  stays `skip: true`. Do NOT re-attempt this FOLLOW-UP with a plain "remove
+  skip: true and run" — that was already tried in iter-519 (which added the DB
+  override) and now again in iter-520 (confirmed override present, still
+  hangs). Next attempt MUST add `tester.pump()` step-through tracing (log
+  each pump's frame count / pending timers) before touching the skip flag.
+
+
 ### [2026-07-09 22:45] iter-510 — I4 live-device FOLLOW-UP: got a real live session + real APK install, ran out of budget before the forced-crash leg
 - **Trigger:** FOLLOW-UP: I4 live-device leg (tracker line 86). Launched
   `flutter run -d RF8R11D6J9T --debug` fresh (physical Galaxy device was already
