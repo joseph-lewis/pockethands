@@ -1711,3 +1711,8 @@ Tests: none needed — pure tracker.md housekeeping commit, no lib/ or test/ cha
   runs the scoped test dir + analyze BEFORE hunting phantom bugs on J-series.
 - Files: `.homer/tracker.md` (box flip + note), `.homer/guardrails.md` (lesson).
 - Commit: 75a18b6c.
+
+## iter-517 — 2026-07-09
+- **Task:** J4 — Resumed-chat pagination & scroll.
+- **Action:** Code-verified: ran `flutter test test/chat_screen_test.dart --timeout=60s` (56/56 pass, incl. seed-pagination "Load earlier" tests, scroll-preservation-on-prepend, no-yank-while-reading-history, auto-stick-to-bottom, event dedup) and `flutter analyze lib/features/conversations/chat_screen.dart` (No issues found). Feature already fully implemented per RESUMED_CHAT_PAGINATION_AND_SCROLL_FIX_2026-06-18.md.
+- **Result:** ok
