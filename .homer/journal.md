@@ -1694,3 +1694,20 @@ Tests: none needed — pure tracker.md housekeeping commit, no lib/ or test/ cha
 - Files changed: .homer/tracker.md, .homer/guardrails.md, .homer/journal.md,
   .homer/questions/answered/Q-20260709T133920Z-iter514-i4-live-device-human-blocker.answer.md (new),
   .homer/questions/pending/Q-20260709T133920Z-iter514-i4-live-device-human-blocker.md (removed).
+
+### iter-516 @ 2026-07-09 23:47 (Oracle Prime rescue)
+- Task: J3 — View + Continue an IDE chat (tracker line 90).
+- Result: OK. Worker stalled 4+ rounds hunting a phantom "conversation not
+  found / seed / summarizer bug" in the ide_chats feature, changing zero files.
+  Prime broke the logjam: ran the scoped gate FIRST —
+  `flutter test test/features/ide_chats/ --timeout=30s` → 70 tests pass, and
+  `flutter analyze lib/features/ide_chats/` → clean. J3's whole flow (read-only
+  viewer render, Continue-in-GoCode repo auto-resolve + picker fallback, resume
+  seed, sandbox warmup, offline→local-chat routing, offline summarizer degrade)
+  is already GREEN-tested. Like J1 (iter-512), J3 is a CODE-PATH-VERIFY box, not
+  a live-device task — the "Fix any bug" clause is vacuously satisfied.
+- Fix: checked the J3 box with a detailed CODE-PATH-DONE evidence note citing
+  the specific passing test files; recorded a guardrail lesson so the worker
+  runs the scoped test dir + analyze BEFORE hunting phantom bugs on J-series.
+- Files: `.homer/tracker.md` (box flip + note), `.homer/guardrails.md` (lesson).
+- Commit: 75a18b6c.
