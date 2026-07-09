@@ -425,7 +425,7 @@ void main() {
       // Send button is disabled before any input.
       final sendBtnFinder =
           find.byKey(const ValueKey('composer-send-button'));
-      expect(tester.widget<IconButton>(sendBtnFinder).onPressed, isNull);
+      expect(tester.widget<InkResponse>(sendBtnFinder).onTap, isNull);
 
       // Open sheet + tap "File from device".
       await tester.tap(find.byKey(const ValueKey('composer-attach-button')));
@@ -441,7 +441,7 @@ void main() {
       expect(find.text('notes.txt'), findsOneWidget);
 
       // Send is now enabled even with empty text (file-only is valid).
-      expect(tester.widget<IconButton>(sendBtnFinder).onPressed, isNotNull);
+      expect(tester.widget<InkResponse>(sendBtnFinder).onTap, isNotNull);
     });
 
     testWidgets('tapping × removes the chip and disables send again',
@@ -479,9 +479,9 @@ void main() {
 
       expect(find.byKey(const ValueKey('composer-file-row')), findsNothing);
 
-      final sendBtn = tester.widget<IconButton>(
+      final sendBtn = tester.widget<InkResponse>(
           find.byKey(const ValueKey('composer-send-button')));
-      expect(sendBtn.onPressed, isNull);
+      expect(sendBtn.onTap, isNull);
     });
 
     testWidgets(
