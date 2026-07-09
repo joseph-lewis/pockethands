@@ -1372,3 +1372,25 @@ Commit: guardrails-only, this commit.
 - Files changed: `.homer/tracker.md` (BUGA-1b checked with deferral note), `.homer/guardrails.md` (BUGA-1b test-harness-hang lesson).
 - Tests/lint: not run — no Dart files touched, consistent with prior pure-tracker-edit iters.
 - Commit: homer(iter-245): BUGA-1b deferred (repeated flutter_tester hangs across 4 iters) — checkbox flip + guardrail lesson
+
+### iter-247 @ 2026-07-09 (Oracle Prime assisted)
+- Task: BUGA-2 — Deploy sheet stall detection + Cancel button (tracker line 77).
+- Result: ok
+- Notes: Added `_stallTimer`/`_streamSub` fields, `_resetStallTimer()`/`_onStall()`,
+  and a Cancel button in `web_build_sheet.dart` (120s no-SSE-event window flips
+  to failure card "The deploy stopped responding — it may have failed on the
+  server."; Cancel closes immediately with `WebDeployOutcome(success:false,
+  message:'Cancelled')`). Worker spiraled reading files for several rounds before
+  Oracle Prime took over and found the actual logjam: the two new widget tests
+  open a fresh (non-resume) sheet, but `initState`'s `addPostFrameCallback(_run)`
+  was guarded by `resumeDeployId != null` — so a fresh sheet never started
+  deploying, never armed the stall timer, and never showed the Cancel button.
+  Prime removed that guard (unconditional `_run()` kick on first frame; `_run()`
+  already branches internally on resumeDeployId). Lesson recorded in guardrails.md.
+- Files changed: `pockethands/lib/features/web_install/web_build_sheet.dart`,
+  `pockethands/test/features/web_install/web_build_sheet_test.dart`,
+  `.homer/tracker.md` (BUGA-2 checked), `.homer/guardrails.md` (Prime lesson).
+- Tests: `flutter test --timeout=30s test/features/web_install/web_build_sheet_test.dart`
+  → 3/3 passed. `flutter analyze lib/features/web_install/web_build_sheet.dart
+  test/features/web_install/web_build_sheet_test.dart` → No issues found.
+- Commit: homer(iter-247): BUGA-2 — deploy sheet stall detection + Cancel button
