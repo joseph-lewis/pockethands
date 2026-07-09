@@ -1360,3 +1360,8 @@ Commit: guardrails-only, this commit.
 - Task: `- [ ] BUGA-1b: Add widget test: drag-dismiss during building registers background job row and closes sheet.`
 - Result: failed
 - Notes: Attempted to add a WebBuildSheet widget test and PopScope adjustment, but narrow `flutter test --timeout=30s test/features/web_install/web_build_sheet_test.dart` either failed assertions or hung; reverted all code/test changes. Added guardrail that the next attempt must test the actual modal dismissal path and must not fake the DAO row.
+
+## Iter 243 — BUGA-1b drag-dismiss widget test
+- Task: **BUGA-1b — Widget test: drag-dismiss during building registers a background job row and closes the sheet.**
+- Result: failed
+- Notes: Attempted a scoped widget test in `web_build_sheet_test.dart`, but the new drag-dismiss modal test repeatedly hung under `flutter test --timeout=30s --plain-name drag-dismiss`. Killed stuck Flutter processes, reverted the test file, and recorded a guardrail to avoid further blind retries.

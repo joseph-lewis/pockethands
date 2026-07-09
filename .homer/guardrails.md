@@ -857,3 +857,7 @@ When a tracker task bundles a code change PLUS ≥2 tests PLUS analyze, split it
 - Do not fake the background_jobs row in `web_build_sheet_test.dart`; that tests Drift, not WebBuildSheet drag-dismiss.
 - A valid BUGA-1b test must open `WebBuildSheet.show(...)` as a modal, start a never-ending deploy, drive the sheet dismissal/pop path, and assert the DAO row from sheet code.
 - If Flutter tests hang after the first expectation, kill promptly and ask oracle for the exact dismissal gesture/PopScope pattern rather than patching around it.
+
+### [2026-07-09 12:50] iter-243 — BUGA-1b drag-dismiss widget test attempt hung despite bounded pumps
+- **Trigger:** Added a drag-dismiss WebBuildSheet modal test around a never-emitting stream fake and in-memory Drift DB; scoped `flutter test --plain-name drag-dismiss` hung past external 75-120s timeouts.
+- **Lesson:** Do not keep editing this test blindly. Next attempt should first isolate whether modal drag dismissal waits on the route future / PopScope / fake stream teardown, possibly by testing the state method through a focused widget harness or using an immediately-controlled stream, not the existing never-emitting fake.
