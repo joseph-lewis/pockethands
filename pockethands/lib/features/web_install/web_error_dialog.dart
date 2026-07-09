@@ -91,7 +91,8 @@ String buildWebErrorSeed({
     ..writeln()
     ..writeln('Repo: $repo ($gitProvider)')
     ..writeln(
-        'Ref: ${(ref != null && ref.isNotEmpty) ? ref : '(default branch)'}')
+      'Ref: ${(ref != null && ref.isNotEmpty) ? ref : '(default branch)'}',
+    )
     ..writeln(
       'Module: ${(moduleDir != null && moduleDir.isNotEmpty) ? moduleDir : '(repo root)'}',
     );
@@ -145,7 +146,8 @@ class WebBuildErrorDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
-    final summary = message ??
+    final summary =
+        message ??
         result.classified?['hint'] ??
         result.errorReason ??
         'The web build failed.';
@@ -253,12 +255,30 @@ void sendWebErrorToAi(
   router.pushNamed(
     ChatScreen.routeName,
     pathParameters: {'id': conversationId},
-    extra: NewChatHandoff(
-      repository: repo,
+    extra: buildWebErrorHandoff(
+      repo: repo,
       gitProvider: gitProvider,
-      selectedBranch: gitRef,
-      initialMessage: seed,
-      localTitleHint: 'Fix deploy error',
+      gitRef: gitRef,
+      seed: seed,
     ),
+  );
+}
+
+/// Build the chat handoff used by the web deploy failure self-heal flow.
+///
+/// Kept pure so I1d-2 can verify a forced build/publish failure feeds the exact
+/// error seed into ChatScreen without launching a live deploy or router.
+NewChatHandoff buildWebErrorHandoff({
+  required String repo,
+  required String gitProvider,
+  String? gitRef,
+  required String seed,
+}) {
+  return NewChatHandoff(
+    repository: repo,
+    gitProvider: gitProvider,
+    selectedBranch: gitRef,
+    initialMessage: seed,
+    localTitleHint: 'Fix deploy error',
   );
 }

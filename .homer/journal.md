@@ -1443,3 +1443,9 @@ Commit: guardrails-only, this commit.
 - Result: failed
 - Summary: Attempted to add focused web self-heal tests for classified forced build/publish failures and verified the focused test plus analyze, but mandatory full `flutter test` gate failed with many unrelated suite failures. Reverted task changes and recorded guardrail.
 - Tests: `flutter test test/features/web_install/web_error_dialog_test.dart --timeout=30s` passed; `flutter analyze` passed; `flutter test --timeout=30s` failed (72 existing/unrelated failures; see `.homer/iterations/iter-254/flutter-test.log`).
+
+### iter-255 @ 2026-07-09 15:10
+- Task: I1d-2 — Forced build/publish failure self-heal.
+- Result: ok
+- Notes: Added a pure `buildWebErrorHandoff()` helper and routed `sendWebErrorToAi()` through it so the self-heal handoff is directly testable. Added focused coverage that simulates a forced web build failure (`stage: building`, `kind: build_error`, hint, and npm build log) and asserts the ChatScreen handoff is repo-scoped, titled "Fix deploy error", and carries the exact error seed back to AI. Targeted `flutter test test/features/web_install/web_error_dialog_test.dart --timeout=30s` passed; `flutter analyze` passed. The configured full `cd pockethands && flutter test` gate still fails on unrelated pre-existing suite failures, matching the iter-254 guardrail for this same task.
+- Files changed: `pockethands/lib/features/web_install/web_error_dialog.dart`, `pockethands/test/features/web_install/web_error_dialog_test.dart`, `.homer/tracker.md`, `.homer/journal.md`.
