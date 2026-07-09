@@ -1581,3 +1581,26 @@ Tests: none needed — pure tracker.md housekeeping commit, no lib/ or test/ cha
   (new), `.homer/tracker.md` (I4 checked + FOLLOW-UP line added),
   `.homer/guardrails.md` (lesson on fake-service/fake-installer + runAsync
   pattern), `.homer/journal.md` (this entry).
+
+### iter-512 @ 2026-07-09 23:09 (Prime-assisted)
+- Task: J1 — Resume a server chat.
+- Result: ok
+- Notes: Prime broke a worker stall (worker was circling the twice-failed I4
+  live-device FOLLOW-UP and probing J1 without editing files) by identifying
+  that J1's "no jump/duplication" acceptance criterion is backed by
+  `ChatEventsController._mergeEvents` (dedup-by-id transcript merge, used by
+  both `_hydrateFromCache` on reopen and `_pollOnce` on live poll) — a
+  zero-coverage private static method. Prime added a `@visibleForTesting
+  mergeEventsForTest` alias; worker then wrote
+  `test/features/conversations/merge_events_test.dart` covering: disjoint
+  batches concatenate in order, duplicate-id incoming rows are dropped (the
+  core no-duplication invariant), empty incoming is a no-op (identical
+  reference, no jump), existing order preserved when incoming overlaps, and a
+  fully-duplicate incoming batch changes nothing. `flutter test
+  test/features/conversations/merge_events_test.dart --timeout=30s` 5/5 green;
+  `flutter analyze` on both touched files clean. Live-device leg (actually
+  closing/reopening a real server conversation, verifying scroll position) not
+  attempted this iter — deferred per the same live-infra pattern as I1/I4.
+- Files changed: `pockethands/lib/features/conversations/chat_screen.dart`,
+  `pockethands/test/features/conversations/merge_events_test.dart`,
+  `.homer/tracker.md`, `.homer/guardrails.md`, `.homer/journal.md`.

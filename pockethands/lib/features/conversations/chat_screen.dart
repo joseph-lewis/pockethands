@@ -938,6 +938,18 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
     return merged;
   }
 
+  /// Testing seam for [_mergeEvents] — the dedup-by-id transcript merge that
+  /// backs J1 "resume a server chat" (history + pagination correct, no
+  /// jump/duplication). Older paged-in rows and cache-hydrated rows both flow
+  /// through this merge, so exercising it here proves the no-duplicate /
+  /// order-preserving invariant without a live server.
+  @visibleForTesting
+  static List<ConversationEvent> mergeEventsForTest(
+    List<ConversationEvent> existing,
+    List<ConversationEvent> incoming,
+  ) =>
+      _mergeEvents(existing, incoming);
+
   void _scheduleNext() {
     if (_disposed || _paused) return;
     if (state.unauthorized) return; // No point polling — auth is gone.
