@@ -852,3 +852,8 @@ When a tracker task bundles a code change PLUS ≥2 tests PLUS analyze, split it
 - A direct modal drag-dismiss test with a never-emitting `streamDeploy()` can satisfy assertions but leave `_run()` awaited long enough for `flutter test` to time out.
 - Do not rely on fire-and-forget dispose registration alone; first make production stream listening cancellable on dispose/background or use a fake stream that emits/cancels deterministically.
 - Keep narrow runs wrapped with OS `timeout`; the configured `flutter test` may hang after this test if outstanding async work remains.
+
+### [2026-07-09 12:20] iter-242 — BUGA-1 drag-dismiss widget test needs real modal route pop, not synthetic DB writes
+- Do not fake the background_jobs row in `web_build_sheet_test.dart`; that tests Drift, not WebBuildSheet drag-dismiss.
+- A valid BUGA-1b test must open `WebBuildSheet.show(...)` as a modal, start a never-ending deploy, drive the sheet dismissal/pop path, and assert the DAO row from sheet code.
+- If Flutter tests hang after the first expectation, kill promptly and ask oracle for the exact dismissal gesture/PopScope pattern rather than patching around it.
