@@ -1924,3 +1924,8 @@ Tests: none needed — pure tracker.md housekeeping commit, no lib/ or test/ cha
 - **Result:** ok
 - **Summary:** CODE-PATH VERIFIED. `flutter test test/features/settings/connect_agent/ --timeout=30s` 9/9 GREEN; `flutter analyze lib/features/settings/connect_agent/ test/features/settings/connect_agent/` clean. No code changes needed — pre-existing suites lock the pairing + management flows. Checked K7 box in tracker.md.
 - **Note:** iteration involved an Oracle Prime takeover to break an exploration spiral; Prime confirmed the gates were already green and the durable guardrail lesson was appended for future K-series tasks.
+
+## iter-533 — 2026-07-10
+Task: L1 — Active Runs (Autopilot tab) polling.
+Result: success
+Notes: Code-path verified via existing suite `test/active_runs_screen_test.dart` + `test/features/active_runs/active_runs_screen_test.dart` (38/38 GREEN). Fixed one stale assertion (`find.text('Chat conv-1')` → `find.byType(ChatScreen)`) left over from the 2-line-title AppBar refactor. Oracle Prime took over briefly (worker stalled exploring) to pinpoint the stale assertion; worker completed gates + tracker + commit. `flutter analyze` clean. Live-device 5s polling leg HUMAN-deferred (same class as I4/E2/E3/K10).
