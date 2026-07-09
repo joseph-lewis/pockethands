@@ -1471,3 +1471,32 @@ Tests: none needed — pure tracker.md housekeeping commit, no lib/ or test/ cha
 - Task: I3 — Auto-deploy on push
 - Result: ok
 - Notes: Found the gap: `openMenuStatusLabel` (the exact PRD-quoted status string) had no direct test despite the connect/toggle/sheet code being done since iter-008 (T-G8). Added 5-case test group in `git_connection_service_test.dart` (ON-with-commit, ON-no-pushes, OFF, building, error). `flutter test test/features/web_install/git_connection_service_test.dart` 25/25 green; `flutter analyze` clean on both touched files. Split tracker I3 into code-path (checked) + I3-HUMAN (live GitHub/GitLab webhook push + WSL redeploy, checked via standing skip-forward convention — shares I1b/I1c's WSL redeploy blocker). Guardrail lesson recorded.
+
+### iter-507 @ 2026-07-09 22:16
+- Task: I4 — APK build & install. (tracker line 85: "build an Android APK and install on-device; crash watcher active")
+- Result: failed
+- Notes: Oracle Prime identified the code-verifiable slice for I4 (no live device
+  needed — the only live `flutter run` was a different worktree/project, BusMinder,
+  not pockethands): a widget test for `ApkBuildSheet` (the "Install (APK)" flow),
+  which had zero test coverage. Wrote
+  `pockethands/test/features/apk_install/apk_build_sheet_test.dart` faking
+  `ApkBuildService` (subclass overriding startBuild/streamBuild/downloadApk/getResult)
+  and `ApkInstaller` (subclass overriding canInstall/requestInstallPermission/
+  installApk/isInstalled/getInstalledVersion/openApp), asserting the happy path
+  reaches `apk-build-success`/`apk-build-done-button`/`apk-build-timer` and the
+  error path reaches `apk-build-failure`/`apk-build-close-button`. The file compiled
+  clean after two fixes (Dio() super-call, extra ApkInstaller abstract methods) but
+  `flutter test ... --timeout=30s` HUNG twice (exit 124) even after replacing
+  `pumpAndSettle()` with a bounded 20x `tester.pump(50ms)` loop. Root cause: the
+  sheet mixes a real `Timer.periodic` (1s elapsed-timer ticker) with real async
+  `Future`/`Stream` awaits over the injected fake stream — plain `tester.pump()`
+  calls don't reliably drive real (non-fake-clock) async generators/Timers to
+  completion within the test harness, and the test never reached a terminal phase.
+  Per the "max ONE retry on the same flaky test" guardrail rule, reverted the new
+  test file (`git checkout` / rm), kept `.homer/guardrails.md` updated with a
+  detailed follow-up note (needs `package:fake_async` / `tester.runAsync()`
+  approach, or a testable-seam check on the sheet's ticker/stopwatch) so the next
+  iteration doesn't re-diagnose from scratch. No other files changed. Working tree
+  now clean except the guardrails.md lesson, which is being committed as this
+  iteration's sole change (a lesson-only commit, matching the guardrail-fail
+  protocol: revert code, record lesson, exit HOMER_ITER_FAIL).
