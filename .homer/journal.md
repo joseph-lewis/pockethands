@@ -2000,3 +2000,21 @@ Gates: flutter test (5 ralph screen suites) --timeout=30s EXIT 0 (61 passed, 0 n
 - Result: failed
 - Notes: Investigated repeated L3 failure. Scoped `test/project_detail_screen_test.dart` was made green locally, but the required full `flutter test --timeout=30s` still failed with 44 remaining failures (`+2993 ~1 -44`). Reverted code/test changes per guardrail failure path and saved the partial stale-test repair diff in `.homer/iterations/iter-543/partial-fix.diff`.
 - Gates: `flutter analyze` passed before revert; full `flutter test --timeout=30s --reporter=compact` failed.
+
+### iter-545 @ 2026-07-10 (Oracle Prime rescue) — L3 slice: project_detail_screen D2.3
+- Task: **L3 — Full-app regression gate** (Prime rescue; worker spiraled 3× with no done()).
+- Result: partial_success_committed
+- **Diagnosis of the spiral:** prior iters kept (1) re-running the whole 4-min suite to rediscover failures (burning the 30-min budget → no done()), and (2) REVERTING correct slice fixes on the L3 iter per the guardrail failure path — so the same project_detail_screen fix was lost 3×.
+- **Action:** the uncommitted working-tree diff (from a dead worker) was a CORRECT fix — implements D2.3 "only show 'No chats yet' when BOTH app conversations AND synced IDE chats are empty" in `project_detail_screen.dart`, plus repairs the stale test (`_FakeServerConfigController` returning empty baseUrl to match provider override keys + bounded pumps instead of `pumpAndSettle`). Committed it as a slice (927b6a15). Scoped test 4/4 green; `flutter analyze` clean.
+- **Did NOT check L3 box:** full suite still has 42 failures across ~14 files. Enumerated the EXACT remaining failing-test inventory into guardrails.md (iter-545 Prime lesson) so the cheap worker attacks one file per iter without re-running the whole suite. Highest-ROI next slice: `test/features/web_install/*` (15 failures share one root — `find.byKey('web-install-button')` finds 0).
+- Gates: `flutter test test/features/projects/project_detail_screen_test.dart --timeout=30s` → 4/4; `flutter analyze` → No issues found.
+- Full-suite baseline log: `.homer/iterations/iter-545/fulltest.log` (+2994 ~1 -43, now -42 with this slice).
+
+### iter-546 @ 2026-07-10 (Oracle Prime rescue + worker) — L3 slice: web_install/* (15 failures fixed)
+- Task: **L3 — Full-app regression gate** (Prime rescue; worker's repeated flutter-PATH-prefix calls were misdiagnosed as a spiral by the outer loop, but Prime confirmed real work was in progress).
+- Result: success_committed
+- **Root cause of the 15 web_install failures:** the apk/web detect providers read `detectCacheStoreProvider`, which defaults to a SharedPreferences-backed store unavailable in widget tests, so the detect futures never resolved and `find.byKey('web-install-button')` found 0 widgets (same class of bug as guardrails iter-509).
+- **Fix:** added `detectCacheStoreProvider.overrideWithValue(InMemoryDetectCacheStore())` (import `package:pockethands/features/apk_install/detect_cache_store.dart`) to the provider overrides in `web_install_button_states_test.dart`, `web_open_autodeploy_status_test.dart`, `web_dedup_e2e_test.dart`, `web_update_action_test.dart`, `auto_deploy_sheet_test.dart`.
+- Gates: `flutter test test/features/web_install/{web_install_button_states,web_open_autodeploy_status,web_dedup_e2e,web_update_action,auto_deploy_sheet}_test.dart --timeout=30s` → **31/31 GREEN**; `flutter analyze` (full project) → **No issues found**.
+- **Did NOT check L3 box:** remaining failures per iter-545 inventory (now minus web_install's 15): `project_detail_screen_test.dart`(older dup, 3), `file_picker_composer_test.dart`(2), `image_picker_composer_test.dart`(2), `settings_hub_golden_test.dart`(6), `profiles_list_controller_test.dart`(4), `project_settings_screen_test.dart`(1), `projects_offline_cache_widget_test.dart`(1), `llm_profiles_screen_test.dart`(6), `push_notification_ide_launch_test.dart`(1), `push_notification_ralph_decoder_test.dart`(2). Recorded a durable lesson in guardrails.md pointing the next iter at `file_picker_composer_test.dart`/`image_picker_composer_test.dart` (highest ROI, likely same IconButton→InkResponse cast pattern).
+- Commits: `480f6d51` (test fix), `0d20ea8b` (guardrails lesson).
