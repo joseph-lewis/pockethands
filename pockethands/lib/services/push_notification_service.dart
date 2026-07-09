@@ -873,14 +873,24 @@ class _PushNotificationListenerState
       // background refresh will pick it up anyway.
     }
 
-    // DELIVERABLE 3: ralph_completed / ralph_advanced route to the
-    // monitoring page (dashboard) so the user sees the loop analytics.
+    // ralph_completed / ralph_advanced route to the conversation (chat) so
+    // the user lands on the finished/advanced loop transcript. (Superseded
+    // the earlier "route to the Ralph dashboard" behavior in the T12
+    // IDE-launch work — a completion/advance push, including one launched
+    // from a desktop IDE with `origin: ide-launch`, deep-links into the
+    // launched loop's conversation, not the analytics dashboard.) Foreground
+    // suppression still applies: if the user is already viewing that exact
+    // chat there's nothing to route.
     if (push.kind == PushNotificationKind.ralphCompleted ||
         push.kind == PushNotificationKind.ralphAdvanced) {
+      final foregrounded = ref.read(foregroundedConversationIdProvider);
+      if (foregrounded == push.conversationId) {
+        return;
+      }
       _deepLinkPush(
         router,
-        kRalphDashboardRouteName,
-        pathParameters: {'projectId': push.conversationId},
+        kChatRouteName,
+        pathParameters: {'id': push.conversationId},
       );
       return;
     }
