@@ -1314,3 +1314,10 @@ Widget tests that pump `InstallAppBarAction` MUST override the full transitive p
   `Future.delayed`/periodic timer and make it a `Timer` field cancelled in
   `dispose()`. Do NOT waste rounds re-reading the test harness; grep the
   controller/service the widget uses for `Future.delayed(` and `Timer(`.
+
+### 2026-07-10 LESSON (Prime, iter-551) — settings_hub_golden_test: STALE goldens, use --update-goldens (do NOT spiral re-running plain flutter test)
+- **Symptom:** `test/features/settings/settings_hub/settings_hub_golden_test.dart` fails all 6 goldens (light/dark × 360/412/768), pixel diffs ~2.8–7.35%. Diff bbox is bottom-of-list content, not a layout bug.
+- **Root cause:** the goldens (`test/goldens/settings_hub/*.png`) were baselined 2026-06-05 (commit 874eff0c). `settings_hub_screen.dart` has had FOUR legitimate content-adding commits since (Project Configs row, GoCode Notify consolidation, local-models row, per-project config view — HEAD 6ef6c59c). The screen legitimately grew rows → goldens are stale, NOT a regression.
+- **FIX (verified this iter):** regenerate with `flutter test --update-goldens test/features/settings/settings_hub/settings_hub_golden_test.dart --timeout=30s`, then re-run WITHOUT the flag to confirm 6/6 green. `flutter analyze` → clean.
+- **Do NOT** keep re-running plain `flutter test` on this file expecting it to pass — it never will until you --update-goldens. This is the exact stale-golden case the L3 inventory flagged for settings_hub_golden_test (6 mismatches).
+- **Commit** the 6 updated `test/goldens/settings_hub/*.png` (the `failures/*` diff artifacts are already git-tracked from a prior auto-iter — committing them alongside is harmless).
