@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:pockethands/features/ide_chats/ide_chats_service.dart';
 import 'package:pockethands/features/settings/connect_agent/connect_agent_service.dart';
 import 'package:pockethands/features/settings/notify/notify_settings.dart';
 import 'package:pockethands/features/settings/notify/notify_settings_screen.dart';
@@ -103,6 +104,37 @@ class _FakeConnectAgentService extends ConnectAgentService {
   }
 }
 
+/// In-memory `IdeChatsService` for the "Sync my IDE chat" group (J2): starts
+/// with the opt-in gate OFF and records the value the toggle PUT so tests can
+/// assert the confirm-then-persist flow without any wire.
+class _FakeIdeChatsService extends IdeChatsService {
+  _FakeIdeChatsService() : super(dio: Dio());
+
+  bool syncEnabled = false;
+  bool getCalled = false;
+  final List<bool> setCalls = <bool>[];
+
+  @override
+  Future<bool> getSyncEnabled({
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    getCalled = true;
+    return syncEnabled;
+  }
+
+  @override
+  Future<bool> setSyncEnabled({
+    required String baseUrl,
+    required bool enabled,
+    CancelToken? cancelToken,
+  }) async {
+    setCalls.add(enabled);
+    syncEnabled = enabled;
+    return enabled;
+  }
+}
+
 NotifySettingsLoadOk _ok(
   NotifySettings settings, {
   String updatedBy = 'app',
@@ -121,6 +153,7 @@ Future<void> _pump(
   WidgetTester tester,
   _FakeNotifyService fake, {
   _FakeConnectAgentService? connect,
+  _FakeIdeChatsService? ideChats,
 }) async {
   // A tall surface so the whole single-scroll screen (now several groups deep)
   // is laid out without any item falling outside the ListView's cache extent —
@@ -135,6 +168,8 @@ Future<void> _pump(
         notifySettingsServiceProvider.overrideWithValue(fake),
         connectAgentServiceProvider
             .overrideWithValue(connect ?? _FakeConnectAgentService()),
+        ideChatsServiceProvider
+            .overrideWithValue(ideChats ?? _FakeIdeChatsService()),
       ],
       child: const MaterialApp(home: NotifySettingsScreen()),
     ),
@@ -669,5 +704,55 @@ void main() {
     await _pump(tester, fake);
 
     expect(find.byKey(const ValueKey('notify-overrides-tile')), findsOneWidget);
+  });
+
+  // ---- J2: "Sync my IDE chat" toggle (FUTURE_PRD_IDE_CHAT_LINK) ----
+
+  testWidgets('J2: sync toggle loads OFF by default and shows the view row',
+      (tester) async {
+    final ide = _FakeIdeChatsService();
+    await _pump(tester, _FakeNotifyService(), ideChats: ide);
+
+    expect(ide.getCalled, isTrue);
+    final sw = tester.widget<SwitchListTile>(
+        find.byKey(const ValueKey('ide-chat-sync-toggle')));
+    expect(sw.value, false);
+    expect(find.byKey(const ValueKey('ide-chat-sync-view')), findsOneWidget);
+  });
+
+  testWidgets(
+      'J2: enabling sync shows the data-export dialog; Cancel does NOT persist',
+      (tester) async {
+    final ide = _FakeIdeChatsService();
+    await _pump(tester, _FakeNotifyService(), ideChats: ide);
+
+    await tester.tap(find.byKey(const ValueKey('ide-chat-sync-toggle')));
+    await tester.pumpAndSettle();
+
+    // Data-export confirmation dialog appears.
+    expect(find.text('Sync your current IDE chat?'), findsOneWidget);
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    expect(ide.setCalls, isEmpty);
+    final sw = tester.widget<SwitchListTile>(
+        find.byKey(const ValueKey('ide-chat-sync-toggle')));
+    expect(sw.value, false);
+  });
+
+  testWidgets('J2: accepting the data-export dialog persists ON', (tester) async {
+    final ide = _FakeIdeChatsService();
+    await _pump(tester, _FakeNotifyService(), ideChats: ide);
+
+    await tester.tap(find.byKey(const ValueKey('ide-chat-sync-toggle')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Enable'));
+    await tester.pumpAndSettle();
+
+    expect(ide.setCalls, <bool>[true]);
+    final sw = tester.widget<SwitchListTile>(
+        find.byKey(const ValueKey('ide-chat-sync-toggle')));
+    expect(sw.value, true);
   });
 }
