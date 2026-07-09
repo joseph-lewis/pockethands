@@ -1438,3 +1438,8 @@ Commit: guardrails-only, this commit.
 - **Files committed:** `.homer/guardrails.md`, `.homer/tracker.md`,
   `pockethands/test/features/web_install/web_open_metadata_test.dart`.
 - **Commit:** homer(iter-253): I1d-1 — finalize Open menu metadata test fix (orphaned diff from crashed iter-252 continuation)
+
+## iter-254 — I1d-2 forced build/publish failure self-heal
+- Result: failed
+- Summary: Attempted to add focused web self-heal tests for classified forced build/publish failures and verified the focused test plus analyze, but mandatory full `flutter test` gate failed with many unrelated suite failures. Reverted task changes and recorded guardrail.
+- Tests: `flutter test test/features/web_install/web_error_dialog_test.dart --timeout=30s` passed; `flutter analyze` passed; `flutter test --timeout=30s` failed (72 existing/unrelated failures; see `.homer/iterations/iter-254/flutter-test.log`).
