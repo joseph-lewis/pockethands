@@ -1386,3 +1386,21 @@ Widget tests that pump `InstallAppBarAction` MUST override the full transitive p
   `HUMAN|real device|Marionette|on-device|physical`. D7-FOLLOW-UP needs a real
   Android device + native SpeechRecognizer. No headless-runnable task remains →
   exit HOMER_ALL_DONE, do not spiral.
+
+### 2026-07-10 LESSON (Prime, iter-562) — verify_reopen spiral: the verifier counts UNCHECKED BOXES, not the Q-verify snapshot
+- **Symptom:** iters 558→562 each report `HOMER_ALL_DONE`, but runner.log shows
+  `[verify] verify budget exhausted (2/2) BUT 11 tracker task(s) still unchecked —
+  refusing to accept completion; forcing continue.` → loop re-opens on Oracle Prime
+  forever, burning the expensive model.
+- **Root cause:** the post-loop verifier keys off `grep -c '^- \[ \]' tracker.md`.
+  It does NOT read `Q-verify-*.md` or honor `(HUMAN)` tags. So refreshing the
+  Q-verify snapshot (iter-561) or re-affirming ALL_DONE (iters 558–560) is a
+  NO-OP — the box count is still 11, so it re-opens.
+- **Correct terminal action when the only remaining boxes are genuine human-only
+  blockers:** DO NOT re-affirm ALL_DONE (it will re-open). Raise a
+  `severity: user_blocking` question — that HALTS the loop cleanly (no oracle
+  spin, no Prime spend) and puts the decision in front of the human, who must
+  either run the live-device tasks manually or mark them out-of-scope in the
+  tracker. See `.homer/questions/pending/Q-20260710T060143Z-iter562-verify-reopen-halt.md`.
+- **Do NOT** check the 11 `(HUMAN)`/device boxes to satisfy the counter — that's
+  dishonest and each genuinely needs a physical Android device + Marionette session.

@@ -2231,3 +2231,28 @@ Gates: flutter test (5 ralph screen suites) --timeout=30s EXIT 0 (61 passed, 0 n
   Q-verify snapshot + appends one guardrails lesson + this entry; no
   code/secrets/scope-creep.
 - Commit: pending below.
+
+### iter-562 @ 2026-07-10 06:01 (Oracle Prime rescue — reason: verify_reopen)
+- Task: break the infinite verify_reopen spiral (iters 558→562 all re-opened).
+- Result: question_raised (severity: user_blocking — loop HALTS)
+- **True root cause (found this iter):** the post-loop verifier accepts ALL_DONE
+  ONLY when `grep -c '^- \[ \]' tracker.md` == 0. It IGNORES the Q-verify snapshot
+  and IGNORES `(HUMAN)` tags. runner.log proves it verbatim:
+  `[verify] ... BUT 11 tracker task(s) still unchecked — refusing to accept
+  completion; forcing continue.` So iter-561's snapshot-refresh and iters 558–560's
+  ALL_DONE re-affirmations were ALL no-ops — the box count stayed 11, so it re-opened
+  every time and kept burning Oracle Prime.
+- **Correct fix:** stop re-affirming ALL_DONE. Raised a `user_blocking` question
+  (`Q-20260710T060143Z-iter562-verify-reopen-halt.md`) that HALTS the loop cleanly
+  (no oracle spin, no further Prime spend) and hands the 11 genuine human-only
+  blockers to the human. They must either run the live-device Marionette E2E tasks
+  manually or mark the `(HUMAN)`/device boxes out-of-scope so the verifier accepts
+  completion.
+- **Re-verified state:** `grep -c '^- \[ \]'` → 11; `... | grep -ciE 'HUMAN|real
+  device|Marionette|on-device|physical'` → 11/11. = D7-FOLLOW-UP (native Android
+  SpeechRecognizer, "Test on real device") + E2b/E3b/E4b/F3b/F4b/F6b/F7b/G1/G2/H4b
+  (all `(HUMAN)` + physical device). None headless-runnable per the task-skip policy.
+- Gates: no code touched (diff is only `.homer/*.md`); last full-suite GREEN was
+  iter-556 (3037 passed, 0 failed). Self-review: only the question file + one
+  guardrails lesson + this entry; no code/secrets/scope-creep.
+- Recorded durable guardrails lesson so the cheap worker never re-spirals on this.
