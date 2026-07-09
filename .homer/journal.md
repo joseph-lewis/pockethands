@@ -2162,3 +2162,12 @@ Gates: flutter test (5 ralph screen suites) --timeout=30s EXIT 0 (61 passed, 0 n
 - Verified: `flutter test test/push_notification_ralph_decoder_test.dart test/push_notification_ide_launch_test.dart test/push_notification_service_test.dart --timeout=30s` → 73/73 green. `flutter analyze` → clean, no issues.
 - **Did NOT check L3's box** — many other test files across the suite still fail; this is one slice. Guardrails lesson recorded so future workers don't re-stall on this same disagreement.
 - Gates: test (scoped 3 files) PASS, lint PASS. Committed f0fe60e7.
+
+### iter-556 @ 2026-07-10 (worker + Prime rescue x2)
+- Task: **L3 — Full-app regression gate** then **L4 — Final E2E report**.
+- L3: ran the FULL gate once: `cd pockethands && flutter test --timeout=30s` → 3037 passed, 1 documented skip, 0 failed ("All tests passed!"); `flutter analyze` → "No issues found!". All per-file slices from iters 505–555 had landed. Checked L3's box.
+- L4: finalized `docs/test-reports/e2e-2026-07-07/REPORT.md` — flipped issue #3 (test-harness debt) to ✅ resolved, added the L3 gate row to the Screens table, rewrote the Summary with final counts (93 items tested/passed, 9 bugs found → 6 resolved/3 documented-open, 5 fixes shipped). Checked L4's box.
+- Commits: `f7ba0768 homer(iter-556): finalize L4 E2E report — summary + L3 gate row + issue #3 resolved`.
+- Prime intervened twice this iter: once to break a false "6-rounds-no-file-change" stall (worker was re-verifying already-fixed test files one by one instead of running the full suite once), and once to correctly identify that 3 successful REPORT.md edits were real progress, NOT a spiral (false-positive spiral detector on legitimately-landing edits).
+- Remaining unchecked tracker items (11): all `(HUMAN)` live-device E2E tasks requiring a human + Marionette session + real network conditions (E2b/E3b/E4b/F3b/F4b/F6b/F7b/G1/G2/H4b), plus D7-FOLLOW-UP (real Android speech recognition — a substantial native feature, left for a future dedicated iter given round-budget constraints this iter).
+- Result: iter_ok
