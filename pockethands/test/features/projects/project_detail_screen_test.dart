@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:pockethands/core/server/server_config.dart';
 import 'package:pockethands/features/ide_chats/ide_chats_service.dart';
 import 'package:pockethands/features/projects/app_conversations_service.dart';
 import 'package:pockethands/features/projects/project_detail_screen.dart';
@@ -12,7 +13,7 @@ void main() {
       'renders synced IDE chats section when chats exist for the repo',
       (WidgetTester tester) async {
         const fullName = 'owner/repo';
-        const repoKey = 'abc123def456';
+        const repoKey = '620c3a937ce854b7';
 
         final syncedChats = [
           IdeChatSummary(
@@ -28,6 +29,9 @@ void main() {
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
+              serverConfigProvider.overrideWith(
+                () => _FakeServerConfigController(),
+              ),
               projectSyncedIdeChatsProvider
                   .call((baseUrl: '', repoKey: repoKey))
                   .overrideWith((ref) async => syncedChats),
@@ -47,7 +51,8 @@ void main() {
           ),
         );
 
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
 
         // Verify section title appears.
         expect(find.text('Synced IDE chats'), findsOneWidget);
@@ -66,6 +71,9 @@ void main() {
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
+              serverConfigProvider.overrideWith(
+                () => _FakeServerConfigController(),
+              ),
               projectSyncedIdeChatsProvider
                   .call((baseUrl: '', repoKey: ''))
                   .overrideWith((ref) async => const []),
@@ -85,7 +93,8 @@ void main() {
           ),
         );
 
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
 
         // Verify section title does NOT appear.
         expect(find.text('Synced IDE chats'), findsNothing);
@@ -100,8 +109,11 @@ void main() {
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
+              serverConfigProvider.overrideWith(
+                () => _FakeServerConfigController(),
+              ),
               projectSyncedIdeChatsProvider
-                  .call((baseUrl: '', repoKey: ''))
+                  .call((baseUrl: '', repoKey: '620c3a937ce854b7'))
                   .overrideWith((ref) async => const []),
               appConversationsSearchProvider
                   .call(const AppConversationsQuery(
@@ -119,7 +131,8 @@ void main() {
           ),
         );
 
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
 
         // Verify empty state message.
         expect(find.text('No chats yet'), findsOneWidget);
@@ -134,6 +147,9 @@ void main() {
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
+              serverConfigProvider.overrideWith(
+                () => _FakeServerConfigController(),
+              ),
               // When querying user B's project, return empty (no cross-user leakage).
               projectSyncedIdeChatsProvider
                   .call((baseUrl: '', repoKey: 'user-b-key'))
@@ -154,11 +170,21 @@ void main() {
           ),
         );
 
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
 
         // Verify user B sees no synced chats (isolated from user A).
         expect(find.text('Synced IDE chats'), findsNothing);
       },
     );
   });
+}
+
+/// Test-only [ServerConfigController] that returns an empty baseUrl so it
+/// matches the `baseUrl: ''` used in the provider overrides above (the
+/// real controller defaults to [kDefaultServerBaseUrl], which does not
+/// match those override keys and left the async providers stuck loading).
+class _FakeServerConfigController extends ServerConfigController {
+  @override
+  ServerConfig build() => const ServerConfig(baseUrl: '');
 }

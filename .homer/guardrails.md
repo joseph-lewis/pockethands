@@ -1236,3 +1236,22 @@ Widget tests that pump `InstallAppBarAction` MUST override the full transitive p
 ### [2026-07-10] iter-543 LESSON — L3 cannot be completed by fixing only first stale test
 - **Trigger:** scoped `test/project_detail_screen_test.dart` was repairable, but full `flutter test --timeout=30s` still ended at `+2993 ~1 -44`; L3 requires the whole suite green, not a partial stale-test fix.
 - **Rule:** Do not check off or commit L3 until all 44 remaining failures are triaged/fixed. The abandoned patch is saved at `.homer/iterations/iter-543/partial-fix.diff` for reuse, but it is not enough by itself.
+
+### [2026-07-10] iter-544 LESSON — project_detail_screen_test pumpAndSettle timeout is a test-harness issue
+- `ProjectDetailScreen` has settling animations/timers that make `pumpAndSettle()` time out in `test/features/projects/project_detail_screen_test.dart` even when the widget data loads.
+- For this suite, replace `pumpAndSettle()` with bounded pumps: `await tester.pump(); await tester.pump(const Duration(milliseconds: 100));`.
+- Verify with scoped command: `export PATH="$HOME/development/flutter/bin:$PATH" && cd pockethands && flutter test test/features/projects/project_detail_screen_test.dart --timeout=30s`.
+
+### [2026-07-10] iter-545 Oracle Prime — L3: STOP re-running the full suite; work this EXACT failing-file list (43 failures)
+- **Root cause of the spiral:** prior iters kept (a) re-running the whole 4-min `flutter test` to rediscover failures, burning the iter budget, and (b) REVERTING correct slice fixes on the L3 iter (guardrail failure path) — so the same `project_detail_screen_test.dart` fix was lost 3×. FIX: commit each verified slice; DO NOT revert a green-slice just because the whole suite isn't green yet. L3 box stays unchecked until zero failures, but slices accumulate.
+- **Verified full failing-test inventory (from `.homer/iterations/iter-545/fulltest.log`, HEAD + the now-committed project_detail slice):** 43 failures in these files. Attack ONE file per iter, scoped `flutter test <file> --timeout=30s`, commit when green:
+  1. `test/project_detail_screen_test.dart` — 3 fail (OLDER duplicate of the features/ one; likely same D2.3 empty-state / serverConfig-baseUrl-mismatch fix pattern).
+  2. `test/file_picker_composer_test.dart` — 2; `test/image_picker_composer_test.dart` — 2 (composer + button pickers; probably same IconButton→InkResponse or picker-plugin fake regression as composer_test/clipboard_paste).
+  3. `test/features/settings/settings_hub/settings_hub_golden_test.dart` — 6 golden mismatches (may need `--update-goldens` if the SettingsHub UI legitimately changed; confirm the diff is intentional first).
+  4. `test/features/settings/llm_profiles/profiles_list_controller_test.dart` — 4 (cache/offline controller).
+  5. `test/features/settings/project_settings/project_settings_screen_test.dart` — 1 (Autopilot models group collapse/expand).
+  6. `test/features/web_install/*` — 15 total: web_install_button_states(4), web_open_autodeploy_status(5), web_dedup_e2e(3), web_update_action(2), auto_deploy_sheet(1). SHARED root: `find.byKey('web-install-button')` finds 0 — the install-button key/widget was renamed or restructured; fix the harness key once and most of the 15 clear together. START HERE — highest ROI.
+  7. `test/features/projects/projects_offline_cache_widget_test.dart` — 1.
+  8. `test/llm_profiles_screen_test.dart` — 6 (capability-gate deferred-dialog flow).
+  9. `test/push_notification_ide_launch_test.dart` — 1; `test/push_notification_ralph_decoder_test.dart` — 2 (routing to conversation vs Home).
+- **Efficiency rule:** never re-run the whole suite to "check progress" — trust this list; only re-run whole suite ONCE, on the final L3 iter, to confirm 0 failures before checking the box.
