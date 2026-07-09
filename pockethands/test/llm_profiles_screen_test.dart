@@ -29,6 +29,7 @@ import 'package:pockethands/core/api/api_client.dart';
 import 'package:pockethands/core/auth/account.dart';
 import 'package:pockethands/core/auth/account_store.dart';
 import 'package:pockethands/core/auth/github_oauth_service.dart';
+import 'package:pockethands/core/cache/cache_scope.dart';
 import 'package:pockethands/features/conversations/profiles_service.dart';
 import 'package:pockethands/features/settings/llm_profiles/capability_probe_service.dart';
 import 'package:pockethands/features/settings/llm_profiles/llm_profiles_screen.dart';
@@ -175,6 +176,13 @@ ProviderScope _harness({
       authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
       githubOAuthServiceProvider
           .overrideWithValue(_StubGitHubOAuthService()),
+      // Force the profiles cache repository onto its null-scope passthrough
+      // (no AppDatabase, no cache timers). Without this, ProfilesRepository.read
+      // takes the real cache path and its `.timeout(2s)` DAO calls leave a
+      // pending Timer after the widget tree disposes ("A Timer is still pending
+      // even after the widget tree was disposed") — this test file only cares
+      // about the profiles list/CRUD/activate wiring, not the offline cache.
+      cacheScopeProvider.overrideWithValue(null),
       goRouterProvider.overrideWith((ref) {
         return GoRouter(
           initialLocation: LlmProfilesScreen.routePath,

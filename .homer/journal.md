@@ -1716,3 +1716,29 @@ Tests: none needed — pure tracker.md housekeeping commit, no lib/ or test/ cha
 - **Task:** J4 — Resumed-chat pagination & scroll.
 - **Action:** Code-verified: ran `flutter test test/chat_screen_test.dart --timeout=60s` (56/56 pass, incl. seed-pagination "Load earlier" tests, scroll-preservation-on-prepend, no-yank-while-reading-history, auto-stick-to-bottom, event dedup) and `flutter analyze lib/features/conversations/chat_screen.dart` (No issues found). Feature already fully implemented per RESUMED_CHAT_PAGINATION_AND_SCROLL_FIX_2026-06-18.md.
 - **Result:** ok
+
+### iter-518 @ 2026-07-09 23:55 — K1 LLM Profiles screen: CRUD/activate code-path verified, fixed pending-Timer test leak
+- Picked first-unchecked task K1 (LLM Profiles screen: list/create/edit/delete/activate CRUD).
+  `test/llm_profiles_screen_test.dart` already had full coverage for this feature. Ran the
+  scoped test file and found 8 failures — 2 in K1's actual CRUD scope (row-menu delete,
+  row-menu activate/"Set as default") and 6 in an unrelated pre-existing feature
+  (capability-gate T3 / model-discovery groups, confirmed pre-existing via `git stash`).
+- Root cause of the 2 K1-scoped failures: `ProfilesListController.activate/refresh` reads
+  through `ProfilesRepository` (the offline-cache SWR wrapper). The test `_harness` never
+  overrode `cacheScopeProvider`, so it took the real cached-scope path, which issues
+  `_dao.getActiveProfile(...).timeout(2s)` DAO calls against a real `AppDatabase` — those
+  timers outlived the widget tree in the test, tripping flutter_test's
+  "A Timer is still pending even after the widget tree was disposed" assertion.
+- Fix: added `cacheScopeProvider.overrideWithValue(null)` to the test `_harness` (forces
+  the repository's null-scope network-passthrough branch — the code path deliberately
+  designed for "no signed-in account", which also has zero cache timers). Both previously
+  failing tests (delete confirm, activate) now pass. Added the matching import
+  (`package:pockethands/core/cache/cache_scope.dart`).
+- Gates: `flutter analyze` on the 3 touched files → clean. Scoped
+  `flutter test test/llm_profiles_screen_test.dart` → all K1 CRUD/activate/list/create/edit
+  groups green (39 passing incl. the 2 fixed); the remaining 6 T3-capability-gate failures
+  are a separate feature, confirmed pre-existing at HEAD via `git stash`, left untouched
+  (out of scope for K1).
+- Files changed: `test/llm_profiles_screen_test.dart` (harness fix + import),
+  `.homer/tracker.md` (K1 checkbox + note), `.homer/journal.md` (this entry).
+- Result: task_completed
