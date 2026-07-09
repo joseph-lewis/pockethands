@@ -898,3 +898,7 @@ Widget tests that pump `InstallAppBarAction` MUST override the full transitive p
 ### [2026-07-09 15:xx] iter-254 — I1d-2 full `flutter test` gate failed with unrelated existing suite failures
 - **Trigger:** Added focused `web_error_dialog_test.dart` coverage for forced web build/publish failure self-heal; focused test passed and `flutter analyze` passed, but mandatory `cd pockethands && flutter test` failed with 72 unrelated existing failures (e.g. active_runs_screen_test/chat_screen_test/clipboard tests).
 - **Lesson for next iter:** Do not commit I1d-2 unless the configured full-suite gate passes, or an oracle/user explicitly authorizes accepting focused-test+lint when the full suite is already red.
+
+### [2026-07-09] iter-256 — Do not keep patching web_update_action_test when Open buttons are absent
+- **Trigger:** Tried to strengthen I2 by editing `web_update_action_test.dart`, but the focused test still rendered zero `web-open-button`/`web-open-menu` widgets even after overriding `webInstallStateProvider`.
+- **Lesson:** Stop editing the same widget test blindly. Next attempt should first inspect/verify the `InstallAppBarAction` detect/render preconditions (or use an existing passing web-install test harness) before adding I2 assertions.

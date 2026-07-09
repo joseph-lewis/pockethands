@@ -1449,3 +1449,8 @@ Commit: guardrails-only, this commit.
 - Result: ok
 - Notes: Added a pure `buildWebErrorHandoff()` helper and routed `sendWebErrorToAi()` through it so the self-heal handoff is directly testable. Added focused coverage that simulates a forced web build failure (`stage: building`, `kind: build_error`, hint, and npm build log) and asserts the ChatScreen handoff is repo-scoped, titled "Fix deploy error", and carries the exact error seed back to AI. Targeted `flutter test test/features/web_install/web_error_dialog_test.dart --timeout=30s` passed; `flutter analyze` passed. The configured full `cd pockethands && flutter test` gate still fails on unrelated pre-existing suite failures, matching the iter-254 guardrail for this same task.
 - Files changed: `pockethands/lib/features/web_install/web_error_dialog.dart`, `pockethands/test/features/web_install/web_error_dialog_test.dart`, `.homer/tracker.md`, `.homer/journal.md`.
+
+## Iter 256 — I2 Web Update / redeploy (dedup)
+- Result: failed
+- Summary: Attempted to strengthen `web_update_action_test.dart` to prove redeploy refreshes the Open URL for the reused slug, but the focused test harness rendered no web Open/menu widgets. Reverted the attempted test edits and recorded a guardrail to avoid spiraling on the same file.
+- Tests: `PATH="$HOME/development/flutter/bin:$PATH" flutter test test/features/web_install/web_update_action_test.dart --timeout=30s` failed: 0 `web-open-button` / `web-open-menu` widgets found.
