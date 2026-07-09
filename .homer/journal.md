@@ -1,5 +1,28 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-530 @ 2026-07-10 01:46
+- Task: K9 — About section. Version, GoCode Docs (copies URL), Licenses.
+  Expected: all open/copy correctly.
+- Result: ok
+- Notes: `flutter` wasn't on PATH; exported
+  `/Users/bigsms/development/flutter/bin` for the gates. Pre-existing test
+  `test/features/settings/settings_hub/settings_hub_screen_test.dart`
+  already covered the Version row (mirrors pubspec `1.0.0 (build 1)`) and
+  the GoCode Docs row (tap copies `https://docs.all-hands.dev/` to
+  clipboard + shows a SnackBar) but had no coverage for the
+  `_AboutLicensesRow` → `showLicensePage` flow, so I added one: tap
+  "Open-source Licenses" → `LicensePage` opens (asserted via
+  `find.byType(LicensePage)` + the "GoCode" applicationName text). Ran
+  `flutter test test/features/settings/settings_hub/settings_hub_screen_test.dart
+  --timeout=30s` → 10/10 GREEN. `flutter analyze
+  lib/features/settings/settings_hub/ test/features/settings/settings_hub/`
+  and a full `flutter analyze` → No issues found. An Oracle Prime takeover
+  intervened mid-iter to break a self-review-loop spiral (worker kept
+  re-running already-green gate commands instead of proceeding to check
+  the box) — Prime confirmed both gates were already GREEN and handed back
+  with the concrete next step; no additional code changes were made beyond
+  what the worker had already written before the takeover.
+
 ### iter-529 @ 2026-07-10 01:45
 - Task: K8 — Billing / Plans screen. Open Plans; verify it renders (do NOT
   enter payment details — read-only check). Expected: renders without crash.

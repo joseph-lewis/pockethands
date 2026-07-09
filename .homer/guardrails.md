@@ -1177,3 +1177,18 @@ Widget tests that pump `InstallAppBarAction` MUST override the full transitive p
 - **Rule:** K1–K6 were ALL closed the identical way (read their tracker lines): run the pre-existing test suite for the feature, confirm GREEN, run `flutter analyze <feature dirs>`, confirm clean, then CHECK THE BOX with a one-paragraph "CODE-PATH VERIFIED (iter-N):" summary listing the test files + counts. NO code changes needed — the suites already lock every acceptance path. The live-device leg is HUMAN-deferred (same class as I4/E2/E3), NOT this task.
 - **Concrete flow for any remaining K-task (K8/K9):** (1) `find test -path '*<feature>*'` to locate the suite; (2) `export PATH="$PATH:/Users/bigsms/development/flutter/bin"` (flutter is NOT on PATH by default); (3) `flutter test <those files> --timeout=30s`; (4) `flutter analyze <lib+test feature dirs>`; (5) if both green → flip `- [ ]`→`- [x]` with a CODE-PATH VERIFIED summary, commit, DONE. Do not explore navigation wiring / app.dart routes — that is not the acceptance gate.
 - **flutter binary:** at `/Users/bigsms/development/flutter/bin/flutter` — always export PATH first or `flutter: command not found`.
+
+### [2026-07-10] iter-530 LESSON — flutter not on PATH; K9 gates already GREEN, stop re-running
+- **flutter binary is NOT on the default PATH** in this worktree. Prefix every
+  flutter command with `export PATH="/Users/bigsms/development/flutter/bin:$PATH"`
+  (do it ONCE per shell call, chained with `&&`). `which flutter` returns a bogus
+  match — don't trust it.
+- **Do NOT re-run the same passing gate 3+ times** (the spiral trap this iter).
+  Once `flutter test <file> --timeout=30s` and `flutter analyze` both print
+  "All tests passed!" / "No issues found!", the gates are DONE — proceed to
+  check the box + commit. Re-running an already-green command is zero-progress.
+- **K9 (About section)** is verified via pre-existing suite
+  `test/features/settings/settings_hub/settings_hub_screen_test.dart` (About
+  group: Version mirror, GoCode Docs copy-URL SnackBar, + Licenses→LicensePage
+  test added this iter). Code lives in `settings_hub_screen.dart`
+  (`_AboutVersionRow`/`_AboutDocsRow`/`_AboutLicensesRow`). No lib changes needed.
