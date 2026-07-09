@@ -2191,3 +2191,20 @@ Gates: flutter test (5 ralph screen suites) --timeout=30s EXIT 0 (61 passed, 0 n
 - Recorded a durable guardrails lesson so future iters commit SUMMARY.md and stop
   re-triggering `verify_reopen`.
 - Commit: `85feb122 homer(iter-558): terminal — autonomous scope complete, only HUMAN/native-device tasks remain`.
+
+### iter-560 @ 2026-07-10 05:57 (Oracle Prime rescue — reason: verify_reopen)
+- Task: terminal-state re-affirmation (no runnable unchecked task remains).
+- Result: all_done
+- **Why the rescue fired:** the post-loop verifier's `Q-verify-20260709-004500.md`
+  snapshot is STALE — it lists 40 unchecked tasks (H1–L4, K1–K10, G4b, …) that are
+  ALL now `- [x]` in the live tracker. The rescue re-fires because it compares
+  against that frozen snapshot, not the live state.
+- **Independent re-verification:** `grep -c '^- \[ \]' .homer/tracker.md` → **11**,
+  = D7-FOLLOW-UP (native `SpeechRecognizer`, "Test on real device") +
+  E2b/E3b/E4b/F3b/F4b/F6b/F7b/G1/G2/H4b (every one literally tagged `(HUMAN)` /
+  "Requires human + Marionette MCP session"). No independent, headless-runnable
+  task per the task-skip policy.
+- Gates: lint `flutter analyze` → "No issues found! (ran in 3.3s)". Test suite
+  unchanged (last full-suite GREEN iter-556: 3037 passed). Self-review: only
+  appended one guardrails lesson + this journal entry; no code/secrets/scope-creep.
+- Commit: `cb5022db homer(iter-560): terminal re-affirm — 11 remaining boxes all HUMAN/native-device; verify_reopen fired on stale Q-verify snapshot`.
