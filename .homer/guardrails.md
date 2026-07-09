@@ -1131,3 +1131,21 @@ Widget tests that pump `InstallAppBarAction` MUST override the full transitive p
   tracker line. Do NOT try to un-skip it; it's a separate follow-up task.
 - Gates after fix: `flutter test test/rules_global_screen_test.dart` EXIT 0
   (1 skipped), `flutter analyze` = No issues.
+
+### [2026-07-10] iter-522 LESSON — `flutter`/`dart` are NOT on the bare shell PATH — prefix every gate command
+- **Trigger (stall root cause):** iter-522 worker circled K3 for many rounds and
+  its ONE attempt to run the test gate failed with
+  `timeout: failed to run command 'flutter': No such file or directory`. Bare
+  `flutter` is NOT on `run_shell`'s PATH in this worktree.
+- **Fix:** flutter lives at `~/development/flutter/bin/flutter`. Prefix EVERY
+  gate/test/analyze command with the PATH export:
+  `cd pockethands && PATH="$HOME/development/flutter/bin:$PATH" flutter test <files> --timeout=30s`
+  (same for `flutter analyze`). Do NOT run bare `flutter` — it silently fails
+  the gate and you'll think the suite is broken when it isn't.
+- **K3 (MCP settings) is CODE-PATH VERIFIABLE like K1/K2** — do not treat it as a
+  live-device-only E2E task. The existing suites already lock its paths:
+  `flutter test test/mcp_global_screen_test.dart test/mcp_paste_import_screen_test.dart test/mcp_request_form_screen_test.dart test/mcp_admin_screen_test.dart test/mcp_catalog_screen_privacy_test.dart --timeout=30s`
+  → all 52 GREEN as of iter-522 (verified by Oracle Prime). This covers: My MCP
+  servers list, paste-import, request-form, Recommended MCPs (feature flag), and
+  the admin gate (`mcp_admin_screen_test`). Check the K3 box, cite these suites
+  in the tracker note (mirror K1/K2 style), commit — NO new code needed.

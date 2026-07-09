@@ -1777,3 +1777,21 @@ Tests: none needed — pure tracker.md housekeeping commit, no lib/ or test/ cha
 - Gates: `flutter test rules_global_screen_test.dart` EXIT 0 (1 skipped);
   related rules/system-prompt suites EXIT 0; `flutter analyze` No issues.
 - Result: success
+
+### iter-522 @ 2026-07-10 00:33
+- Task: K3 — MCP settings. My MCP servers list, paste-import, request-form;
+  Recommended MCPs; Server resources (admin, gated).
+- Result: ok (Oracle Prime rescue)
+- Notes: Worker stalled circling K3's source files without running the test
+  gate because bare `flutter` isn't on `run_shell`'s PATH in this worktree.
+  Oracle Prime found the real binary at `~/development/flutter/bin/flutter`,
+  ran the existing K3-relevant suites with the PATH prefix
+  (`test/mcp_global_screen_test.dart`, `mcp_paste_import_screen_test.dart`,
+  `mcp_request_form_screen_test.dart`, `mcp_admin_screen_test.dart`,
+  `mcp_catalog_screen_privacy_test.dart`) — all 52 tests GREEN, confirming K3
+  is CODE-PATH VERIFIABLE (mirrors K1/K2's verification style, no new code
+  needed). Recorded a durable guardrail lesson about the missing PATH plus
+  the K3 verification command. Worker then ran `flutter analyze` (lint gate,
+  clean) and checked the K3 box with a CODE-PATH VERIFIED note.
+- Gates: `flutter test <5 mcp suites> --timeout=30s` EXIT 0 (52 passed, 0
+  new/changed code); `flutter analyze` No issues found.
