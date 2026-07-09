@@ -1,5 +1,28 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-513 @ 2026-07-09 23:14
+- Task: J2 — Sync my IDE chat toggle. Enable `ide-chat-sync-toggle`, accept the
+  data-export dialog. Expected: IDE chats appear in IdeChatsListScreen.
+- Result: ok
+- Notes: Found the `_IdeChatSyncGroup` widget in `notify_settings_screen.dart`
+  was completely untested — every existing `notify_settings_screen_test.dart`
+  test hit the REAL `ideChatsServiceProvider` (no override), so the toggle's
+  loading state and the confirm-dialog flow had zero coverage. Added a
+  `_FakeIdeChatsService` (extends `IdeChatsService`, in-memory `getSyncEnabled`/
+  `setSyncEnabled`), wired it into `_pump()`'s `ProviderScope` overrides, and
+  added 3 focused widget tests: (1) loads OFF by default + `ide-chat-sync-view`
+  row present, (2) enabling shows the data-export confirm dialog and Cancel
+  does NOT call `setSyncEnabled`, (3) accepting persists `setSyncEnabled(true)`
+  and the switch flips ON. Confirmed via source read that `ide-chat-sync-view`
+  already pushes `IdeChatsListScreen()` (line ~1486) — that screen's rendering
+  is covered by the pre-existing `test/features/ide_chats/*` suite, so this
+  closes the toggle→viewer wiring gap without re-testing the viewer itself.
+  `flutter test test/features/settings/notify/notify_settings_screen_test.dart`
+  → 30/30 passed (27 pre-existing + 3 new). `flutter analyze` → No issues
+  found. Diff is scoped to the one test file (+85 lines), no lib/ changes
+  needed since the production wiring (toggle → dialog → service → viewer) was
+  already correct; the gap was purely test coverage.
+
 ### iter-510 @ 2026-07-09 22:45
 - Task: FOLLOW-UP: I4 live-device leg (tracker line 86) — run Install (APK)
   against a live server + physical device, confirm install+launch, force/observe
