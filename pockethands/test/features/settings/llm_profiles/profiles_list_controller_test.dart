@@ -12,17 +12,35 @@
 // Uses an in-memory drift DB (no path_provider) + a fake [ProfilesService], and
 // overrides [appDatabaseProvider] / [profilesServiceProvider] / [cacheScopeProvider]
 // so the real auth + network stack is never touched.
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pockethands/core/cache/app_database.dart';
 import 'package:pockethands/core/cache/cache_scope.dart';
+import 'package:pockethands/core/connectivity/connectivity_controller.dart';
 import 'package:pockethands/features/conversations/profiles_repository.dart';
 import 'package:pockethands/features/conversations/profiles_service.dart';
 import 'package:pockethands/features/settings/llm_profiles/llm_profiles_screen.dart';
 
 const _scope = 'github:1';
+
+/// Forces the connectivity tri-state to ONLINE so `ConnectivityController`
+/// never touches the real `connectivity_plus` platform channel — that channel
+/// is unavailable under `flutter_test` and throws
+/// `Binding has not yet been initialized` when the controller's `build()`
+/// wires up `EventChannel.receiveBroadcastStream` (matches the pattern in
+/// `projects_offline_cache_widget_test.dart` / `home_greeting_count_test.dart`).
+class _OnlineConnectivitySource implements ConnectivitySource {
+  @override
+  Future<List<ConnectivityResult>> checkConnectivity() async =>
+      const [ConnectivityResult.wifi];
+
+  @override
+  Stream<List<ConnectivityResult>> get onConnectivityChanged =>
+      const Stream<List<ConnectivityResult>>.empty();
+}
 
 /// Returns whatever [_responder] yields on every `list()` call, ignoring the
 /// real network. Extends [ProfilesService] (a dummy Dio satisfies the ctor) so
@@ -64,6 +82,7 @@ void main() {
       appDatabaseProvider.overrideWithValue(db),
       profilesServiceProvider.overrideWithValue(service),
       cacheScopeProvider.overrideWithValue(scope),
+      connectivitySourceProvider.overrideWithValue(_OnlineConnectivitySource()),
     ]);
     addTearDown(container.dispose);
     final sub = container.listen(
