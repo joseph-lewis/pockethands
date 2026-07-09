@@ -2153,3 +2153,12 @@ Gates: flutter test (5 ralph screen suites) --timeout=30s EXIT 0 (61 passed, 0 n
   push_notification_ide_launch_test(1), push_notification_ralph_decoder_test(2),
   project_detail_screen_test.dart(3, verify still failing before assuming).
 - Commit: `homer(iter-554): fix llm_profiles capability-gate tests (tiles moved to AutopilotModelsScreen) (L3 slice)`.
+
+### iter-555 @ 2026-07-10 (Oracle Prime rescue) — L3 slice: push routing ralphCompleted/ralphAdvanced -> chat
+- Task: **L3 — Full-app regression gate** (Prime rescue; worker stalled ~10 rounds reading/grepping without editing).
+- Result: partial_success_committed
+- **Diagnosis:** `push_notification_ralph_decoder_test.dart` + `push_notification_ide_launch_test.dart` expected `ralphCompleted`/`ralphAdvanced` pushes to deep-link into the chat conversation (per newer T12/iter-047 test realignment), but production `push_notification_service.dart` (from older iter-021 D3.1) still routed those kinds to the Ralph dashboard.
+- **Fix:** edited the `_deepLinkPush` block in `lib/services/push_notification_service.dart` so `ralphCompleted`/`ralphAdvanced` route to `kChatRouteName` with foreground-suppression, instead of `kRalphDashboardRouteName`. `ralphHalted` untouched (still routes to dashboard; its own test still passes).
+- Verified: `flutter test test/push_notification_ralph_decoder_test.dart test/push_notification_ide_launch_test.dart test/push_notification_service_test.dart --timeout=30s` → 73/73 green. `flutter analyze` → clean, no issues.
+- **Did NOT check L3's box** — many other test files across the suite still fail; this is one slice. Guardrails lesson recorded so future workers don't re-stall on this same disagreement.
+- Gates: test (scoped 3 files) PASS, lint PASS. Committed f0fe60e7.
