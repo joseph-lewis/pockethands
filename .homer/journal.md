@@ -1802,3 +1802,11 @@ Tests: none needed — pure tracker.md housekeeping commit, no lib/ or test/ cha
 - Fix: override cacheScopeProvider=null in harness (null-scope no-op branch, no Timer) + unskip + defensive bounded pump loop. Only touched test file.
 - Gates: flutter test test/rules_global_screen_test.dart --timeout=30s → 17/17 GREEN in 2s; flutter analyze → No issues found.
 - Result: passed
+
+## iter-525 — K4 Server & Appearance (theme toggle)
+- Task: K4 — Server & Appearance. Theme/appearance changes + server settings persist.
+- Prime rescue broke a `flutter run`-timeout stall; app was live on RF8R11D6J9T.
+- E2E: Marionette drove Home → Settings → Diagnostics → Server & Appearance; Appearance shows System/Light/Dark radios; tapped Light, selection updated live, no crash.
+- Unit gate: test/theme_toggle_test.dart 10/10 green (encode/decode round-trip, SharedPreferences persist via `theme_mode`, MaterialApp.themeMode reacts live, cold-start load = survives restart).
+- No Dart code changes needed — feature correct. REPORT.md K4 row appended.
+- Result: ok
