@@ -985,3 +985,67 @@ Widget tests that pump `InstallAppBarAction` MUST override the full transitive p
 - **The stall:** worker burned rounds re-inspecting the live `flutter run`/Marionette state for the I4 FOLLOW-UP (tracker line 86) AND probing J1 for a testable target, changing zero files. The I4 FOLLOW-UP has now FAILED TWICE (iter-507 test-hang, iter-510 partial live-device, no crash-trigger reached) → per the max-ONE-retry guardrail + task-skip policy it MUST be skipped, not re-attempted a 3rd time. Do NOT relaunch flutter run / reconnect Marionette for it.
 - **The unblock (already applied this iter):** J1 "resume a server chat (no jump/duplication)" is backed by the `static _mergeEvents(existing, incoming)` dedup-by-id merge in `lib/features/conversations/chat_screen.dart`. It had ZERO direct coverage. I added a `@visibleForTesting static mergeEventsForTest(...)` alias right after `_mergeEvents` (compiles clean, `flutter analyze` on the file: no issues).
 - **NEXT ITER (concrete, do this — mirrors the winning I3/I5 pattern):** write `pockethands/test/features/conversations/merge_events_test.dart` importing `ChatEventsNotifier` (or the class holding `mergeEventsForTest`) and assert: (1) disjoint batches concatenate in order; (2) duplicate-id incoming rows are DROPPED (no duplication — the core J1 pagination invariant); (3) empty `incoming` returns `existing` unchanged; (4) order of `existing` is preserved when `incoming` overlaps. Build `ConversationEvent`s via `ConversationEvent.fromJson({'id':..,'kind':'message','role':'assistant','timestamp':..,'content':[{'type':'text','text':..}]})!` (same helper shape as `events_repository_test.dart`). Run `flutter test test/features/conversations/merge_events_test.dart --timeout=30s` (NOT the full suite — it has pre-existing unrelated failures per iter-254/255) + `flutter analyze` on the two touched files, then check J1's box. This is pure Dart, no widget pump, no fake-async → will NOT hang like the I4 ApkBuildSheet test did.
+
+### [2026-07-09 23:35] iter-514 LESSON (Prime) — I4 live-device: `flutter` not on PATH under nohup; env-set it and go straight to the crash leg
+- **What stalled the worker:** it spent 6+ rounds probing `ps`/`lsof`/log tails
+  instead of just launching the app. Then its `nohup flutter run …` failed with
+  `nohup: flutter: No such file or directory` because the harness shell's PATH
+  is `/opt/homebrew/bin:/usr/bin:...` — it does NOT include the Flutter SDK.
+- **The fix that broke the logjam:** prefix the launch with
+  `export PATH="/Users/bigsms/development/flutter/bin:$PATH"` (SDK lives there,
+  `which flutter` returns nothing but the binary IS at that path). Then:
+  `cd pockethands && nohup flutter run -d RF8R11D6J9T --debug > .homer/iterations/iter-NNN/flutter_run.log 2>&1 &`
+  Wait ~50-80s, `grep -i "Dart VM Service" <log>` for the URI, connect Marionette
+  with `ws://127.0.0.1:PORT/TOKEN=/ws` (append `/ws` to the http URI).
+- **Current live state handed to worker:** app IS running on physical device
+  SM G780F (`com.jeltechsolutions.pockethands`), VM service was
+  `http://127.0.0.1:52097/...`, Marionette IS connected. Do NOT relaunch — go
+  STRAIGHT to the crash leg: drive Home→Projects→install→APK per iter-510's
+  lesson, OR force a crash via `adb shell am crash com.jeltechsolutions.pockethands`
+  / `adb shell am force-stop ...` while the crash watcher polls, then confirm the
+  crash-report surface. Front-load the crash trigger — the install path is
+  already proven working (see iter-510 log grep).
+- **Anti-pattern:** don't re-probe `ps`/`lsof` for 4+ rounds before launching.
+  If `flutter run` isn't already alive (check the iter log), just launch it with
+  the PATH export above and move on.
+
+### [2026-07-09 23:50] iter-514 — I4 FOLLOW-UP still incomplete: `adb shell am crash` kills the WHOLE dev session, not the crash-watch target
+- **What happened:** with the live Marionette-connected `flutter run` session
+  from Prime's handoff, I ran `adb shell am crash com.jeltechsolutions.pockethands`
+  intending to trigger the native `ApkCrashWatcher` (armed via `startCrashWatch`
+  in `MainActivity.kt`). This DOES produce a real, verifiable crash
+  (`android.app.RemoteServiceException$CrashedByAdbException: shell-induced crash`,
+  `FATAL EXCEPTION: main`, `PID: 29424 SIG: 9` in logcat) — but it crashed the
+  **dev `flutter run` process itself** (the app under active debug), which then
+  dropped Marionette (`Service connection disposed`, `Lost connection to
+  device.`). That is NOT the same target as the crash watcher is designed to
+  observe: `ApkCrashWatcher.startCrashWatch` is armed specifically around a
+  **separately-built/installed APK's launch** (from the `ApkBuildSheet` flow,
+  I5/I4), not the interactive dev session you're driving Marionette through.
+- **Why this still doesn't close I4:** I never actually drove Home→Projects→
+  project-detail→`install-target-button`→`ApkBuildSheet` to build+install a
+  target APK (iter-510 already proved this path works and is ~1-2 min). Crashing
+  the dev session instead just kills your only Marionette connection — a dead
+  end, and it burns the whole iter's round budget getting back to a live state.
+- **Fix for next iter (do this exact order, don't deviate):**
+  1. Relaunch per the PATH-export recipe above (Prime's lesson), reconnect Marionette.
+  2. IMMEDIATELY drive to `ApkBuildSheet` and complete a real APK build+install
+     (proven flow, ~1-2 min) — do this BEFORE any crash attempt, since it's the
+     slow, deterministic part.
+  3. AFTER the APK install completes and `ApkCrashWatcher` should be armed
+     (per its arm-before-launch contract in `apk_crash_watcher.dart`), trigger the
+     crash on the **installed target app**, not on the dev session's own PID —
+     check `apk_installer.dart`/`ApkBuildSheet` for how it identifies the target
+     package before crashing it. Do NOT run `adb shell am crash` on
+     `com.jeltechsolutions.pockethands` if that's also the dev-session package —
+     confirm the actual installed target's package id from the build UI first.
+  4. If the target IS the same package as the dev session (self-install), accept
+     that crashing it will end the debug session — capture the crash-watcher's
+     UI surface (crash dialog / "crashed — fix?" row per `apk_crash_dialog.dart`)
+     via a screenshot BEFORE it fully drops, or check `getLastCrash()` state was
+     already captured client-side before the process died (native channel
+     buffers the crash synchronously in `MainActivity.kt`, so a UI check after a
+     FRESH relaunch of the SAME app should show the "last crash" surface).
+- **Budget note:** relaunch+reconnect burns ~1 min; APK build+install burns
+  ~1-2 min; that leaves ample budget for the crash leg if you don't waste rounds
+  re-probing `ps`/`adb devices` first (see Prime's anti-pattern note above).

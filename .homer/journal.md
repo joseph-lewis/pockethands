@@ -1,6 +1,26 @@
 # Homer Journal — Per-Iteration Log
 
-### iter-513 @ 2026-07-09 23:14
+### iter-514 @ 2026-07-09 23:28
+- Task: FOLLOW-UP: I4 live-device leg (tracker line 86) — run Install (APK)
+  against a live server + physical device, confirm install+launch, force/observe
+  a crash for the crash watcher.
+- Result: failed (partial — worker stalled on PATH issue, Prime broke the
+  logjam and got a live Marionette session on the physical device (SM G780F,
+  `@joseph-lewis` Home screen fully interactive), but then I ran
+  `adb shell am crash com.jeltechsolutions.pockethands` which crashed the DEV
+  session itself (not a separately-installed target APK), producing a real,
+  logcat-verified crash (`CrashedByAdbException: shell-induced crash`,
+  `FATAL EXCEPTION: main`) but also dropping the Marionette connection
+  ("Service connection disposed", "Lost connection to device") before I could
+  drive the ApkBuildSheet install flow or verify the crash watcher's UI surface
+  (crash dialog / "crashed — fix?" row). Ran out of round budget reconnecting.
+- Fix for next iter: recorded a detailed guardrail lesson with the correct
+  order of operations — relaunch+reconnect, drive ApkBuildSheet to build+install
+  a target APK FIRST (proven ~1-2 min flow per iter-510), THEN trigger the
+  crash on the correct target (verify package id from the build UI, don't
+  blindly crash the dev-session's own package).
+- No code/test files touched this iter; only `.homer/guardrails.md` updated
+  with the lesson. Box left unchecked.
 - Task: J2 — Sync my IDE chat toggle. Enable `ide-chat-sync-toggle`, accept the
   data-export dialog. Expected: IDE chats appear in IdeChatsListScreen.
 - Result: ok
