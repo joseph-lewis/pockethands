@@ -40,6 +40,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pockethands/features/apk_install/apk_detect_service.dart';
+import 'package:pockethands/features/apk_install/detect_cache_store.dart';
 import 'package:pockethands/features/apk_install/install_app_bar_action.dart';
 import 'package:pockethands/features/web_install/web_build_service.dart';
 import 'package:pockethands/features/web_install/web_detect_service.dart';
@@ -199,6 +200,7 @@ Future<void> _launch(
       overrides: [
         apkDetectServiceProvider.overrideWithValue(_FakeApkDetect()),
         webDetectServiceProvider.overrideWithValue(_FakeWebDetect()),
+        detectCacheStoreProvider.overrideWithValue(InMemoryDetectCacheStore()),
         webBuildServiceProvider.overrideWithValue(build),
         webSitesProvider.overrideWith((ref) async => server.fetch()),
         // The web Open menu now reads auto-deploy status (T-G9); stub it offline.

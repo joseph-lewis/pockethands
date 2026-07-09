@@ -15,6 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pockethands/features/apk_install/apk_detect_service.dart';
+import 'package:pockethands/features/apk_install/detect_cache_store.dart';
 import 'package:pockethands/features/apk_install/install_app_bar_action.dart';
 import 'package:pockethands/features/web_install/git_connection_service.dart';
 import 'package:pockethands/features/web_install/web_detect_service.dart';
@@ -165,6 +166,8 @@ void main() {
           ),
           webDetectServiceProvider
               .overrideWithValue(_FakeWebDetect(_webInstallable)),
+          detectCacheStoreProvider
+              .overrideWithValue(InMemoryDetectCacheStore()),
           webSitesProvider.overrideWith((ref) async => [_liveSite()]),
           gitConnectionsProvider.overrideWith((ref) async => connections),
         ],

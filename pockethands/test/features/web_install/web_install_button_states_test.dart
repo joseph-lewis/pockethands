@@ -17,6 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pockethands/features/apk_install/apk_detect_service.dart';
+import 'package:pockethands/features/apk_install/detect_cache_store.dart';
 import 'package:pockethands/features/apk_install/install_app_bar_action.dart';
 import 'package:pockethands/features/web_install/web_build_service.dart';
 import 'package:pockethands/features/web_install/web_detect_service.dart';
@@ -73,6 +74,10 @@ Future<void> _pump(
         ),
         webDetectServiceProvider
             .overrideWithValue(_FakeWebDetect(_webInstallable)),
+        // The apk/web detect providers read detectCacheStoreProvider, which
+        // defaults to a SharedPreferences-backed store that isn't available in
+        // widget tests — inject an in-memory store so the detect futures resolve.
+        detectCacheStoreProvider.overrideWithValue(InMemoryDetectCacheStore()),
         // Default: no persisted server sites → "not deployed". Cases that need a
         // site override webSitesProvider or webInstalledUrlProvider below.
         webSitesProvider.overrideWith((ref) async => const <WebSiteRecord>[]),
