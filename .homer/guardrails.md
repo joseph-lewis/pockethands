@@ -1,5 +1,38 @@
 # Homer Guardrails — Hard-Won Lessons
 
+### [2026-07-09 22:45] iter-510 — I4 live-device FOLLOW-UP: got a real live session + real APK install, ran out of budget before the forced-crash leg
+- **Trigger:** FOLLOW-UP: I4 live-device leg (tracker line 86). Launched
+  `flutter run -d RF8R11D6J9T --debug` fresh (physical Galaxy device was already
+  `adb`-attached but no VM service was listening), captured the new VM URI from
+  `flutter_run.log` (`grep -i "Dart VM Service" ...`), connected Marionette,
+  and drove Home → Projects → project-detail → `install-target-button` to open
+  `ApkBuildSheet`. Confirmed via `flutter_run.log` grep that a REAL APK build+
+  install happened (`✓ Built .../app-debug.apk`, `Installing ... 5.6s`,
+  `ProfileInstaller: Installing profile for com.jeltechsolutions.pockethands`).
+- **Why it still failed the task:** the acceptance criteria requires observing
+  a FORCED crash to confirm the crash watcher reports it — I never reached
+  that step; the progress-stall monitor fired mid-navigation (several rounds
+  were spent on `get_interactive_elements`/screenshot calls with no file
+  changes, which is expected for a pure E2E task but LOOKS like stalling to the
+  monitor). Round cap hit before the crash-trigger leg.
+- **Fix for next iter:** the flutter_run.log confirms the build+install cycle
+  IS real and reasonably fast (~1-2 min including the ApkBuildSheet's own
+  SSE-driven remote build). A fresh iter should: (1) check if the same VM
+  service session is still alive first (`lsof -i -P | grep LISTEN | grep dart`,
+  cross-ref against a still-running `flutter run` PID) before relaunching —
+  relaunching burns ~45s+ needlessly; (2) once connected, go straight to
+  driving the crash trigger (look for a debug-only "force crash" affordance in
+  `apk_crash_watcher`/`apk_crash_dialog` widgets, or induce one via killing the
+  installed app process with `adb shell am force-stop
+  com.jeltechsolutions.pockethands` while the crash watcher is polling, or
+  check for a hidden debug menu item) rather than re-verifying the install path
+  which is now already confirmed working; (3) budget rounds tightly — this is
+  a pure-E2E task so `get_interactive_elements`/screenshot calls are legitimate
+  "progress" even without file diffs; don't let the stall-monitor pressure you
+  into a premature done() before finishing, but DO front-load the crash step
+  first since it's the untested part.
+
+
 ### [2026-07-09 06:29] iter-215 — I1b re-hang at "Cloning repo" even AFTER iter-212's GIT_TERMINAL_PROMPT fix; fix not yet deployed to live WSL image
 - **Trigger:** Picked up I1b (Web build). Started a fresh `flutter run -d RF8R11D6J9T`,
   connected Marionette to the live VM URI, navigated Projects → joseph-lewis/pockethands,

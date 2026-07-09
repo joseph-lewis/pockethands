@@ -1,5 +1,35 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-510 @ 2026-07-09 22:45
+- Task: FOLLOW-UP: I4 live-device leg (tracker line 86) — run Install (APK)
+  against a live server + physical device, confirm install+launch, force/observe
+  a crash for the crash watcher.
+- Result: failed (partial — acceptance criteria not fully met in time budget)
+- Notes: Launched a fresh `flutter run -d RF8R11D6J9T --debug` (physical Galaxy
+  device, already `adb devices` attached), connected Marionette to the live VM
+  service (`ws://127.0.0.1:61208/ArV01z_mosc=/ws`), navigated Home → Projects →
+  `joseph-lewis/pockethands` project detail → tapped `install-target-button` →
+  the `ApkBuildSheet` ran through its real stages (Cloning repo → Detecting web
+  app → Building site → Publishing) and the flutter_run.log confirms a REAL
+  build+install cycle: `✓ Built build/app/outputs/flutter-apk/app-debug.apk` and
+  `Installing build/app/outputs/flutter-apk/app-debug.apk... 5.6s`, followed by
+  `ProfileInstaller: Installing profile for com.jeltechsolutions.pockethands`
+  (confirms the APK installed and the app launched/ran on-device — this is the
+  main flutter-run debug session reinstalling itself, not the sheet's own
+  built-artifact install, so it does NOT satisfy the "Install (APK)" sheet's own
+  on-device APK install/launch specifically). Did not reach the "force/observe a
+  crash" leg of the acceptance criteria within the round budget (progress-stall
+  monitor + round-cap fired first). No code changes made this iter (pure
+  E2E/manual verification task) — working tree was already clean
+  (`git status --porcelain` empty), so nothing to revert.
+- Tests: n/a (E2E-only task, no code touched).
+- Gates: test/lint gates not applicable — no source changed.
+- Box NOT checked: acceptance criteria (install + launch + forced-crash
+  observation) only partially demonstrated. Leaving the FOLLOW-UP unchecked for
+  a future iter to finish the crash-trigger leg with a live session already
+  primed (reuse `ws://127.0.0.1:61208/ArV01z_mosc=/ws` if still alive, else
+  relaunch per the iter-208 recipe in guardrails.md).
+
 ### iter-509 @ 2026-07-09 22:39 (Prime-assisted)
 - Task: I5 — Multi-target install picker (tracker line 87).
 - Result: ok
