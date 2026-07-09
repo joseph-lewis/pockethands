@@ -1832,3 +1832,19 @@ Tests: none needed — pure tracker.md housekeeping commit, no lib/ or test/ cha
 - Unit gate: test/theme_toggle_test.dart 10/10 green (encode/decode round-trip, SharedPreferences persist via `theme_mode`, MaterialApp.themeMode reacts live, cold-start load = survives restart).
 - No Dart code changes needed — feature correct. REPORT.md K4 row appended.
 - Result: ok
+
+## iter-527 — K6 Linked Providers (Oracle Prime rescue)
+- Task: K6 — Linked Providers. Link/merge GitHub + GitLab accounts.
+- Prime rescue broke a tracker-re-read spiral (worker called read_file on
+  tracker.md 3x with no progress). Prime confirmed first-unchecked task =
+  K6, discovered `flutter` is not on `$PATH` in this shell (must prefix
+  `export PATH="$PATH:/Users/bigsms/development/flutter/bin" && `), and
+  pre-ran `test/features/settings/linked_providers/` — 71/71 GREEN, covering
+  exactly K6's ACs (symmetric provider rows T-LE-F4, orphan-conflict->merge
+  dialog T-LE-F6, primary-from-whoami T-LE-F7). Recorded a durable guardrail
+  lesson. Worker re-ran the suite with the PATH prefix (71/71 green), ran
+  `flutter analyze` on the touched dirs (clean), and checked the K6 box with
+  a CODE-PATH VERIFIED note (mirrors K1/K3/K4/K5 style).
+- Gates: `flutter test test/features/settings/linked_providers/ --timeout=30s`
+  EXIT 0 (71 passed, no code changes); `flutter analyze` No issues found.
+- Result: ok
