@@ -1232,3 +1232,7 @@ Widget tests that pump `InstallAppBarAction` MUST override the full transitive p
 - `InstallAppBarAction` watches `apkDetectProvider(ApkDetectQuery(...))`, `webDetectProvider(WebDetectQuery(...))`, and `apkInstalledProvider(pkg)` directly; overriding only `apkDetectServiceProvider`/`apkInstallerProvider` can leave the AppBar action hidden in widget tests.
 - For `test/features/apk_install/apk_crash_dialog_test.dart`, override those exact families for `repo: me/app`, `gitProvider: github`: APK installable, web not installable, installed true.
 - Scoped gate is green: `flutter test test/features/apk_install/apk_crash_dialog_test.dart --timeout=30s`; full `flutter analyze` is green. Continue L3 one failing file at a time; do not check L3 until full `flutter test` passes.
+
+### [2026-07-10] iter-543 LESSON — L3 cannot be completed by fixing only first stale test
+- **Trigger:** scoped `test/project_detail_screen_test.dart` was repairable, but full `flutter test --timeout=30s` still ended at `+2993 ~1 -44`; L3 requires the whole suite green, not a partial stale-test fix.
+- **Rule:** Do not check off or commit L3 until all 44 remaining failures are triaged/fixed. The abandoned patch is saved at `.homer/iterations/iter-543/partial-fix.diff` for reuse, but it is not enough by itself.

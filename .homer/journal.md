@@ -1995,3 +1995,8 @@ Gates: flutter test (5 ralph screen suites) --timeout=30s EXIT 0 (61 passed, 0 n
 - Changes: fixed `test/features/apk_install/apk_crash_dialog_test.dart` crash-chip harness by overriding the exact `InstallAppBarAction` provider families (`apkDetectProvider`, `webDetectProvider`, `apkInstalledProvider`) instead of relying on lower-level service fakes.
 - Verification: `flutter test test/features/apk_install/apk_crash_dialog_test.dart --timeout=30s --reporter=expanded` → 7/7 green; `flutter analyze` → no issues.
 - Result: partial_success_committed
+
+### Iter 543 — L3 full-app regression gate
+- Result: failed
+- Notes: Investigated repeated L3 failure. Scoped `test/project_detail_screen_test.dart` was made green locally, but the required full `flutter test --timeout=30s` still failed with 44 remaining failures (`+2993 ~1 -44`). Reverted code/test changes per guardrail failure path and saved the partial stale-test repair diff in `.homer/iterations/iter-543/partial-fix.diff`.
+- Gates: `flutter analyze` passed before revert; full `flutter test --timeout=30s --reporter=compact` failed.
