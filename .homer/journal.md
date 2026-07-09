@@ -2171,3 +2171,23 @@ Gates: flutter test (5 ralph screen suites) --timeout=30s EXIT 0 (61 passed, 0 n
 - Prime intervened twice this iter: once to break a false "6-rounds-no-file-change" stall (worker was re-verifying already-fixed test files one by one instead of running the full suite once), and once to correctly identify that 3 successful REPORT.md edits were real progress, NOT a spiral (false-positive spiral detector on legitimately-landing edits).
 - Remaining unchecked tracker items (11): all `(HUMAN)` live-device E2E tasks requiring a human + Marionette session + real network conditions (E2b/E3b/E4b/F3b/F4b/F6b/F7b/G1/G2/H4b), plus D7-FOLLOW-UP (real Android speech recognition — a substantial native feature, left for a future dedicated iter given round-budget constraints this iter).
 - Result: iter_ok
+
+### iter-558 @ 2026-07-10 05:53 (Oracle Prime rescue — reason: verify_reopen)
+- Task: terminal-state finalization (no runnable unchecked task remains).
+- Result: all_done
+- **Why the rescue fired:** iter-557 correctly wrote `.homer/SUMMARY.md`
+  ("autonomous scope complete — only HUMAN tasks remain") but left it
+  STAGED/UNCOMMITTED, so the loop re-opened to verify a dirty tree with an
+  all-done conclusion. Fix = commit the SUMMARY, not re-analyze.
+- **Independent re-verification:** `grep '- \[ \]' .homer/tracker.md` → 11 boxes,
+  = D7-FOLLOW-UP (native Android `SpeechRecognizer`, "Test on real device" — not
+  runnable headless) + E2b/E3b/E4b/F3b/F4b/F6b/F7b/G1/G2/H4b (every one literally
+  tagged `(HUMAN)` / "Requires human + Marionette MCP session"). No independent,
+  currently-runnable task per the task-skip policy.
+- Gates: lint `flutter analyze` → "No issues found! (ran in 4.6s)". Test suite
+  unchanged (diff is purely `.homer/*.md`, zero Dart) — last full-suite GREEN was
+  iter-556 (3037 passed). Self-review: diff only updates SUMMARY.md + appends one
+  guardrails lesson; no code/secrets/scope-creep.
+- Recorded a durable guardrails lesson so future iters commit SUMMARY.md and stop
+  re-triggering `verify_reopen`.
+- Commit: `85feb122 homer(iter-558): terminal — autonomous scope complete, only HUMAN/native-device tasks remain`.
