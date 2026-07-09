@@ -2071,3 +2071,29 @@ Gates: flutter test (5 ralph screen suites) --timeout=30s EXIT 0 (61 passed, 0 n
   projects_offline_cache_widget_test(1), llm_profiles_screen_test(6),
   push_notification_ide_launch_test(1), push_notification_ral... (see
   guardrails.md for full list).
+
+### iter-552 @ 2026-07-10 05:21
+- Task: L3 — Full-app regression gate (slice). Fix
+  `test/features/settings/llm_profiles/profiles_list_controller_test.dart`
+  per the iter-545/551 failing-file inventory (4 failures).
+- Result: success_committed
+- Notes: Root cause was the same platform-channel crash pattern documented for
+  `home_greeting_count_test.dart`/`projects_offline_cache_widget_test.dart`:
+  `ProfilesListController.refresh()` now reads
+  `connectivityControllerProvider.isOffline` (T-C8c wiring), and
+  `ConnectivityController.build()` wires up
+  `connectivity_plus`'s `EventChannel.receiveBroadcastStream`, which throws
+  "ServicesBinding instance not initialized" under `flutter_test` because the
+  test never overrides `connectivitySourceProvider`. Fix: added a
+  `_OnlineConnectivitySource` fake (identical pattern to the sibling test
+  files) and added `connectivitySourceProvider.overrideWithValue(...)` to the
+  test's `ProviderContainer` overrides. No production code changed — pure
+  test-harness fix. Verified: `flutter test
+  test/features/settings/llm_profiles/profiles_list_controller_test.dart
+  --timeout=30s` → 4/4 GREEN. `flutter analyze` → No issues found. Did NOT
+  check the L3 box (full-app gate not yet complete); continuing one slice at
+  a time. Remaining per iter-545/551 inventory: project_settings_screen_test(1),
+  projects_offline_cache_widget_test(1), llm_profiles_screen_test(6),
+  push_notification_ide_launch_test(1), push_notification_ral... (see
+  guardrails.md for full list).
+- Commit: `homer(iter-552): L3 slice — fix profiles_list_controller_test connectivity platform-channel crash`.
