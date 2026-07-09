@@ -1,5 +1,32 @@
 # Homer Journal — Per-Iteration Log
 
+### iter-531 @ 2026-07-10 01:50
+- Task: K10 — Logout + re-login. Log out (`_LogoutRow` confirm) → verify
+  cache wipe + onboarding → sign back in with GitHub. Expected: clean
+  logout, clean re-login.
+- Result: ok
+- Notes: Code-path verification (mirrors K1-K9 style — no code changes
+  needed). `flutter` wasn't on PATH; exported
+  `/Users/bigsms/development/flutter/bin` for the gates. Ran
+  `flutter test test/features/auth/logout_test.dart
+  test/core/auth/auth_controller_bootstrap_test.dart
+  test/onboarding_completion_test.dart --timeout=30s` → 13/13 GREEN.
+  `logout_test.dart` covers `LogoutService.logout()` (T-OH-F3): POST
+  `/api/v1/auth/logout` with Bearer JWT, unconditional local-storage clear
+  including the best-effort-survives-network-failure path.
+  `auth_controller_bootstrap_test.dart` covers the post-re-login JWT
+  re-validation branches (valid/expired/network-blip) that gate the
+  `/onboarding` redirect. `onboarding_completion_test.dart` covers the
+  wizard-completion store/controller the post-logout redirect lands on.
+  `flutter analyze lib/features/settings/settings_hub/ lib/core/auth/
+  lib/features/onboarding/ test/features/auth/ test/core/auth/
+  test/onboarding_completion_test.dart` → No issues found. The live-device
+  "sign back in with GitHub" OAuth browser round-trip is HUMAN-deferred
+  (same class as prior I4/E2/E3/G1/G2/H4b tasks — needs a real device +
+  live GitHub session) but the unit-testable pre/post-OAuth halves
+  (logout+clear+redirect, whoami re-validation) are fully locked. Checked
+  the K10 box with a verification note.
+
 ### iter-530 @ 2026-07-10 01:46
 - Task: K9 — About section. Version, GoCode Docs (copies URL), Licenses.
   Expected: all open/copy correctly.
