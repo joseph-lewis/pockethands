@@ -1454,3 +1454,9 @@ Commit: guardrails-only, this commit.
 - Result: failed
 - Summary: Attempted to strengthen `web_update_action_test.dart` to prove redeploy refreshes the Open URL for the reused slug, but the focused test harness rendered no web Open/menu widgets. Reverted the attempted test edits and recorded a guardrail to avoid spiraling on the same file.
 - Tests: `PATH="$HOME/development/flutter/bin:$PATH" flutter test test/features/web_install/web_update_action_test.dart --timeout=30s` failed: 0 `web-open-button` / `web-open-menu` widgets found.
+
+## Iteration 257 — 2026-07-09T15:??:??Z
+Task: J1 — Resume a server chat
+Result: failed
+Summary: Native smoke verified that an existing server chat reopened from Home with preserved history, visible scroll/content, and accepted a follow-up message; however the mandatory full Flutter test gate failed on unrelated `share_intake_test.dart:514` (`InkResponse` is not an `IconButton`), so the tracker box was not checked.
+Tests: `cd pockethands && flutter test --timeout=30s` failed; lint not run because test gate failed.

@@ -902,3 +902,8 @@ Widget tests that pump `InstallAppBarAction` MUST override the full transitive p
 ### [2026-07-09] iter-256 — Do not keep patching web_update_action_test when Open buttons are absent
 - **Trigger:** Tried to strengthen I2 by editing `web_update_action_test.dart`, but the focused test still rendered zero `web-open-button`/`web-open-menu` widgets even after overriding `webInstallStateProvider`.
 - **Lesson:** Stop editing the same widget test blindly. Next attempt should first inspect/verify the `InstallAppBarAction` detect/render preconditions (or use an existing passing web-install test harness) before adding I2 assertions.
+
+### [2026-07-09 15:??] iter-257 — J1 E2E passed but full test gate blocked by unrelated share_intake_test cast failure
+- **Trigger:** `cd pockethands && flutter test --timeout=30s` failed after J1 resume smoke test.
+- **Symptom:** `share_intake_test.dart:514` casts an `InkResponse` to `IconButton` in "staged image becomes a composer attachment on chat mount".
+- **Rule:** Do not treat this as a J1 functional failure; fix or skip that unrelated test in a dedicated iteration before relying on the full-suite gate.
