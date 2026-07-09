@@ -1,5 +1,33 @@
 # Homer Journal — Per-Iteration Log
 
+## Iter 553 — 2026-07-10
+- Task: L3 — Full-app regression gate (one-file-at-a-time slice per guardrails
+  iter-545/551/552 pattern).
+- Picked file: `test/features/settings/project_settings/project_settings_screen_test.dart`
+  ("Autopilot models group collapses then expands" — 1 failure, per the
+  iter-545 inventory line "project_settings_screen_test(1)").
+- Root cause: the test looked up
+  `ValueKey('project-settings-llm.autopilot_worker_profile-disabled')` and
+  expected `ListTile.enabled == false`. That key/behavior was from the
+  ORIGINAL T20 commit (`f2faa508`), which rendered Worker as a disabled
+  "coming soon" placeholder. A later commit (`8f0aeea7`, "T20 worker slot")
+  promoted Worker to a real persisted override slot rendered through the
+  same `_modelTile` helper as every other row — key
+  `project-settings-llm.autopilot_worker_profile` (no `-disabled` suffix),
+  fully enabled. Test was never updated for the promotion.
+- Fix: updated the test to assert the plain key + `enabled == true`. No
+  production code changed — pure test-harness fix, matches the established
+  L3 slice pattern (stale test assertions from earlier refactors).
+- Verified: `flutter test test/features/settings/project_settings/project_settings_screen_test.dart --timeout=30s`
+  → 17/17 GREEN. Full `flutter analyze` → No issues found.
+- Did NOT check the L3 box — full-app gate not yet complete. Remaining per
+  iter-545/551/552 inventory: projects_offline_cache_widget_test(1),
+  llm_profiles_screen_test(6), push_notification_ide_launch_test(1),
+  push_notification_ralph_decoder_test(2), project_detail_screen_test.dart
+  (older duplicate, 3 — needs re-verify).
+- Commit: `homer(iter-553): L3 slice — fix stale project_settings_screen_test Worker-row key (T20 promoted it from disabled placeholder)`.
+- Result: success (slice fixed, not the final L3 gate)
+
 ### iter-547 @ 2026-07-10 04:49
 - Task: L3 — Full-app regression gate (slice). Fix
   `test/file_picker_composer_test.dart` and
