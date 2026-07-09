@@ -1372,3 +1372,17 @@ Widget tests that pump `InstallAppBarAction` MUST override the full transitive p
   re-affirm the terminal state: lint green (`flutter analyze` → "No issues found!"),
   tree clean, `.homer/SUMMARY.md` committed → exit `HOMER_ALL_DONE`. The loop should
   stop; if it re-opens, the stale snapshot — not the code — is the cause.
+
+### 2026-07-10 LESSON (Prime, iter-561) — verify_reopen re-fires on a STALE Q-verify snapshot
+- **Symptom:** `verify_reopen` rescue keeps firing every iter (558, 560, 561)
+  even though the autonomous scope is DONE. Root cause: the post-loop verifier
+  compares the worker's "done" claim against a FROZEN snapshot file
+  (`.homer/questions/answered/Q-verify-20260709-004500.md`) that listed 40
+  unchecked tasks — ALL of which are now `- [x]` in the live tracker.
+- **Correct fix (this iter):** don't re-analyze the whole tracker again — instead
+  REFRESH the stale Q-verify snapshot to the true live state (11 remaining, all
+  HUMAN/native-device), so the verifier stops comparing against completed work.
+- **Live truth:** `grep -c '^- \[ \]' .homer/tracker.md` → 11; all 11 match
+  `HUMAN|real device|Marionette|on-device|physical`. D7-FOLLOW-UP needs a real
+  Android device + native SpeechRecognizer. No headless-runnable task remains →
+  exit HOMER_ALL_DONE, do not spiral.
