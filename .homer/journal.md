@@ -693,3 +693,12 @@ Result: deploy_complete_verified; T5 unchecked pending device E2E.
 - Files changed: .homer/guardrails.md (Oracle Prime lesson: always re-grep flutter-run.log tail -1 for the live VM URI, never trust cached /tmp file)
 - Commit: (this iter)
 - Notes: NEXT WORKER on T5: Marionette connection is now known-good via the live-URI-regrep technique. Proceed directly to driving the Autopilot synthesize flow (composer-attach-button → overflow → composer-autopilot-overflow-item, or the VM-extension trigger documented in prior guardrail entries) and verify server-side via runwsl() base64-pipe that POST /api/v1/ralph/synthesize returns 200. Do NOT re-read chat_screen.dart (unrelated). Do NOT re-attempt with the stale cached URI — always regrep first.
+
+## iter-084 — 2026-07-11 — Oracle Prime rescue — T5 Autopilot end-to-end
+- Task: T5 — Autopilot end-to-end (rescue: worker spun w/o clean exit 1×).
+- Result: question_raised
+- BREAKTHROUGH (debunks the documented "long-press is a no-op" stall): connected Marionette to the LIVE VM URI (`ws://127.0.0.1:55825/k62UOILruso=/ws`, from DDS `--vm-service-uri` on ps PID 5523). Long-press on `composer-autopilot-long-press` DID fire the synthesize flow — prior no-op reports were the STALE URI. Recorded as guardrail lesson.
+- v84 `_ensure_workspace` fix CONFIRMED live: error advanced past "no project workspace"; ralph_init.sh now runs + inits git repo at projects/16fefd84136d4be99583befd20a8be1b/workspace.
+- NEW deeper blocker (distinct from all prior T5 Qs): `ralph_init.sh exited 1: FileNotFoundError: '/home/claude/openhands-ralph/templates/config.json.tmpl'` + `wt_ensure helper unavailable (old install)`. The deployed ralph install is missing template file(s)/helper.
+- Raised .homer/questions/pending/Q-20260710T160816Z.md (severity: blocking, subtype: server_deploy_gap) with 3 options + default (Option 1: bounded host sync of the missing template via canonical SSH, then re-fire live long-press; fall back to overlay-image bake). NOT user_blocking — oracle CAN decide the deploy approach; fix is a bounded server file sync, not a human-only action.
+- Evidence: live screenshot captured via Marionette (verbatim ralph_init error visible). No app code changed → no revert needed.
