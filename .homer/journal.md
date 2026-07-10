@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-087 @ 2026-07-11 02:23
+- Task picked: T6 — Resume and synced chats (REOPENED, requires live-device evidence).
+- Result: failed
+- Tests: skipped (no Dart/app code changed)
+- Lint: skipped (no Dart/app code changed)
+- Sentinel: skipped (not exposed to Homer runner)
+- Files changed: .homer/guardrails.md (lesson only)
+- Commit: (this commit — guardrail lesson only; T6 box NOT checked)
+- Notes: Connected Marionette to the live `flutter run` VM URI (found in iter-059 log, process still alive), tapped a `home-chat-*` tile (opened a server chat showing the T3-lifecycle-test transcript), screenshotted, then tapped `chat-overflow-menu` and screenshotted again — but ran out of round budget before drafting the REPORT.md live-evidence addendum or attempting the "Continue in GoCode" tap. No code/report edits were made this iter (working tree was clean throughout), so nothing to revert. Recorded a guardrail lesson with a concrete next-worker recipe (front-loaded round budget: connect+tap+screenshot in first 10 rounds, write REPORT addendum by round 20, gates+commit by round 25) so the next iteration doesn't re-burn rounds re-deriving context.
+
 ### iter-086 @ 2026-07-11 02:16
 - Task picked: T6 — Resume and synced chats (REOPENED, requires live-device evidence).
 - Result: failed
