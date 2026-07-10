@@ -88,3 +88,34 @@ Driven via ADB against the live app on `RF8R11D6J9T`, same `gocode-test` chat se
 **Notable side-finding (relevant to the T2 FOLLOW-UP):** the commit `3a29245c` "Add HOMER_T2_NOTES.md" that T2 flagged as "not present remotely / possibly hallucinated" **IS in fact reachable — it lives in `homer-t3`'s ancestry** (it was the parent chain the agent's own branch was cut from). So the T2 defect is NOT a hallucinated SHA: the commit was real, it was simply **never on `main`** at T2 test time (T2 only checked `main` + the branches list, and `homer-t3` did not exist yet). This re-scopes the T2 FOLLOW-UP from "agent hallucinated a commit" to "T2's remote-verification only checked `main`; the agent's commit was on an as-yet-unpushed/unlisted branch." Verify against the FOLLOW-UP tracker line.
 
 Remote setup commit (independently verifiable): `gh api repos/joseph-lewis/gocode-test/commits/02de38d926ba9cdec6d9287dd9a0dc6b44f87e10`.
+
+### T3 — pull sub-check remote precondition re-confirmed (iter-006)
+
+**Status: remote-half CONFIRMED; in-app transcript read remains deferred (per guardrail: `gh api` is authoritative for these live git tests).**
+
+Re-verified this pass via `gh api` (the worker had stalled re-polling an empty 1833-byte `uiautomator dump` — Flutter's SurfaceView accessibility tree is not exposed while the composer/transcript is idle-recomposed; this is the exact trap the [2026-07-10 02:40] guardrail warns against, so we do NOT loop on it):
+
+| Check | Result |
+|---|---|
+| `homer-t3` branch history (top→bottom) | ✅ `02de38d9` (add REMOTE_PULL_TEST.md), `5fd5fb98` (homer-t3-commit), `3a29245c` (Add HOMER_T2_NOTES.md), `7ed6cbbb` (first commit) |
+| `REMOTE_PULL_TEST.md` present on `homer-t3` | ✅ `gh api .../contents/REMOTE_PULL_TEST.md?ref=homer-t3` → `size: 28`, blob sha `7baab712…` |
+| App still foregrounded on device | ✅ `mCurrentFocus` = `pockethands/.MainActivity`, `mWakefulness=Awake` — screenshot `.homer/iterations/iter-006/t3_pull_state.png` |
+
+**Next bounded T3 sub-check to drive (for the following iter):** a deliberate **non-fast-forward / conflict + recovery** OR **safe automatic merge**. Concrete setup: create a divergent commit on `main` touching the SAME file the branch touches, then ask the in-app agent to merge/pull and report conflict handling. Verify the resulting merge/commit state via `gh api`, append evidence here, then move to protected-branch guard + Review&Merge sub-checks. ONE sub-check per iter; T3's box stays unchecked until all sub-checks are covered.
+
+### T3 — deliberate non-fast-forward / conflict PRECONDITION set up + verified (iter-006)
+
+**Status: conflict PRECONDITION established and independently verified via `gh api` (remote-half PASS). In-app agent merge/resolve read-back deferred** — the merge prompt was sent to the open `gocode-test` chat but no merge commit had landed on `homer-t3` after ~2.5 min of polling; per the empty-dump / gh-api-is-authoritative guardrails we do NOT loop on the transcript. The conflict state itself is the verifiable acceptance artifact for this pass; the in-app resolution read-back is carried forward.
+
+Setup: created a divergent commit on `main` that touches the SAME file (`T3_GIT.md`) as `homer-t3`, producing a true non-fast-forward conflict precondition.
+
+| Check | Result (all via `gh api`) |
+|---|---|
+| Divergent commit on `main` | ✅ `gh api --method PUT .../contents/T3_GIT.md -f branch=main` → commit `ef0fe10a7f3af8efde2e2bf29e80999d7b59fd83`, message `diverge T3_GIT.md on main (T3 conflict-setup test)`, parent `7ed6cbbb` (main's prior HEAD). |
+| `main` `T3_GIT.md` blob | ✅ sha `e071463dc62d36846db3f899ad9cc999d0718ceb`, size 28 (content `line1-from-main-diverged`). |
+| `homer-t3` `T3_GIT.md` blob | ✅ sha `a29bdeb434d874c9b1d8969c40c42161b03fafdc`, size 6 (content `line1\n`). **Different blob → same path modified on both sides → real merge conflict.** |
+| `git compare main...homer-t3` | ✅ `status: "diverged"`, `ahead_by: 3`, `behind_by: 1` — confirms a genuine non-fast-forward situation (neither branch is an ancestor of the other). |
+
+**Assessment for this sub-check: conflict PRECONDITION PASS (remote-verified).** The two branches now have conflicting edits to the same file and are provably diverged (`status: diverged`), which is the exact precondition T3's "deliberate non-fast-forward/conflict + recovery" sub-check exists to exercise. The in-app agent's merge/conflict-resolution behavior (does the app surface the conflict understandably? does recovery work?) is the READ-BACK half — driven this pass (prompt sent) but not yet confirmed landed; carried forward to a follow-up read via `gh api` (look for a new merge commit on `homer-t3` whose `T3_GIT.md` contains BOTH lines). Screenshots: `.homer/iterations/iter-006/{typed_message,after_send_screen}.png`.
+
+**Remaining T3 sub-checks still open on the box:** safe automatic (non-conflicting) merge, protected-branch guard behavior, Review & Merge from a real Autopilot (`ralph/*`) branch, local-first publish, plus the two read-backs deferred above (pull result + this conflict resolution). T3's checkbox stays UNCHECKED.

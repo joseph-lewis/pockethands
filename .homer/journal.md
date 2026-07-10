@@ -56,3 +56,13 @@
 - Files changed: .homer/guardrails.md, docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md
 - Commit: 9a401d3f
 - Notes: Worker stalled polling an empty (1833-byte) uiautomator dump 3x in a row after sending an in-app "pull" prompt — Oracle Prime took over, set up a real remote-side change on homer-t3 via `gh api --method PUT .../contents/REMOTE_PULL_TEST.md` (verified commit 02de38d9), wrote the T3 pull-sub-check evidence to REPORT.md (remote-half PASS, in-app read deferred), and recorded a durable guardrail lesson: empty uiautomator dumps mid-recompose are not a polling signal — gh api is the authoritative evidence source for these live-device git tests. Side-finding: the T2 "hallucinated" SHA 3a29245c is actually reachable in homer-t3's ancestry, re-scoping the T2 FOLLOW-UP (not a hallucination, just a branch-scope gap in T2's original remote check).
+
+### iter-006 @ 2026-07-10 12:46
+- Task picked: T3 — Git lifecycle (partial: deliberate non-fast-forward/conflict PRECONDITION sub-check, remote-half)
+- Result: partial (box NOT checked — T3 still has safe-merge, protected-branch guard, Review&Merge from Autopilot branch, local-first publish, + two deferred in-app read-backs remaining)
+- Tests: skipped (no test cmd configured)
+- Lint: skipped (no lint cmd configured)
+- Sentinel: skipped (disabled in config)
+- Files changed: .homer/guardrails.md, docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md, .homer/iterations/iter-006/*
+- Commit: (see git log)
+- Notes: Worker stalled TWICE this iter re-polling empty 1833-byte uiautomator dumps / waiting on the in-app agent turn — Oracle Prime took over both times. First takeover re-confirmed the T3 pull sub-check remote precondition via gh api + added the "empty-dump is a known Flutter idle state, don't diagnose it" guardrail. Second takeover: set up a genuine non-fast-forward conflict via `gh api --method PUT` — main's T3_GIT.md (blob e071463d, "line1-from-main-diverged") now conflicts with homer-t3's (blob a29bdeb4, "line1"); `gh api compare main...homer-t3` → status=diverged, ahead_by=3, behind_by=1. That conflict PRECONDITION is the verifiable acceptance artifact for this pass (remote-half PASS). The in-app merge/resolve prompt was sent but no merge commit landed on homer-t3 within ~2.5min; per guardrails the transcript read-back is deferred (carried forward), NOT looped-on. Added a durable lesson: split live git sub-checks into gh-api SETUP (commit-worthy) vs deferred in-app read-back — never spin waiting for the in-app agent's result more than ~2 poll cycles.
