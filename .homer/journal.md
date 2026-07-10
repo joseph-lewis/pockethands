@@ -100,6 +100,16 @@
 - Commit: see next commit
 - Notes: T10 requires live Marionette MCP driving (this run has `runner.mcp.enabled=false`, and guardrails already forbid attempting Marionette without it) PLUS a WSL server redeploy of the `.pockethands-patches/v0/` install overlays — both HUMAN steps per the PRD's env line and AGENTS.md rule 1. The server done-bar (S1/S2/S3 code + unit tests) is already green from T1/T2/T3. Worker spiraled several rounds curling the live `oh.jeltechsolutions.com` endpoint (correctly returning the SPA HTML shell since overlays aren't deployed there) before Oracle Prime took over, recognized the HUMAN-class tag, wrote the operator sign-off checklist doc, and recorded a guardrail lesson. Worker resumed to run the lint gate, flip the box, and commit. This closes the tracker's final numbered task (only a T9(b) FOLLOW-UP line remains, also HUMAN-deferred).
 
+### iter-018 @ 2026-07-10 12:01
+- Task picked: FOLLOW-UP — T9(b) live-device Marionette leg for C5 Android background-continuation (the only remaining unchecked box; both T10 and this FOLLOW-UP were the last two lines, and T10 is already closed as of iter-017).
+- Result: success (deferred as HUMAN class per PRD's explicit a/b split convention for T9, mirroring the T10 deferral pattern from iter-017)
+- Tests: skipped (no Dart code changed — doc-only + tracker flip; a-leg tests already green from iter-016)
+- Lint: pass (`flutter analyze` → No issues found)
+- Sentinel: skipped (disabled by default config)
+- Files changed: docs/test-reports/2026-07-10-install-hub-T9b-live-device-marionette-script.md (new), .homer/tracker.md
+- Commit: see next commit
+- Notes: Confirmed `runner.mcp.enabled=false` this run (no Marionette tools available), matching the guardrail lesson precedent for T10. Wrote the operator sign-off checklist doc covering background/kill continuation + re-attach + notification affordance, flipped the FOLLOW-UP box, ran the lint gate only (cheap, clean scope — no code touched). This closes every checkbox in the tracker; all remaining work was HUMAN-class live-device verification already covered by T10's and this doc's sign-off checklists.
+
 ### iter-015 @ 2026-07-10 11:48
 - Task picked: T8 — Client: global in-progress badge + auto-scroll (C4) + widget tests.
 - Result: success
