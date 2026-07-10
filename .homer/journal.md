@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-076 @ 2026-07-11 00:49
+- Task picked: T5 — Autopilot end-to-end (T5a subset per Q-20260711T003530Z oracle split)
+- Result: failed (infra-blocker fix only, no tracker box checked)
+- Tests: skipped (no code change)
+- Lint: skipped (no code change)
+- Sentinel: skipped
+- Files changed: .homer/guardrails.md only (durable lesson)
+- Commit: 42f42284
+- Notes: Worker spiraled 3x on WSL SSH log-checks (`'ralph'/'grep' is not recognized as an internal or external command`) — root cause: inline `|`/`2>&1` in the ssh command were being consumed by the Windows `cmd.exe` layer that `wsl.exe` runs under (Mac ssh → Windows cmd → wsl.exe → bash = 4 shells), so pipes never reached bash. Oracle Prime took over, diagnosed it, and verified a base64-pipe bridge fix (`runwsl()` helper — base64-encode the whole remote command, decode+run on WSL) works cleanly. Recorded the helper + rule in guardrails.md. Confirmed via the bridge that the last 300-800 openhands-app log lines show NO `POST /api/v1/ralph/synthesize` or `/start` — the earlier Marionette "Run on Autopilot" overflow-item tap this iter did not reach the server (device `get_logs` returned "Server error"). T5a (synthesize 200 + Active Runs + role labels) is still NOT verified — next iter should trigger synthesize via the live VM service (not Marionette long-press, confirmed dead-end) and confirm server-side with the new `runwsl` bridge.
+
 ### iter-068 @ 2026-07-10 19:20
 - Task picked: T5 — Autopilot end-to-end (REOPENED)
 - Result: question_raised
