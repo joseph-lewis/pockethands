@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-112 @ 2026-07-11 07:01 (b)
+- Task picked: T15 — Visual/UX sweep and final report (oracle answer Q-20260711T065235Z was in `answered/` at iter start — applied it as the first mutating action per the iter-102 lesson, no re-diagnosis).
+- Result: success
+- Tests: skipped (no dart/code touched — only `.homer/tracker.md` + `.homer/guardrails.md`; scope is docs/tracker split only)
+- Lint: pass (`flutter analyze` — No issues found!, 2.9s)
+- Sentinel: skipped (disabled in config)
+- Files changed: .homer/tracker.md (T15 split into T15a/T15b), .homer/guardrails.md (oracle-lesson already staged from prior iter's revert)
+- Commit: 70ac5c5c
+- Notes: Applied oracle Q-20260711T065235Z verbatim: split bare T15 parent into T15a (code-review sweep, CLOSED citing existing complete `docs/test-reports/2026-07-10-t15-visual-ux-sweep-final-report.md`) + T15b (`user_blocking`, live-device sweep, left unchecked so the driver skip-forwards past it like T7b/T14b). Re-ran `flutter analyze` to reconfirm the gate before checking T15a. T15/T16 are now both split; remaining loop-verifiable parents are T17–T21 (fresh, not yet reopened) for the next iter to scan top-to-bottom.
+
 ### iter-112 @ 2026-07-11 06:52
 - Task picked: T15 — Visual/UX sweep and final report (next reachable non-User-blocking parent; driver's true first-unchecked T7b is correctly User-blocking/HALT).
 - Result: question_raised (severity: blocking)
