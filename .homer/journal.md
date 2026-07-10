@@ -651,6 +651,12 @@ Commit: (guardrails-only commit follows)
 - Guardrail lesson added: yes — "2026-07-10 LESSON — openhands-app-run.sh is DEAD CODE; the real docker-run command is a systemd DROP-IN" in `.homer/guardrails.md`.
 
 ### iter-070 @ 2026-07-10 19:45 (ORACLE PRIME RESCUE)
+## iter-090
+- Task: T7 (parent, gated on human-attended T7b) was first-unchecked but not loop-closable — VM was dead at iter start (only orphaned flutter daemon PIDs, no `flutter run` process, all DevTools ports 404/empty).
+- Result: failed (round-budget exhausted; no box checked). Oracle Prime took over after a 6-round port-probing stall, minted a fresh `flutter run -d RF8R11D6J9T --debug` VM (`ws://127.0.0.1:63303/RM66mWlSPSE=/ws`), verified Marionette connects, and recorded a durable guardrails.md lesson (VM-mint recipe + explicit next-task guidance: skip T7/T7b, pick T8 which is the first loop-runnable independent task per the human-live-device reopening pattern). Worker resumed control at round 30/40, explored T8's notify-settings code and screen (`notify_settings_screen.dart`, `notify_settings_controller.dart`) but did not have enough remaining rounds to complete T8's full live-device E2E (set quiet hours spanning device time, trigger events, check notification tray, toggle event-kind/min-duration, move outside window, verify delivery) — that requires many more tool-call rounds than were left.
+- Change: only `.homer/guardrails.md` (Oracle Prime lesson). No tracker box checked. No app code changed.
+- Next iter: fresh context should pick T8 directly (first loop-runnable per this iter's lesson), reuse or re-mint the flutter run VM per the recipe in guardrails.md, and budget rounds tightly (one sub-check → screenshot → verify → move to next sub-check) to fit within the iter cap.
+
 - Task: T5 — Autopilot end-to-end (REOPENED; cheap worker spun 3 iters without a clean exit).
 - Result: question_raised (box NOT checked — new server-side blocker surfaced, needs oracle decision).
 - Diagnosis: prior spirals were recon-loops. This iter I DROVE the live launch: Marionette on RF8R11D6J9T, gocode-test chat → composer-attach-button → composer-autopilot-overflow-item ("Run on Autopilot") → POST /ralph/synthesize. Router (405, fixed iter-065) and allow-list (403, fixed iter-069) are BOTH cleared — request is now authorized and reaches the handler.
