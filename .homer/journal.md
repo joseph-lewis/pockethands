@@ -452,3 +452,13 @@ Tests: not run (no Dart/app code changed this iter)
 Lint: not run (no Dart/app code changed this iter)
 Files changed: .homer/guardrails.md (lesson only)
 Commit: (guardrails-only commit follows)
+
+### iter-058 @ 2026-07-10 18:09
+- Task picked: T4 — Auto-push settings (REOPENED, remaining sub-checks: protected-branch toggle w/ live prompt, per-project override, push-on-every-prompt through live GoCode UI)
+- Result: partial (box NOT checked — no live OFF/ON sub-check evidence produced this iter)
+- Tests: skipped (no code changed)
+- Lint: skipped (no code changed)
+- Sentinel: skipped (disabled in config)
+- Files changed: .homer/guardrails.md
+- Commit: 20775900
+- Notes: Started fresh `flutter run -d RF8R11D6J9T --debug`, got new VM URI `ws://127.0.0.1:54545/GGJn3xD26YU=/ws`, connected Marionette successfully, confirmed live Home tree + gocode-test chat (no reaped-snackbar) + Settings screen reachable (settingsHubSingleColumn, GOCODE NOTIFY section). Spent too many rounds re-reading guardrails history to reconstruct the exact T4 recipe instead of acting; ran out of round budget before opening chat overflow menu → Project Settings → toggling Publish mode and sending the OFF/ON sentinel prompts. Recorded exact next-iter recipe verbatim in guardrails.md so the next worker acts immediately instead of re-deriving it.
