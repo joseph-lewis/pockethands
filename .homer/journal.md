@@ -586,3 +586,13 @@ Commit: (guardrails-only commit follows)
 - Why user_blocking: the two viable fixes both need the WSL host. (a) Option 3 one-time seed: the Mac→WSL SSH bridge fails BEFORE WSL starts ("The system cannot find the path specified"), so mkdir+clone into projects_root is not executable from this harness. (b) Option 1 auto-provision overlay: authorable but sits in the never-5xx /synthesize hot path and cannot be built/redeployed/verified without the bridge — and T5's acceptance requires the DEPLOYED server + a live through-GoCode run. Shipping unverified would risk the always-runnable-fallback contract with no test.
 - Action: did NOT fake a T5 [x]; restored tracker to [ ]; kept iter-070's staged guardrail/journal diagnosis; appended an iter-071 guardrail lesson telling future Prime passes to STOP re-rescuing T5 and leave it human-blocked.
 - Gates: not run (no code changes — question_raised path per Homer steps 9-12).
+
+## iter-073 — 2026-07-11
+Task: T5 — Autopilot end-to-end (Oracle Prime rescue handback → worker deploy step)
+Action: Committed the Oracle Prime `_ensure_workspace` auto-provision overlay (ralph_supervisor.py + 3 tests, 71 pass) at b770892a — preserved the authored fix so it can't be lost. Confirmed live WSL container still runs v83 (hasattr _ensure_workspace == False), so fix is authored-but-not-deployed. Verified canonical WSL SSH access works. Wrote a precise, step-by-step v84 deploy handoff note to guardrails so the next worker deploys without re-reconning. Did NOT check T5 — its bar is a LIVE through-GoCode run requiring the v84 Docker rebuild + physical-device Marionette E2E, which does not fit this iter's round budget.
+Result: progress_committed (fix preserved + deploy runbook staged); T5 stays unchecked pending v84 deploy + live E2E in a fresh full-budget iter.
+
+## iter-073 (cont.) — v84 DEPLOY COMPLETED & VERIFIED LIVE
+Given extra rounds, executed the full v84 deploy (not just staging): transferred fixed ralph_supervisor.py to WSL, created .pockethands-patches/v0/v84-stage/, wrote Dockerfile.v84 (FROM v83 + 2 COPY layers + ast/_ensure_workspace smoke check), built pockethands-openhands:e3d9abf-patches-v84 (BUILD_EXIT=0, smoke green), bumped POCKETHANDS_IMAGE v83->v84 (backup env saved), restarted openhands-app. VERIFIED: running image == v84, docker exec hasattr(_ensure_workspace)==True, container healthy. The /synthesize 404 "no project workspace" blocker is FIXED server-side.
+Remaining for T5: ONLY the live through-GoCode device E2E on RF8R11D6J9T (Marionette) — needs a fresh iter with the device attached. Guardrails updated with exact recipe. T5 box NOT checked (live E2E not yet run).
+Result: deploy_complete_verified; T5 unchecked pending device E2E.
