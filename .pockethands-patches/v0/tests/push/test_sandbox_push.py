@@ -183,7 +183,7 @@ def test_protected_branch_allowed_with_explicit_opt_in():
         settings=_enabled(allow_protected=True), work_dir="/x", git=git
     )
     assert res.outcome == "pushed"
-    assert git.ran("push", "origin", "main")
+    assert git.ran("push", "origin", "HEAD:main")
 
 
 def test_is_protected_branch_helper():
@@ -219,7 +219,7 @@ def test_happy_path_commits_pushes_and_returns_summary():
     assert res.generator == "deterministic"
     # Commit uses -F <tempfile> (never inline -m).
     assert git.ran("commit", "-F")
-    assert git.ran("push", "origin", "feature-x")
+    assert git.ran("push", "origin", "HEAD:feature-x")
     # The commit summary is handed back for the existing state-change push.
     assert res.notification_title == "Auto-pushed to feature-x"
     assert "deadbee" in (res.notification_body or "")
@@ -336,7 +336,7 @@ def test_ff_still_works_with_pull_before_push_on():
     assert git.ran("fetch", "origin", "feature-x")
     assert not git.ran("pull", "--rebase", "--autostash", "origin", "feature-x")
     assert not git.ran("rebase", "--abort")
-    assert git.ran("push", "origin", "feature-x")
+    assert git.ran("push", "origin", "HEAD:feature-x")
 
 
 def test_remote_moved_clean_rebase_then_pushes():
@@ -353,7 +353,7 @@ def test_remote_moved_clean_rebase_then_pushes():
     assert res.outcome == "pushed"
     assert git.ran("pull", "--rebase", "--autostash", "origin", "feature-x")
     assert not git.ran("rebase", "--abort")
-    assert git.ran("push", "origin", "feature-x")
+    assert git.ran("push", "origin", "HEAD:feature-x")
     # The SHA the notification carries is the post-rebase HEAD.
     assert res.sha == "rebased1"
 
@@ -430,7 +430,7 @@ def test_pull_before_push_false_is_ff_only():
     assert not git.ran("fetch")
     assert not git.ran("merge-base")
     assert not git.ran("pull")
-    assert git.ran("push", "origin", "feature-x")
+    assert git.ran("push", "origin", "HEAD:feature-x")
 
 
 def test_fetch_failure_falls_through_to_plain_push():
@@ -446,7 +446,7 @@ def test_fetch_failure_falls_through_to_plain_push():
     assert git.ran("fetch", "origin", "feature-x")
     # fetch failed → never attempted a pull/rebase.
     assert not git.ran("pull")
-    assert git.ran("push", "origin", "feature-x")
+    assert git.ran("push", "origin", "HEAD:feature-x")
 
 
 def test_is_fast_forward_possible_semantics():

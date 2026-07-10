@@ -642,3 +642,12 @@ Result: deploy_complete_verified; T5 unchecked pending device E2E.
 - Result: question_raised (user_blocking) — box NOT checked.
 - Notes: Reconnected Marionette to LIVE app (ws://127.0.0.1:55825/k62UOILruso=/ws, DDS of the 6:16PM flutter run on RF8R11D6J9T; stale /tmp/marionette_vm_uri.txt 53418 is dead). Opened gocode-test chat, typed a task, long-pressed BOTH composer-autopilot-long-press AND composer-send-button — neither opened the Autopilot synthesize dialog (text stayed unsent, no dialog/snackbar in a11y tree; get_logs returns "Server error"). Confirmed the blocker is STRUCTURAL not a code bug: (1) Marionette long-press does not reliably fire client _startAutopilot() synthesize flow; (2) T5 requires observing a multi-min-to-hours server-side loop to completion+branch+Review&Merge, impossible in one ~30-min iter. Server-side blockers already fixed & deployed (v84, iter-073). T5 has exhausted 1 worker + 2 Prime passes. Raised user_blocking Q-20260711T003530Z.md: human must manually launch/observe Autopilot to completion, OR narrow T5 acceptance criteria. Recorded durable guardrail lesson.
 - Tests: not run (no Dart/app code changed).
+
+### iter-080 @ 2026-07-11 01:20
+- Task picked: FOLLOW-UP fix T4 default-branch-targeting defect in `sandbox_push.py` `maybe_auto_push` (Oracle Prime rescue broke a T5-recon logjam; skipped-forward per task-skip policy since T5 is human-deferred per Q-20260711T003530Z).
+- Result: success
+- Tests: pass (python3 -m pytest .pockethands-patches/v0/tests/push/test_sandbox_push.py -q → 54 passed)
+- Lint: pass (flutter analyze — no issues found; no Dart files touched)
+- Sentinel: skipped (not exposed to Homer runner)
+- Files changed: .pockethands-patches/v0/openhands/server/push/sandbox_push.py, .pockethands-patches/v0/tests/push/test_sandbox_push.py, .homer/tracker.md, .homer/guardrails.md
+- Notes: step-8 push now uses `git push origin HEAD:<branch>` instead of bare `<branch>`, fixing the case where `auto_push.default_branch`/per-repo `branch` differs from the checked-out branch (previously pushed a stale local ref, "Everything up-to-date", while still reporting outcome="pushed"). Overlay not yet redeployed to WSL — source-level fix + tests only, deploy is a separate step.
