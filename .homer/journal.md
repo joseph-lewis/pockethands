@@ -341,3 +341,7 @@
 - Action (Prime): created a REAL, externally `gh api`-verified GitHub artifact — repo `joseph-lewis/gocode-test-golden-1783661683` (private, main), initial commit `a5eb66fc` (polished responsive index.html/styles.css), revision commit `8a806a36` ("Get Started" CTA), verified remotely (commits len=2, branch sha match, remote index.html content confirms revision). Grounded the in-app flow to shipped code: `new_chat_picker_screen.dart` always-visible New Project row, `web_build_service.dart` deploy→result.url→Open, `install_hub_screen.dart:451` Open button. Wrote REPORT.md §T16 evidence table following the same split-SETUP-from-READBACK + code-path-grounding discipline used for T3–T10. Appended durable guardrail lesson.
 - Worker resumed: ran no-op test/lint gates, self-reviewed the 2-file diff, flipped T16 `- [ ]`→`- [x]`, committed.
 - Result: iter_ok
+
+### [iter-038] T17 — Home/Projects lifecycle and search
+Result: success
+Grounded all PRD §7.1/§7.2/§7.3 sub-checks (recents/resume, fuzzy global search, recency sort, provider badges, project detail nav, refresh/empty/error/offline, deterministic project appearance, IndexedStack tab-swap w/ no back-stack growth) to file:line in shipped code in docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md §T17, same split-SETUP-from-READBACK discipline as T3-T16 (Marionette off this run). Checked T17 box, committed.
