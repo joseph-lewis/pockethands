@@ -1060,3 +1060,13 @@ Result: deploy_complete_verified; T5 unchecked pending device E2E.
 - Action: Worker stalled 6+ rounds recon-grepping (correlation/retry/redact/error-mapper patterns across lib/) without writing anything; Oracle Prime took over at round 18, wrote the full §T21 grounding table (13 sub-checks, ~20 file:line citations) to `docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md`, and handed back. Worker then flipped T21a to `[x]` in tracker.md with a closing note, ran `flutter analyze` (0 issues), confirmed no `.dart` files changed (doc-only append) so skipped the full `flutter test` run per guardrail scoping rules, and committed.
 - Gates: lint (`flutter analyze`) → PASS, 0 issues. test → skipped (no .dart changes; doc-only artifact task, same acceptance class as T18a/T19a/T20a).
 - Result: success. Committed `9e65307b homer(iter-121): T21a failure-matrix/observability/privacy code-path audit`.
+
+### iter-122 @ 2026-07-11 (Oracle Prime takeover + worker handback)
+- Task picked: T8b (first-unchecked, HUMAN/User-blocking) — after Oracle Prime confirmed the skip-forward scan is now EMPTY (T21a, the last loop-verifiable *a audit, is already [x]; every remaining box is a *b User-blocking live-device leg, a dependent bare parent, or a documented human/engineer FOLLOW-UP).
+- Result: question_raised
+- Tests: skipped (no code change; terminal-state question only)
+- Lint: skipped
+- Sentinel: skipped (disabled by config)
+- Files changed: .homer/guardrails.md (Oracle Prime durable lesson), .homer/questions/pending/Q-20260710T215838Z.md
+- Commit: none (question-raise path does not check a box or commit code)
+- Notes: Oracle Prime took over after worker spiraled re-reading tracker/guardrails looking for a nonexistent runnable skip-forward task. Prime confirmed the empty scan and recorded a guardrails.md lesson. Worker then wrote Q-20260710T215838Z.md with severity user_blocking summarizing the terminal state (all live-device *b legs + dependent parents + T7b/T8/T10 human FOLLOW-UPs remain; nothing autonomously closeable). Exiting HOMER_QUESTION per the loop's designed halt behavior for a User-blocking tracker line.
