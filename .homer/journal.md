@@ -817,3 +817,11 @@ Result: deploy_complete_verified; T5 unchecked pending device E2E.
 - Action: raised `.homer/questions/pending/Q-20260711T035645Z.md` (severity user_blocking) asking the human which human action to schedule first (A: fix fcllama native crash → T7; B: deploy T5b Autopilot server fix → unblocks T5b + T8 scoped-kind). Default guess: B (bounded overlay-image change, unblocks two boxes). Loop should HALT on T7 (User-blocking) until one lands.
 - Did NOT attempt the fcllama native patch (unbounded, out of single-iter scope) or fake a scoped-kind event (would be non-live evidence the REOPENED notes forbid).
 - Gates: no lib/ or test/ .dart files touched (only gitignored .homer/questions/* + this journal entry) → flutter analyze/test have zero delta, not run per iter-budget rules.
+
+### iter-099 @ 2026-07-11 04:15 (ORACLE PRIME RESCUE handback — T8 split question raised)
+- Task: T8 — Quiet-hours and phone notification gating (first-unchecked runnable box after T7/T7b User-blocking).
+- Result: question_raised (severity: blocking, oracle-resolvable) — no box checked, no app code changed.
+- Worker stalled 6+ rounds re-reading prior iters' device-recon history without acting; Oracle Prime took over, reverted the prior worker's uncommitted stall artifacts (tracker.md/journal.md) back to clean, and appended a durable guardrail lesson identifying the structural blocker: T8's full acceptance needs a scoped-kind (`loop_completed`/`loop_halted`) push, which only fires from a real server Autopilot loop (human-blocked T5b path) — no in-app trigger can synthesize it. The proven-stable device/UI navigation (iters 093-098) doesn't need repeating.
+- Action: raised `.homer/questions/pending/Q-20260711T041500Z.md` proposing to split T8 → T8a (UI toggle/min-duration persistence, loop-verifiable via a widget test, zero device/server dependency) + T8b (live scoped-event suppression/delivery, human-blocked on T5b), mirroring the accepted T5→T5a/T5b and T7→T7a/T7b precedents. Default guess: approve the split (option 1).
+- No app/lib files touched; `.homer/guardrails.md` carries the Prime-authored durable lesson (kept, not task work); `.homer/questions/pending/` has the new question. Nothing else to revert — working tree otherwise clean.
+- Gates: not run (no Dart/app code changed, pure question-raising iter per protocol step 10).
