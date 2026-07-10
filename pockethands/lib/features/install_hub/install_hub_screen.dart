@@ -18,6 +18,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'install_hub_icon.dart';
 import 'install_manifest_service.dart';
 
 class InstallHubScreen extends ConsumerWidget {
@@ -65,7 +66,11 @@ class InstallHubScreen extends ConsumerWidget {
         error: (_, _) => const _InstallHubEmptyState(),
         data: (manifest) {
           if (manifest.isEmpty) return const _InstallHubEmptyState();
-          return _InstallHubList(manifest: manifest, ref: ref);
+          return _InstallHubList(
+            manifest: manifest,
+            ref: ref,
+            repoFullName: repoFullName,
+          );
         },
       ),
     );
@@ -90,10 +95,15 @@ class _InstallHubEmptyState extends StatelessWidget {
 }
 
 class _InstallHubList extends StatelessWidget {
-  const _InstallHubList({required this.manifest, required this.ref});
+  const _InstallHubList({
+    required this.manifest,
+    required this.ref,
+    required this.repoFullName,
+  });
 
   final InstallManifest manifest;
   final String ref;
+  final String repoFullName;
 
   @override
   Widget build(BuildContext context) {
@@ -119,10 +129,19 @@ class _InstallHubList extends StatelessWidget {
   /// 2+ flavours → one row per flavour, name suffixed with " — <label>" (§4).
   List<Widget> _rowsFor(InstallTargetEntry target) {
     if (!target.hasMultipleFlavours) {
+      final flavourKey =
+          target.flavours.isNotEmpty ? target.flavours.first.key : null;
       return <Widget>[
         _InstallHubRow(
           name: target.name,
           description: target.description,
+          leading: InstallHubIcon(
+            repoFullName: repoFullName,
+            name: target.name,
+            moduleDir: target.moduleDir,
+            flavourKey: flavourKey,
+            iconToken: target.iconToken,
+          ),
         ),
       ];
     }
@@ -131,6 +150,13 @@ class _InstallHubList extends StatelessWidget {
         _InstallHubRow(
           name: '${target.name} — ${flavour.label}',
           description: target.description,
+          leading: InstallHubIcon(
+            repoFullName: repoFullName,
+            name: '${target.name} — ${flavour.label}',
+            moduleDir: target.moduleDir,
+            flavourKey: flavour.key,
+            iconToken: target.iconToken,
+          ),
         ),
     ];
   }
@@ -156,37 +182,26 @@ class _SectionHeader extends StatelessWidget {
 }
 
 class _InstallHubRow extends StatelessWidget {
-  const _InstallHubRow({required this.name, this.description});
+  const _InstallHubRow({
+    required this.name,
+    this.description,
+    required this.leading,
+  });
 
   final String name;
   final String? description;
 
+  /// The 56dp row icon (real S2 icon with monogram fallback — T6).
+  final Widget leading;
+
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      leading: const _MonogramIcon(),
+      leading: leading,
       title: Text(name),
       subtitle: (description != null && description!.isNotEmpty)
           ? Text(description!)
           : null,
-    );
-  }
-}
-
-/// Placeholder 56dp rounded-square monogram icon (§4 row layout; real icon
-/// fetching + fallback lands in T6).
-class _MonogramIcon extends StatelessWidget {
-  const _MonogramIcon();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 40,
-      height: 40,
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.secondaryContainer,
-        borderRadius: BorderRadius.circular(10),
-      ),
     );
   }
 }
