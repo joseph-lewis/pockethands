@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-079 @ 2026-07-11 01:13
+- Task picked: T5 — Autopilot end-to-end (continuation; attempted T5a synthesize trigger)
+- Result: failed (no code change; live Marionette progress only — reconnected to still-alive iter-059 VM, long-pressed `composer-autopilot-long-press`, screenshotted before/after, interactive-elements tree IDENTICAL before/after confirming the gesture did nothing — 6th+ confirmation of this dead end)
+- Tests: skipped (no code changes)
+- Lint: skipped (no code changes)
+- Sentinel: skipped (disabled in config)
+- Files changed: .homer/guardrails.md only (durable lesson: STOP retrying the Marionette long-press gesture; next viable path is a code change to register a VM service extension, or human-attended)
+- Commit: (this iter)
+- Notes: Confirmed via `marionette__list_custom_extensions` that no custom extension is registered to trigger `_startAutopilot()` programmatically — that's the actual next actionable path (a code task) rather than more live pokes.
+
 ### iter-078 @ 2026-07-11 01:05
 - Task picked: T5 — Autopilot end-to-end (continuation)
 - Result: failed (no code change; live Marionette progress only — reconnected to still-alive iter-059 VM, tapped composer-autopilot-overflow-item, ran out of round budget before verifying Active Runs/Stream/etc.)
