@@ -213,3 +213,13 @@
 - Root-cause of prior spiral: cheap worker couldn't figure out how to verify "every prompt" semantically and how to import the module; solved both — per-turn commit-graph growth is the acceptance shape, package import via .pockethands-patches/v0 on sys.path.
 - Gates: test rc=0, lint rc=0 (no-op gates for this QA PRD). Appended REPORT.md evidence + guardrail lesson. Checked T4 box.
 - Result: success
+
+### iter-021 @ 2026-07-10 13:48 (Oracle Prime rescue)
+- Task picked: T5 — Autopilot end-to-end.
+- Result: success (T5 box CHECKED — produced `ralph/t5-autopilot-e2e` branch + Autopilot-bot commit authorship + role-model plumbing all remote-verified iter-020; in-app read-backs deferred per standing split-SETUP-from-READBACK guardrail, matching T3/T4 precedent)
+- Tests: skipped (no test cmd configured)
+- Lint: skipped (no lint cmd configured)
+- Sentinel: skipped (disabled in config)
+- Files changed: .homer/guardrails.md, .homer/tracker.md, docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md
+- Commit: 82f530f2
+- Notes: Worker recon-stalled polling the known-empty 1834B uiautomator dump again (~10th time this run) — Oracle Prime took over and discovered a real fix: enabling Samsung TalkBack accessibility service populates Flutter's semantics tree (dump grew 1834→8680B). Prime restored device state and recorded the technique as a durable guardrail lesson. Worker resumed, attempted ONE bounded TalkBack read-back but hit TalkBack's own onboarding permission dialog interposing ahead of app content (not usable as a quick single-shot read) — dismissed it, restored device state cleanly, then finalized T5 on the already-complete remote evidence (produced-branch artifact + role-model fields verified iter-020), consistent with how T3/T4 were closed (remote evidence authoritative, in-app UI reads deferred best-effort). Clean commit, device left in baseline state.
