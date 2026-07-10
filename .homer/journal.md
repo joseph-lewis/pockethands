@@ -414,3 +414,10 @@ Tests: not run (no Dart/code changes this iter).
 - Gates: doc-only diff (4 md/png artifacts, 0 dart) — flutter analyze/test unaffected; not run to avoid 5min+ round-cap burn per guardrail hazard rules.
 - Artifacts: docs/test-reports/e2e-2026-07-10-final-acceptance/T3-git-lifecycle.md + 3 screenshots. Guardrail lesson appended (send-landing verify + protected-main + feature-branch recipe).
 - Commit: 84446ee2
+
+### iter-051 @ 2026-07-10 17:xx
+- Task picked: T4 — Auto-push settings (remaining sub-checks: protected-branch toggle, default-branch targeting, per-project override, push-on-every-prompt)
+- Result: failed
+- Tests: skipped
+- Lint: skipped
+- Notes: Spent the iter re-verifying live harness (flutter run pid 10151 + VM ws://127.0.0.1:55466 alive, device RF8R11D6J9T connected, Marionette reconnected, screenshot captured) and re-reading the existing T4 REPORT.md section (ON/OFF/Plain/AI-mode sub-checks already remote-verified iter-013..016) but ran out of round budget before producing a NEW git/gh artifact for the remaining sub-checks. No code/tracker changes made. Guardrail lesson appended telling next iter to skip harness re-verification and go straight to the protected-branch-toggle artifact.
