@@ -63,7 +63,7 @@
 - Why: cheap worker hung AND an Oracle Prime rescue also failed (prime_exhausted). Likely too hard/ambiguous/blocked/impossible as specified.
 
 ## Needs human — iter 122 — 2026-07-10T22:01:26Z
-- Task: - [ ] **T8b — Live quiet-hours phone-side suppression/delivery (HUMAN / User-blocking).** On-device with a LIVE `flutter run` debug VM: set quiet hours to span the current device time, trigger test/agent events, verify phone-side suppression via notification tray/logs; move outside the window and 
+- Task: - [ ] **T8b — Live quiet-hours phone-side suppression/delivery (HUMAN / User-blocking).** On-device with a LIVE `flutter run` debug VM: set quiet hours to span the current device time, trigger test/agent events, verify phone-side suppression via notification tray/logs; move outside the window and
 - Why: cheap worker hung AND an Oracle Prime rescue also failed (prime_exhausted). Likely too hard/ambiguous/blocked/impossible as specified.
 
 ## Needs human — iter 124 — 2026-07-11T08:04:28Z (T9b PRIME-EXHAUSTED flip)
