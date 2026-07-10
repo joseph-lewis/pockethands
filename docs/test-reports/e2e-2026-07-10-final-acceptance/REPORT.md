@@ -153,3 +153,24 @@ Following the "future iter" recipe left by iter-007: flipped `enforce_admins` fr
 **Assessment for this sub-check: PASS (remote-verified).** The protected-branch guard is now genuinely enforced at the GitHub layer for ALL pushers including admins — the precondition T3's "protected-branch guard behavior where testable" sub-check needs is fully established and characterized: (a) `enforce_admins=false` → admin bypasses PR-review requirement (iter-007 finding), (b) `enforce_admins=true` → admin is blocked too, `HTTP 409` (this pass). A future in-app read-back should ask the agent to push directly to `main` while `enforce_admins=true` is active, and verify the app surfaces a clear protected-branch error to the user rather than a silent failure or a misleading "success" (echoing the T2 over-reporting bug pattern) — deferred per the split-SETUP-from-READBACK rule, ≤2 poll cycles, not looped on this pass since the device accessibility tree was in its known idle-empty state.
 
 **State left for next iter:** `main`'s branch protection currently has `enforce_admins=true` (was `false` after iter-007). This is intentional test state for the in-app read-back to exercise; a future iter may reset it to `false` once the read-back is captured, or leave it — either is fine, `gocode-test` is a disposable test fixture repo. Remaining T3 sub-checks still open: safe automatic (non-conflicting) merge, Review & Merge from a real Autopilot (`ralph/*`) branch, local-first publish, plus the deferred in-app read-backs (pull result, conflict resolution, protected-branch push). T3's checkbox stays UNCHECKED — this pass only advances the protected-branch sub-check from "precondition established" to "guard confirmed blocking."
+
+### T3 — safe automatic (non-conflicting) merge PRECONDITION set up + verified (iter-009)
+
+**Status: merge precondition ESTABLISHED and independently verified via `gh api` (remote-half PASS).** In-app read-back deferred per the split-SETUP-from-READBACK rule (device foreground/wake state confirmed live this pass — `mCurrentFocus=pockethands/.MainActivity`, `mWakefulness=Awake` — but the in-app merge-drive prompt is carried to a follow-up iter to keep this iter's scope to one bounded sub-check).
+
+Setup: created two branches from the SAME base commit (`homer-t3`'s tip, `02de38d9`), each adding a DIFFERENT new file — the textbook precondition for a safe, non-conflicting three-way merge (no overlapping lines/paths, so a real merge should auto-resolve cleanly with no conflict markers).
+
+| Check | Result (all via `gh api`) |
+|---|---|
+| Common base | `homer-t3` tip `02de38d926ba9cdec6d9287dd9a0dc6b44f87e10` |
+| Branch A created from base | ✅ `homer-t3-safemerge` @ `02de38d9` (ref created via `POST git/refs`) |
+| Branch B created from base | ✅ `homer-t3-safemerge-b` @ `02de38d9` (ref created via `POST git/refs`) |
+| Branch A: add new file (no overlap with B) | ✅ commit `40590447`, adds `SAFE_MERGE_A.md` (content `content-from-branch-A`) |
+| Branch B: add new file (no overlap with A) | ✅ commit `4bca1730`, adds `SAFE_MERGE_B.md` (content `content-from-branch-B`) |
+| `gh api compare/homer-t3-safemerge...homer-t3-safemerge-b` | ✅ `status: "diverged"`, `ahead_by: 1`, `behind_by: 1`, `files: ["SAFE_MERGE_B.md"]` — confirms genuine divergence (both branches have a commit the other lacks) but the changed-file sets are disjoint (`SAFE_MERGE_A.md` vs `SAFE_MERGE_B.md`), so a merge of B into A (or vice versa) has NO overlapping-line conflict — a git merge here would auto-resolve via a trivial 3-way merge with zero conflict markers. |
+
+**Assessment for this sub-check: merge PRECONDITION PASS (remote-verified).** Two branches diverged from a common ancestor with disjoint file-level changes is the exact precondition T3's "safe merge" sub-check needs — a real git merge of one into the other should complete automatically, no conflict UI. This is deliberately the CONTRAST case to iter-006's conflict-precondition (same file, overlapping edit → real conflict) — together the two setups give the in-app agent both a clean-merge path and a must-resolve-conflict path to exercise.
+
+**In-app read-back (deferred, carried forward):** open (or resume) the `gocode-test` chat and ask the agent to merge `homer-t3-safemerge-b` into `homer-t3-safemerge` (or vice versa) and report the result; verify via `gh api compare` that the merge commit's tree contains BOTH `SAFE_MERGE_A.md` and `SAFE_MERGE_B.md` with no conflict markers, and that the app's UI did not present a conflict prompt for this clean case (contrast with the true-conflict case from iter-006, which SHOULD prompt).
+
+**Remaining T3 sub-checks still open:** Review & Merge from a real Autopilot (`ralph/*`) branch, local-first publish, plus deferred in-app read-backs (pull result, conflict resolution, protected-branch push, and this safe-merge read-back). T3's checkbox stays UNCHECKED.

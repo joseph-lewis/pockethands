@@ -77,6 +77,16 @@
 - Commit: 9a401d3f
 - Notes: Worker stalled polling an empty (1833-byte) uiautomator dump 3x in a row after sending an in-app "pull" prompt — Oracle Prime took over, set up a real remote-side change on homer-t3 via `gh api --method PUT .../contents/REMOTE_PULL_TEST.md` (verified commit 02de38d9), wrote the T3 pull-sub-check evidence to REPORT.md (remote-half PASS, in-app read deferred), and recorded a durable guardrail lesson: empty uiautomator dumps mid-recompose are not a polling signal — gh api is the authoritative evidence source for these live-device git tests. Side-finding: the T2 "hallucinated" SHA 3a29245c is actually reachable in homer-t3's ancestry, re-scoping the T2 FOLLOW-UP (not a hallucination, just a branch-scope gap in T2's original remote check).
 
+### iter-009 @ 2026-07-10 12:56
+- Task picked: T3 — Git lifecycle (partial: safe automatic non-conflicting-merge PRECONDITION sub-check, remote-half)
+- Result: partial (box NOT checked — T3 still has Review&Merge from a real Autopilot branch, local-first publish, plus deferred in-app read-backs: pull result, conflict resolution, protected-branch push, this safe-merge read-back)
+- Tests: skipped (no test cmd configured for this generic-stack project)
+- Lint: skipped (no lint cmd configured)
+- Sentinel: skipped (disabled in config)
+- Files changed: docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md
+- Commit: (see git log)
+- Notes: Confirmed device still live (mCurrentFocus=pockethands/.MainActivity, mWakefulness=Awake) via ADB. Set up the safe-merge PRECONDITION entirely via `gh api`: created two branches (`homer-t3-safemerge`, `homer-t3-safemerge-b`) from the same base commit (homer-t3's tip 02de38d9), each adding a DIFFERENT new file (SAFE_MERGE_A.md / SAFE_MERGE_B.md) — disjoint file-level changes so a real merge should auto-resolve cleanly with zero conflicts, the deliberate contrast case to iter-006's same-file conflict setup. Verified via `gh api compare` (status=diverged, ahead_by=1, behind_by=1, disjoint file list). Received a progress-stall nudge mid-iter after doing legitimate `gh api` setup work without yet writing to REPORT.md — wrote the finding immediately per the nudge. In-app merge-drive read-back deferred per the split-SETUP-from-READBACK guardrail (kept this iter to ONE bounded sub-check). T3 checkbox stays unchecked.
+
 ### iter-006 @ 2026-07-10 12:46
 - Task picked: T3 — Git lifecycle (partial: deliberate non-fast-forward/conflict PRECONDITION sub-check, remote-half)
 - Result: partial (box NOT checked — T3 still has safe-merge, protected-branch guard, Review&Merge from Autopilot branch, local-first publish, + two deferred in-app read-backs remaining)
