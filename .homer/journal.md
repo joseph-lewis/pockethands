@@ -396,3 +396,10 @@ Lint: pass (`flutter analyze` — No issues found, 3.2s)
 Sentinel: n/a (not exposed to Homer runner)
 Files changed: .homer/guardrails.md (2 lessons appended: Oracle Prime's spiral-break lesson + worker's in-progress/next-steps lesson)
 Commit: (this entry's commit, guardrails-only)
+
+### iter-049 @ 2026-07-10 17:0X
+- Task picked: T3 — Git lifecycle (REOPENED, requires through-GoCode live-device Marionette evidence).
+- Result: failed (blocked)
+- Files changed: .homer/guardrails.md (lesson only)
+- Notes: Connected to the already-running app via the still-valid Marionette VM URI (ws://127.0.0.1:55466/mN8BUS9yTjY=/, recovered from /tmp/marionette_vm_uri.txt, no fresh flutter run needed). Confirmed live gocode-test chat with prior T2 evidence visible. Tapped composer-text-field, entered a T3 git-lifecycle prompt (create file, commit, push, report SHA) via enter_text(focused_element=true), tapped composer-send-button. Polled the device transcript twice (uiautomator dump, 30s apart) and both were byte-identical to the pre-send state — no new user message or assistant reply appeared. Cross-checked `gh api repos/joseph-lewis/gocode-test/branches` before and after: branch list unchanged, confirming no git operation was actually triggered server-side. Final get_interactive_elements dump showed composer-text-field with an EMPTY TextEditingValue, meaning the enter_text call likely didn't populate the field (or a race with tap-focus caused a silent no-op). Recorded a guardrail lesson: verify the composer field actually contains the typed text (via get_interactive_elements) BEFORE tapping send, with a short settle delay after tap. No code/report files changed; reverted nothing (nothing to revert — only the guardrail lesson is a durable artifact). T3 checkbox left unchecked.
+Tests: not run (no Dart/code changes this iter).

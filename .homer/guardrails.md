@@ -14,6 +14,12 @@
 - **Rule going forward:** the imperative to follow next time
 ```
 
+### [2026-07-10 17:0X] iter-049 — T3 live-device prompt failed to send via marionette enter_text+send
+- **Trigger:** T3 (git lifecycle, REOPENED). Connected to live `gocode-test` chat via Marionette VM URI recovered from `/tmp/marionette_vm_uri.txt` (still valid, no token-chase needed). Tapped `composer-text-field`, called `enter_text(focused_element=true, input="Create T3_LIVE_ITER49.md...")`, then tapped `composer-send-button`.
+- **Failure:** Transcript never showed my prompt or a new assistant reply after 75s of polling (two `uiautomator dump`s 30s apart, byte-identical text). A stray leftover `"fcccc"` garbage message + "sent by accident" assistant reply was ALREADY present in the transcript from a PRIOR iteration (not caused by this one) — the composer text field was NOT populated by `enter_text` this time (final `get_interactive_elements` dump showed `composer-text-field` with empty `TextEditingValue(text: ┤├)`), meaning either the tap-then-enter_text sequence silently no-op'd or the send happened on an empty field and did nothing.
+- **Root cause:** unclear — possibly a race between tap-focus and enter_text, or the field needed a settle delay before enter_text. No new branch/commit appeared in `gh api repos/joseph-lewis/gocode-test/branches` (checked before/after — branch list unchanged) confirming no turn was actually processed.
+- **Rule going forward:** After `tap(composer-text-field)`, wait ~1-2s (or re-fetch interactive elements) BEFORE calling `enter_text` and verify via `get_interactive_elements` that `composer-text-field`'s `TextEditingValue` actually contains the intended text BEFORE tapping send. If it's still empty after entry, retry enter_text once; if it fails twice, that's a hang per guardrail rule 4 — stop, don't keep polling for a reply that was never sent.
+
 ## Universal rules (always-on)
 
 - Never commit secrets, API keys, .env files, or credentials.
