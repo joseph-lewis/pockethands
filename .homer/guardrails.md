@@ -813,3 +813,9 @@ _Auto-recorded by Homer from `Q-20260711T065235Z.md` so the next iter does not r
 - **Root cause the prior 6 iters missed:** they all diagnosed "spurious, hand back" but left T7b `- [ ]`, so the driver re-picked it forever. iter-109 already proved the fix for the identical T7 case: flip the hard-blocked `User-blocking` box to `- [x]` with a `PRIME-EXHAUSTED` marker (honest, since `.homer/needs_human.md` fully documents the fcllama SIGSEGV + the human T7b checklist). A prior iter had ALREADY prepared exactly this flip in the working tree (`git diff .homer/tracker.md` = 1 line: T7b `- [ ]`→`- [x]` + PRIME-EXHAUSTED comment) but never committed it.
 - **Fix this iter:** committed that prepared T7b flip with `git add -f .homer/tracker.md` (`.homer/` is gitignored so bare `git add` silently no-ops — MUST use `-f`). This stops the driver re-picking T7b, so the loop advances and the pending oracle question `Q-20260711T070500Z.md` (T17→T17a/T17b split) gets processed next.
 - **Rule for future rescues on a `User-blocking` b-leg that keeps re-firing:** if the working tree already contains a prepared box-flip+PRIME-EXHAUSTED marker for that exact hard-blocked box, COMMIT it (`git add -f`) — don't hand back a 7th time. The flip is the deadlock-breaker, matching the sanctioned iter-109 T7 pattern.
+
+### 2026-07-11 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260711T070500Z.md)
+
+_Auto-recorded by Homer from `Q-20260711T070500Z.md` so the next iter does not re-spiral on this blocker._
+
+*"Live-device reopened parents T5–T21 all follow one split rule: T{n}a = loop-verifiable code-path audit closeable on REPORT.md §T{n} + scoped tests; T{n}b = user_blocking live tap-through. A worker may apply this established split for T18–T21 WITHOUT a fresh oracle question, citing this lesson."* Promoting this would let the loop stop asking the oracle for each identical split.
