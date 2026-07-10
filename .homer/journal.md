@@ -512,6 +512,14 @@ Commit: (guardrails-only commit follows)
 - Baseline main HEAD 11f4c816… (recorded for the OFF-leg unchanged check).
 - Gates: doc/screenshot-only diff (0 dart) — flutter analyze/test unaffected; not run per hazard rules.
 
+### iter-066 @ 2026-07-10 19:15
+- Task picked: T5 — Autopilot end-to-end (REOPENED; FOLLOW-UP(T5) redeploy step exists in tracker after the app.py overlay fix landed in iter-058/059).
+- Result: failed (blocked) — round budget exhausted before completing evidence collection.
+- Diagnosis: confirmed `curl https://oh.jeltechsolutions.com/api/v1/ralph/active` now returns 401 (not 405) — the ralph_router mount fix from the earlier oracle-approved overlay patch IS live on WSL. Live app (pid 3248, RF8R11D6J9T) was already running with an active Dart VM (ws://127.0.0.1:55833/KuIpK_er048=/ws); connected Marionette successfully and reached an existing gocode-test chat with the composer visible, including `composer-autopilot-long-press` key. Long-pressed it and re-entered the composer text field which already had a queued Autopilot test prompt from a prior iter ("Test Autopilot: create a file named homer_t5_autopilot_1783677000.md..."), but repeated `get_interactive_elements` calls kept returning the SAME static 27-element list (same MessageBubble text, same timestamps) across many rounds — no new turn/response appeared, suggesting either the long-press did not actually trigger Autopilot mode or the composer send never fired. Did not confirm via `gh api` whether any commit/PR landed in gocode-test for the T5 sentinel file.
+- Files changed: .homer/journal.md only (this entry). No code/doc edits; nothing to check box on.
+- Gates: not run (no dart/code changes this iter).
+- Next-iter guidance: DO NOT re-verify harness/router health again (already confirmed 401 = router live). Instead: (1) re-tap `composer-text-field`, clear+re-enter a FRESH sentinel prompt (old one may have already been consumed/stale), (2) tap `composer-autopilot-long-press` and IMMEDIATELY re-poll `get_interactive_elements` — if the element list is unchanged after 10s, the long-press gesture is not actually invoking Autopilot from Marionette (possible: Marionette's long_press duration/target mismatch vs the real long-press-to-open-menu UX which may show a picker/menu first, requiring a subsequent tap to actually start Autopilot). Screenshot immediately after long-press to see if a menu/dialog appeared before assuming it silently failed.
+
 ### iter-061 @ 2026-07-10 18:36
 - Task picked: T5 — Autopilot end-to-end (REOPENED; device was offline at iter-055's user_blocking question, now confirmed back online).
 - Result: failed (box NOT checked — round budget exhausted before starting Autopilot launch)
