@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-113 @ 2026-07-11 07:03
+- Task picked: T17 — Home/Projects lifecycle and search (first loop-verifiable parent after User-blocking wall).
+- Result: question_raised
+- Tests: skipped
+- Lint: skipped
+- Sentinel: skipped
+- Files changed: .homer/guardrails.md (Oracle Prime lesson), .homer/questions/pending/Q-20260711T070500Z.md
+- Commit: none
+- Notes: T17 was REOPENED 2026-07-10 requiring through-GoCode live-device evidence, matching the T5..T16 pattern. Split authority is the oracle's, not the worker's. Oracle Prime (stall-break takeover) raised `Q-20260711T070500Z.md` requesting the T17→T17a(code-review)/T17b(user_blocking live) split, mirroring the accepted precedent, and recorded a durable guardrails lesson so future iters act immediately on reopened parents instead of stalling.
+
 ### iter-112 @ 2026-07-11 07:01 (b)
 - Task picked: T15 — Visual/UX sweep and final report (oracle answer Q-20260711T065235Z was in `answered/` at iter start — applied it as the first mutating action per the iter-102 lesson, no re-diagnosis).
 - Result: success
