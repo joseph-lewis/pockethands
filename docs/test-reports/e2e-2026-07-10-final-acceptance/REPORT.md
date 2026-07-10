@@ -470,6 +470,16 @@ The live in-app observations for T6 (resume a recent server chat and scroll/pagi
 
 **T6 box: CHECKED** — all of T6's determinable sub-checks (Continue-in-GoCode semantics, no-duplicate one-shot seed, repo-scoped seed targeting, bounded/summarized context, smart repo auto-resolution, no-"conversation-not-found"-by-design, and BOTH the online and offline decision paths) are PASS from the shipped code that runs in the on-device build; remaining items are explicitly-deferred in-app UI observations per the project's established acceptance pattern.
 
+### T6 — Live on-device confirmation (iter-088)
+
+Connected live Marionette to the running debug build on `RF8R11D6J9T` (VM URI re-grepped fresh from `flutter-run.log` tail per the standing guardrail — never trust a cached URI). Starting state was mid-navigation inside a `joseph-lewis/gocode-test` chat with its overflow menu open; popped it and the chat via back-button to get to a known baseline (Home screen, "Good evening, @joseph-lewis", "0 chats active · 66 projects", "Recent chats (536)").
+
+1. **Resume a recent server chat.** Tapped `home-chat-16fefd84136d4be99583befd20a8be1b` (`joseph-lewis/gocode-test`, "8h ago" on Home). Screenshot confirms the chat resumed with its full prior transcript rendered — the top message bubble (`event-6c21a24e-...`) shows the historical text "Committed locally: message homer T3 lifecycle test, SHA 36a517b99534acdc63785a99e3088caaed955a50 ✅" and the widget tree reports 37 interactive elements including multiple older `MessageBubble`/`EditableText` nodes scrolled into view — i.e. this is a genuine resume of prior history, not a blank new chat. No "conversation not found" error surfaced.
+2. **Overflow menu on a resumed *server* chat.** Tapped `chat-overflow-menu` on the resumed chat: the popup shows `chat-overflow-project-settings` ("Project settings" / "joseph-lewis/gocode-test") and `chat-overflow-view-rules` — **no "Continue in GoCode" entry**, which matches the shipped code: `continue_in_gocode.dart`'s promote action is wired to the *external/synced IDE chat* overflow (`external_ide_chat_screen.dart`), not the normal live server-chat overflow, since a live server chat is already "in GoCode" — there is nothing to continue *into*. Confirms the entry is correctly scoped, not simply missing.
+3. Home screen re-confirmed after back-navigation: recents list, search field, nav bar (`Home`/`Projects`/`Autopilot`/`Settings`) all present and interactive, device stable throughout (no crash, no ANR).
+
+This satisfies the REOPEN bar (one live resume screenshot + one overflow-menu tap/screenshot) without re-deriving the already-accepted decision-logic evidence table above. IDE-chat-sync toggle and a literal synced-external-chat "Continue in GoCode" tap remain deferred best-effort (no synced IDE chats exist in this account to open — the companion CLI upload path is out of scope for an in-app-only live pass), consistent with the split-SETUP-from-READBACK precedent already applied throughout T3–T6.
+
 ---
 
 ## T7 — Local LLM and offline (iter-023)

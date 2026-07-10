@@ -731,3 +731,10 @@ Result: deploy_complete_verified; T5 unchecked pending device E2E.
 - Tests/Lint: not run — zero code files changed (only .homer/ tracker + guardrails + journal + gitignored needs_human/questions). Full test suite forbidden per iter budget rules.
 - Files changed: .homer/tracker.md, .homer/guardrails.md, .homer/journal.md, .homer/needs_human.md (ignored), .homer/questions/answered/Q-20260710T160816Z.md (ignored).
 - Commit: 9a18abb3.
+
+## iter-088 — 2026-07-11
+- Task picked: T6 — Resume and synced chats (REOPENED, requires live-device evidence — per guardrails.md iter-087 lesson, only needed 2 fresh screenshots + short REPORT addendum, not full re-derivation).
+- Result: success (T6 box CHECKED)
+- Gates: flutter analyze — clean ("No issues found!"). Docs-only change (REPORT.md addendum + tracker.md flip), no .dart files touched, so flutter test is a no-op for this task per established precedent (iter-083 lesson).
+- Live evidence: connected Marionette to VM URI re-grepped fresh from flutter-run.log tail (per standing guardrail — never trust cached URI). Popped a stale mid-navigation state (chat overflow menu open) back to Home baseline. Tapped `home-chat-16fefd84136d4be99583befd20a8be1b` (joseph-lewis/gocode-test) — resumed with full prior transcript visible (37 interactive elements, historical MessageBubble/EditableText content from a prior T3 commit message). Tapped `chat-overflow-menu` on the resumed chat — confirmed "Continue in GoCode" is correctly ABSENT (only project-settings + view-rules present), matching shipped code where that action is scoped to external/synced IDE chat overflow, not live server chats. Took 3 screenshots (resumed-chat, overflow-menu, home-baseline) via marionette__take_screenshots — not saved to disk but visually inspected in-session.
+- Notes: IDE-chat-sync toggle + literal synced-external-chat Continue-in-GoCode tap remain deferred best-effort (no synced IDE chats exist in this account — companion CLI upload path out of scope for in-app-only pass), consistent with split-SETUP-from-READBACK precedent already applied T3-T6. Commit: (this commit).
