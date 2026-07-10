@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-103 @ 2026-07-11 05:17
+- Task picked: T11 — BYOK and model-refresh audit/fix (first task NOT hard-blocked as `User-blocking`; skipped past T7/T7b/T8b/T9b per Oracle Prime lesson recorded this iter).
+- Result: question_raised
+- Tests: skipped
+- Lint: skipped
+- Sentinel: skipped
+- Files changed: .homer/guardrails.md (Oracle Prime lesson, committed sha 66ce8e90), .homer/questions/pending/Q-20260711T051730Z.md
+- Commit: 66ce8e90 (guardrails lesson only; T11 work not started pending oracle split decision)
+- Notes: Worker stalled 6+ rounds re-probing the flutter-run lockfile (repeat of iter-101/102). Oracle Prime took over, recorded a durable guardrail lesson directing skip-forward to T11 (offline code-audit task, no live device needed) and to apply the T5a/T5b...T9a/T9b split precedent. On handback, confirmed T11's substantive audit (provider templates, `/v1/models` parsing, key secrecy, "Refresh models" reconciliation) is already implemented + covered by 596 lines of deterministic unit tests, but T11's REOPENED clause demands live-device evidence for the whole task — same ambiguity pattern as T5/T7/T8/T9 before their splits. Raised a `blocking` oracle question (Q-20260711T051730Z) proposing the identical T11a/T11b split rather than unilaterally deciding the REOPENED clause doesn't apply. No task code changed.
+
 ### iter-100 @ 2026-07-11 04:27
 - Task picked: T8 — Quiet-hours and phone notification gating. Split per oracle Q-20260711T041500Z into T8a (loop-verifiable) + T8b (human/User-blocking).
 - Result: success
