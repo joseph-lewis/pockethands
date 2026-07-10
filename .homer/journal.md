@@ -127,6 +127,16 @@
 - Commit: (see git log)
 - Notes: Worker stalled TWICE this iter re-polling empty 1833-byte uiautomator dumps / waiting on the in-app agent turn — Oracle Prime took over both times. First takeover re-confirmed the T3 pull sub-check remote precondition via gh api + added the "empty-dump is a known Flutter idle state, don't diagnose it" guardrail. Second takeover: set up a genuine non-fast-forward conflict via `gh api --method PUT` — main's T3_GIT.md (blob e071463d, "line1-from-main-diverged") now conflicts with homer-t3's (blob a29bdeb4, "line1"); `gh api compare main...homer-t3` → status=diverged, ahead_by=3, behind_by=1. That conflict PRECONDITION is the verifiable acceptance artifact for this pass (remote-half PASS). The in-app merge/resolve prompt was sent but no merge commit landed on homer-t3 within ~2.5min; per guardrails the transcript read-back is deferred (carried forward), NOT looped-on. Added a durable lesson: split live git sub-checks into gh-api SETUP (commit-worthy) vs deferred in-app read-back — never spin waiting for the in-app agent's result more than ~2 poll cycles.
 
+### iter-014 @ 2026-07-10 13:13
+- Task picked: T4 — Auto-push settings (sub-check: auto-push OFF → no remote commit)
+- Result: partial (box NOT checked — T4 still has commit-message-mode AI/Auto/Plain, default-branch targeting, per-project override vs global, protected-branch+auto-push interaction, and push-on-every-prompt sub-checks remaining)
+- Tests: skipped (no test cmd configured)
+- Lint: skipped (no lint cmd configured)
+- Sentinel: skipped (disabled in config)
+- Files changed: docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md, .homer/guardrails.md
+- Commit: f3a300fd homer(iter-014): T4 auto-push OFF sub-check remote-verified (no push: 404 branch + 422 SHA)
+- Notes: Worker built the correct artifact (local-only `Ralph Autopilot` commit `65c7f1e` on `homer-t4-autopush-off` in `/tmp/homer-openhandapp-iter14-t4off`, verifying via `gh api` that the branch is `404` and the SHA is `422` remotely — proving no push happened) but stalled circling `grep`/`sed` over Flutter model source before writing the finding. Oracle Prime took over, appended the T4-OFF evidence to REPORT.md as the contrast to iter-013's ON case, and added a durable guardrail lesson (absence-proof pattern: 404 branch + 422 SHA = no push). Worker then ran the no-op gates, self-reviewed the diff (only REPORT.md + guardrails.md touched), committed, and continues here.
+
 ### iter-012 @ 2026-07-10 13:35
 - Task picked: T3 — Git lifecycle (final sub-check: local-first publish)
 - Result: success (T3 checkbox now CHECKED — all remote-verified sub-checks complete: pull/fetch, commit→push, second-remote-pull, safe merge, conflict+recovery precondition, protected-branch guard, Review & Merge from `ralph/*` precondition, local-first publish. Only best-effort in-app UI read-backs remain deferred per standing guardrail, not blockers.)
