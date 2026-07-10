@@ -789,3 +789,21 @@ _Auto-recorded by Homer from `Q-20260711T065235Z.md` so the next iter does not r
 - **The ONE right move (do NOT re-derive it):** T17 is a reopened live-test parent, IDENTICAL in shape to T5…T16. It needs an **oracle-authorized split** (T17a code-review-verifiable + T17b `user_blocking` live) — a worker must NOT self-split. Oracle Prime raised `blocking` question `Q-20260711T070500Z.md` requesting exactly that split.
 - **NEXT WORKER, do exactly this:** the pending question `Q-20260711T070500Z.md` awaits the oracle → **exit HOMER_QUESTION**. Do NOT create a competing question, do NOT act on the unanswered split, do NOT `screencap`/`uiautomator dump`/probe VM/Marionette, do NOT re-grep code. Once answered: edit tracker line 44 into T17a+T17b per the answer, close **T17a** citing `docs/test-reports/…/REPORT.md §T17` (evidence table already grounded — see guardrails line 283: recents `home_body.dart:918/:573`, fuzzy search `:423/:428`, recency `_sortReposByRecency:939`, badges `project_list_screen.dart:293/372`, refresh/empty/error `:320/:228/:283`, IndexedStack no-back-stack `home_screen.dart:210`) + green `flutter analyze`, mark **T17b** `user_blocking`, commit.
 - **General rule:** each remaining T18/T19/T20/T21 is the SAME pattern — a reopened live-test parent needing an oracle split before its code-review half can close. When you reach one and no T-Na/T-Nb split exists yet, the ONLY correct action is HOMER_QUESTION for the split (severity `blocking`). Do NOT stall re-reading files; do NOT self-split; do NOT drive Marionette against a User-blocking leg.
+
+### 2026-07-11 iter-113 LESSON — Oracle Prime rescue on T7b is SPURIOUS again (6th time: 103/104/108/110/111/113)
+- The rescue fires "on T7b" (a `User-blocking` native-SIGSEGV box that CANNOT be
+  closed by any autonomous iter) claiming a 1-iter spiral. It is NOT a spiral —
+  the driver keeps re-picking the first-unchecked `b`-leg because those legs are
+  correctly left unchecked (they need live-VM/human runs).
+- THIS iter the worker was healthy: it had already skip-forwarded past the whole
+  User-blocking wall (T7b/T8b/T9b/T10b/T11b/T12b/T13b/T14b/T15b/T16b) to T17 (the
+  first loop-verifiable parent), recognized T17 was REOPENED 2026-07-10 demanding
+  through-GoCode live-device evidence (code-review/widget-tests do NOT satisfy it),
+  and raised a well-formed oracle-resolvable `blocking` question
+  `.homer/questions/pending/Q-20260711T070500Z.md` proposing the standard
+  T17→T17a/T17b split (identical to accepted T5a/T5b…T16a/T16b precedent).
+- CORRECT rescue action: check `.homer/questions/pending/` FIRST. If an unanswered
+  well-formed question exists, DO NOT create a competing question, DO NOT act on
+  the unproposed split (oracle authorizes first), DO NOT probe VM/lockfile/
+  Marionette. Just exit `HOMER_QUESTION` and let the oracle answer. That is what
+  this iter did.
