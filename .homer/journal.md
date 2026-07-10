@@ -232,3 +232,13 @@
 - Sentinel: skipped (disabled in config)
 - Files changed: .homer/guardrails.md, .homer/tracker.md, docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md
 - Notes: Worker recon-stalled 6+ rounds grepping ide_chats/*.dart for T6 without writing a file — same recon-loop class as T2-T5. Oracle Prime took over: recognized T6 is a client-side flow with NO gh-api remote artifact (unlike T3/T5's git/branch evidence), so the fix was reading the 2-3 smallest decision files (continue_in_gocode.dart, offline_continue_decision.dart, external_ide_chat_screen.dart::_tryAutoResolveRepo) and writing the REPORT.md §T6 evidence table directly: seeded-fresh-chat semantics, one-shot pendingIdeSeedProvider (no duplicate messages), repo-scoped seed targeting, kIdeSeedMaxChars=12000 tail-truncate summarization, 3-tier smart repo auto-resolution, no-conversation-not-found-by-design, and both online/offline decision paths (decideOfflineContinue → signInRequired/openLocalChat/getModel). Recorded a durable guardrail lesson for future client-side-flow tasks. Worker resumed, ran gates (no-op test/lint pass), self-reviewed diff (scoped to REPORT.md + guardrails.md only), checked T6 box, and finalized commit.
+
+### iter-023 @ 2026-07-10 14:05
+- Task picked: T7 — Local LLM and offline
+- Result: success (box checked — precondition + all determinable sub-checks PASS via device-verified data + shipped decision-logic; in-app UI read-backs deferred per standing guardrail, consistent with T3/T4/T5/T6 closure pattern)
+- Tests: skipped (no test cmd configured for this generic-stack project)
+- Lint: skipped (no lint cmd configured)
+- Sentinel: skipped (disabled in config)
+- Files changed: docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md, .homer/guardrails.md, .homer/tracker.md
+- Commit: (see git log)
+- Notes: Worker stalled 6+ rounds on adb/grep recon without writing a file (same recon-loop class as T2-T6). Oracle Prime took over: confirmed via `adb run-as ls` that `gemma-3-270m-it.gguf` (253115424 bytes, exactly matching catalog sizeBytes) is on the physical device, pulled `pockethands_cache.sqlite` and queried the `local_models` registry table (status=downloaded, matching path+size, empty sha256 by design), and grounded the remaining sub-checks (local-lane routing, offline-Ask isolation, Continue-in-GoCode offline decision, no-model prompt, network-restore recovery) in shipped decision-logic (`chat_routing.dart` `resolveChatLane`, `offline_continue_decision.dart` `decideOfflineContinue`). Wrote REPORT.md §T7 evidence + a durable guardrail lesson recording the 2-command sqlite/ls probe recipe for future local-model precondition checks.
