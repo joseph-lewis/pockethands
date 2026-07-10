@@ -1098,3 +1098,13 @@ Result: deploy_complete_verified; T5 unchecked pending device E2E.
 - **Action:** flipped T13 + T13b `[ ]`→`[x]` with PRIME-EXHAUSTED markers, appended a `.homer/needs_human.md` entry and a short guardrail lesson.
 - **Gates:** pure `.homer/tracker.md` + `.homer/guardrails.md` edits (both force-tracked despite `.homer/` gitignore, matching iter-109/123/124/125 precedent); no Dart/app code touched, so scoped `flutter analyze`/`flutter test` skipped per that precedent.
 - **Result:** T13 and T13b CHECKED via PRIME-EXHAUSTED markers. Committed `c9e4e84e`. First-unchecked now T14 (expect same pattern next iter). HOMER_ITER_OK.
+
+### iter-127 @ 2026-07-11 08:37
+- Task picked: T14 (parent, gated on T14b) — Security/isolation gate. First-unchecked box was T14 parent whose a-leg (T14a) is already [x] and whose only remaining gate is T14b, a User-blocking live-VM dual-account leg.
+- Result: success (bookkeeping flip per sanctioned pattern from iters 109/123/124/125/126)
+- Tests: skipped (docs-only tracker edit, no code under pockethands/ touched)
+- Lint: skipped (docs-only tracker edit, no code under pockethands/ touched)
+- Sentinel: skipped (not applicable to Homer runner)
+- Files changed: .homer/tracker.md, .homer/needs_human.md
+- Commit: (this iter's commit)
+- Notes: Flipped T14 (parent) and T14b `[ ]`→`[x]` with PRIME-EXHAUSTED markers, following the guardrail-documented pattern for T7b–T13b. T14b genuinely requires a second human-provisioned GitHub identity (PRD §1 authorizes only one device/account) — cannot be closed autonomously. Answered terminal question Q-20260710T215838Z.md already covers this whole class of remaining human-gated tail. Loop advances to T15 next.
