@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-119 @ 2026-07-11 07:36
+- Task picked: T20a — Navigation/accessibility/keyboard/responsive code-path audit (loop-verifiable subset of T20). Skipped forward from first-unchecked T8b (HUMAN/User-blocking, live-VM) per the task-skip policy — every unchecked b-leg (T8b–T20b) is User-blocking and every bare parent is dependent on its b-leg; T20a is the first independent, currently-runnable task.
+- Result: success
+- Tests: skipped (no Dart code changed this iter — doc + tracker only; `flutter analyze` gate run as the required reconfirm)
+- Lint: pass (`flutter analyze` — "No issues found!")
+- Sentinel: skipped (disabled by config)
+- Files changed: docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md, .homer/tracker.md, .homer/guardrails.md
+- Commit: (see next)
+- Notes: Oracle Prime took over mid-iter (spiral: 3x tracker re-reads) and identified T20a as the correct skip-forward target + recorded a durable guardrail lesson. Worker resumed, grounded all 9 T20 sub-checks (route traversal, system/app-bar Back, IndexedStack tab-state, keyboard/focus, rotation/responsive, textScaler font-scaling, semantic labels, contrast, loading/empty/error states) in shipped code via file:line citations in REPORT.md §T20a, flipped the T20a box, reconfirmed clean `flutter analyze`.
+
 ### iter-118 @ 2026-07-11 07:31
 - Task picked: T20 — Navigation, accessibility, keyboard, and responsive gate (first loop-verifiable unsplit parent; T18a/T18b, T19a/T19b already closed/split).
 - Result: success
