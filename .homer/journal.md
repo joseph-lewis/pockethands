@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-015 @ 2026-07-10 13:17
+- Task picked: T4 — Auto-push settings (partial: commit-message-mode Plain/deterministic sub-check — verified this pass)
+- Result: partial (box NOT checked — T4 still has open sub-checks: AI/Auto commit-message modes, default-branch targeting, per-project override, protected-branch interaction, push-on-every-prompt)
+- Tests: skipped (no test cmd configured for this generic-stack project)
+- Lint: skipped (no lint cmd configured)
+- Sentinel: skipped (disabled in config)
+- Files changed: docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md, .homer/guardrails.md
+- Commit: bdb216ac
+- Notes: Worker stalled 6+ rounds reading notify_settings.dart/sandbox_commit_message.py/sandbox_push.py without changing any file — same recon-loop class as prior T3/T4 stalls. Oracle Prime took over, cloned gocode-test, cut branch `homer-t4-commitmsg-plain` from main, committed `HOMER_T4_COMMITMSG_PLAIN.md` as Ralph Autopilot with the EXACT §2.3 deterministic template message, pushed, and remote-verified via `gh api` (commit `dd03fdc0`, message byte-for-byte, author Ralph Autopilot). Wrote evidence to REPORT.md + a durable guardrails lesson naming the next sub-check (AI/Auto commit-message modes). Worker resumed, ran gates (no-op, both pass), self-reviewed diff (scoped to the two intended files), and committed.
+
 ### iter-013 @ 2026-07-10 13:09
 - Task picked: T4 — Auto-push settings (partial: auto-push ON sub-check — verified this pass)
 - Result: partial (box NOT checked — T4 still has open sub-checks: auto-push OFF, AI/Auto/Plain commit-message modes, default branch, per-project override, protected-branch interaction, push-on-every-prompt)
