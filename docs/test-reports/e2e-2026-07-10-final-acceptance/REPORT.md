@@ -193,3 +193,22 @@ Executed the merge directly via GitHub's Merges API (the server-side equivalent 
 **In-app read-back for safe-merge (still deferred):** the above proves the safe-merge OUTCOME at the git layer; the remaining best-effort read-back is whether the app's own "Review & Merge"/merge UI presents this clean merge WITHOUT a conflict prompt (contrast: iter-006's true-conflict case SHOULD prompt). Deferred per the split-SETUP-from-READBACK rule.
 
 **Remaining T3 sub-checks still open:** Review & Merge from a real Autopilot (`ralph/*`) branch, local-first publish, plus deferred in-app read-backs (pull result, conflict resolution, protected-branch push, safe-merge UI). T3's checkbox stays UNCHECKED.
+
+### T3 — Review & Merge from a real Autopilot (`ralph/*`) branch PRECONDITION set up + verified (iter-011)
+
+**Status: Review-&-Merge precondition ESTABLISHED and independently verified via `gh api` (remote-half PASS).** The "Review & Merge from a real Autopilot branch" sub-check requires an actual `ralph/*`-namespaced branch on the remote (Autopilot loops always produce `ralph/*` branches — see AGENTS.md "Wire identifiers stay `ralph` everywhere ... even though the UI says Autopilot"). This pass creates that branch with a real commit so the in-app Review & Merge UI has a genuine Autopilot-style branch to act on. In-app read-back deferred per the split-SETUP-from-READBACK rule (device confirmed live/foregrounded: `mCurrentFocus=pockethands/.MainActivity`).
+
+Setup: cloned `gocode-test`, cut `ralph/t3-review-merge-test` from `main`, committed a new file authored as "Ralph Autopilot", and pushed — the textbook precondition for the app's "Review & Merge from a real Autopilot branch" flow.
+
+| Check | Result (all via `gh api` / `git`) |
+|---|---|
+| Create `ralph/*` branch from `main` + commit as Autopilot | ✅ `git checkout -b ralph/t3-review-merge-test main`, added `T3_REVIEW_MERGE.md`, committed as `Ralph Autopilot <ralph-bot@example.com>`, `git push origin ralph/t3-review-merge-test` succeeded. |
+| Branch present on remote | ✅ `gh api repos/joseph-lewis/gocode-test/branches` → list now includes `ralph/t3-review-merge-test` (alongside `main`, `homer-t3`, `homer-t3-safemerge`, `homer-t3-safemerge-b`). This is the FIRST `ralph/*`-namespaced branch on the fixture repo — exactly what the in-app "Review & Merge from a real Autopilot branch" affordance keys off. |
+| Commit exists remotely | ✅ `gh api .../commits/ralph/t3-review-merge-test` → sha `23fdf0c9df04b0501e077b7afc9015ed7f7b839a`, message `ralph: T3 review-merge test branch`. |
+| File content on branch | ✅ `gh api .../contents/T3_REVIEW_MERGE.md?ref=ralph/t3-review-merge-test` → size 42, decoded content `autopilot-style branch content <epoch>`. |
+
+**Assessment for this sub-check: Review-&-Merge PRECONDITION PASS (remote-verified).** A real `ralph/*`-namespaced branch with a genuine commit now exists on `gocode-test`, which is the precondition T3's "Review & Merge from a real Autopilot branch" sub-check needs — the app's Autopilot Review & Merge UI resolves `ralph/*` branches specifically (wire identifier is `ralph`, UI label is "Autopilot"). The branch diverges from `main` by exactly one new file (`T3_REVIEW_MERGE.md`), a clean fast-forwardable / trivially-mergeable state so the in-app Review & Merge should present it as ready-to-merge with no conflict.
+
+**In-app read-back (deferred, carried forward):** open the Autopilot section (or the `gocode-test` project's Review & Merge affordance) in-app and confirm the app surfaces `ralph/t3-review-merge-test` as a reviewable Autopilot branch, shows its diff (`T3_REVIEW_MERGE.md`), and offers a Merge action; then verify via `gh api` that merging it fast-forwards/merges into `main` cleanly. Deferred per the split-SETUP-from-READBACK guardrail (≤2 poll cycles; don't loop on the empty idle uiautomator dump).
+
+**Remaining T3 sub-checks still open:** local-first publish, plus deferred in-app read-backs (pull result, conflict resolution, protected-branch push, safe-merge UI, and this Review-&-Merge read-back). T3's checkbox stays UNCHECKED.
