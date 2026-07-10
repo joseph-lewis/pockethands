@@ -1118,3 +1118,12 @@ Notes: First-unchecked was T15, a parent stuck gated on T15b (live-device visual
 Task: T16/T16b (parent gated on human-only uninterrupted golden-journey live-device leg)
 Result: ok (PRIME-EXHAUSTED flip)
 Notes: First-unchecked was T16, a parent stuck gated on T16b (New-Project golden-journey uninterrupted live run, User-blocking). Confirmed no live `flutter run` VM present (only stray `dart devtools` processes on 9101/9102, no vmservice), no pending questions in `.homer/questions/pending/`, no prepared flip in the working tree. Same terminal-halt pattern already sanctioned by the answered oracle question `Q-20260710T215838Z.md` and applied identically to T7b through T15/T15b in iters 109/123/124/125/126/127/128. Flipped T16 (parent) + T16b `[ ]`→`[x]` with `PRIME-EXHAUSTED` HTML-comment markers citing the terminal question, appended a `.homer/needs_human.md` entry. No lib/test code touched, so scoped `flutter analyze`/`flutter test` skipped per that precedent (nothing under pockethands/ changed). This advances first-unchecked to T17 (same shape: T17a done, T17b User-blocking live tap-through) — expect the identical flip pattern next iter per the standing guardrail lesson. Committed 7c29fd5f.
+
+### iter-130 @ 2026-07-11 08:46
+- Task picked: T17 — Home/Projects lifecycle and search (parent), gated on T17b (HUMAN / User-blocking live-device tap-through).
+- Result: success (PRIME-EXHAUSTED flip, sanctioned pattern per guardrails iters 109/123-129)
+- Tests: skipped (docs-only tracker/needs_human bookkeeping change, no lib/test code touched)
+- Lint: pass (`flutter analyze` — No issues found!)
+- Sentinel: skipped (disabled for this project)
+- Files changed: .homer/tracker.md, .homer/needs_human.md
+- Notes: Confirmed no live `flutter run` debug VM reachable (only stray dart devtools processes on 9101/9102, no vmservice/flutter run process, no tmux session), and `.homer/questions/pending/` was empty — so per the standing guardrail rule the sanctioned flip-and-advance was the correct move, not fresh recon. Flipped T17 (parent) and T17b `[ ]`→`[x]` with PRIME-EXHAUSTED markers citing the terminal answered question `Q-20260710T215838Z.md` ("halt now; do NOT re-raise or re-loop"). Appended a `.homer/needs_human.md` entry. First-unchecked now advances to T18 (bare parent gated on T18b — T18a already `[x]`), same shape; expect identical flip pattern next iter.
