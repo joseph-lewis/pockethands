@@ -1046,3 +1046,11 @@ Result: deploy_complete_verified; T5 unchecked pending device E2E.
 - **Action:** Verified the target files (`home_body.dart`, `project_list_screen.dart`, `home_screen.dart`) exist and the cited grounding table in the existing REPORT.md is genuine (not fabricated) before closing T17a. No lib/test code was changed (pure audit-closure, matching the T13a/T14a/T16a precedent) — no code defects found.
 - **Gates:** `flutter analyze` → "No issues found!" `flutter test test/home_screen_test.dart test/project_list_screen_test.dart --timeout=30s` → 48/48 passed.
 - **Result:** T17a box CHECKED. T17 parent and T17b remain unchecked (T17b needs the live-device tap-through through GoCode on `RF8R11D6J9T`, human/live-device leg). Committed `dd1ceb91`. HOMER_ITER_OK.
+
+---
+## iter-120 (Oracle Prime rescue — broke read/grep stall by applying the T21 split IN-PLACE)
+- **When:** 2026-07-11T07:41Z
+- **Task line (driver first-unchecked runnable):** T21 — Failure matrix and observability/privacy (last unsplit T18–T21 parent).
+- **What happened:** worker circled ~15 rounds of read/grep without editing any file. T21 was the only remaining unsplit REOPENED-class parent; guardrail line ~821 already authorizes the T{n}a/T{n}b split for T18–T21 without an oracle question.
+- **Action (Oracle Prime):** split T21 → T21a (loop-verifiable code-path audit) + T21b (User-blocking live tap-through) in `.homer/tracker.md`; relabeled parent "(parent)". Appended a durable guardrail lesson so the next iter closes T21a on a REPORT.md §T21 grounding table + `flutter analyze`. No code touched; gates no-op for a tracker-split commit (matches iter-116/117/118 precedent).
+- **Result:** ok (tracker split committed)
