@@ -539,3 +539,25 @@ NEXT WORKER — T5's ONLY remaining step is the LIVE through-GoCode Autopilot E2
 - **Failure:** Neither long-press opened the Autopilot synthesize dialog — the typed text stayed in `composer-text-field` unsent; no snackbar/dialog surfaced in the a11y tree. `marionette get_logs` returns "Server error" so the `/ralph/synthesize` call can't be confirmed from device logs either.
 - **Root cause (TWO compounding):** (1) Marionette long-press gestures do NOT reliably fire the client's `_startAutopilot()` synthesize flow — this has recurred across iters 62/63/073/074. (2) EVEN IF launched, T5's acceptance criteria (launch→Active Runs→Stream→Progress→pause/needs-you→role labels→queue→**completion→produced branch→Review & Merge**→role-model-in-logs) require observing a MULTI-MINUTE-TO-HOURS server-side loop to COMPLETION — structurally impossible inside one ~30-min iter's round budget. Server-side blockers (405 router / 403 allow-list / 404 workspace) are already FIXED & DEPLOYED (v84, iter-073).
 - **Rule going forward:** DO NOT re-attempt T5 as a single-iter live E2E via Marionette long-press — it has exhausted a cheap worker AND TWO Oracle Prime passes. T5 needs a HUMAN to either (a) manually launch Autopilot on-device and let it run to completion over a long window while capturing Active-Runs/Stream/Progress/branch/Review-&-Merge evidence, or (b) narrow T5's acceptance criteria to the in-loop-verifiable subset (synthesize-route-200 + Active-Runs-appears + role labels render) and split "run-to-completion + branch + Review & Merge" into a separate human-observed task. This is a user_blocking condition (human-only long-running observation), NOT a code defect.
+
+### 2026-07-11 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260711T003530Z.md)
+
+_Auto-recorded by Homer from `Q-20260711T003530Z.md` so the next iter does not re-spiral on this blocker._
+
+Autopilot synthesize cannot be reliably triggered via Marionette long-press (`composer-autopilot-long-press` / `composer-send-button` are no-ops for the synthesize flow). Trigger it programmatically via the live VM service instead. Acceptance criteria that require run-to-completion (minutes-to-hours) exceed the ~30-min iter cap and must be split into a human-attended subtask — do NOT keep re-running the full E2E in one iter.
+
+### 2026-07-11 LESSON (Oracle Prime iter-076) — WSL SSH log-check: use the base64-pipe bridge, NEVER inline pipes/redirects
+- **Spiral cause:** worker ran `sshpass ... ssh MVRAdmin@100.74.102.102 'wsl ... bash -lc "docker logs ... | grep ..."'` and got `'ralph' is not recognized as an internal or external command` / `'grep' is not recognized...`. The `|` and `2>&1` were consumed by the **Windows cmd.exe** layer (Mac ssh → Windows cmd → `wsl.exe` → bash = FOUR shells), so the pipe never reached bash. Editing the quoting inline does NOT fix this — it re-spirals every time.
+- **THE FIX (verified working this iter):** base64-encode the ENTIRE remote bash command (which strips ALL shell metachars), then decode+run it on WSL. Reusable helper:
+  ```bash
+  runwsl() {
+    local B64; B64=$(printf '%s' "$1" | base64)
+    sshpass -p "$(cat ~/.config/openhandapp/wsl_password)" ssh -o StrictHostKeyChecking=no MVRAdmin@100.74.102.102 \
+      "wsl -d Ubuntu-24.04 --user claude -- bash -lc \"echo $B64 | base64 -d | bash\"" 2>&1 \
+      | grep -v "WARNING\|vulnerable\|upgraded\|openssh.com"
+  }
+  # usage: runwsl 'docker logs --tail 800 openhands-app 2>&1 | grep -E "POST /api/v1/ralph" | tail -25'
+  ```
+  Verified: `runwsl 'echo BRIDGE_OK; whoami'` → `BRIDGE_OK` / `claude`. Pipes, redirects, quotes all survive because they're inside the base64 blob.
+- **Rule:** ANY WSL command with `|`, `>`, `2>&1`, `&&`, or quotes MUST go through this base64 bridge. Do NOT retry raw inline-pipe ssh — it will fail identically every time. Max ONE raw attempt, then switch to the bridge.
+- **Side-observation (for the next worker on T5):** the last 800 openhands-app log lines show NO `POST /api/v1/ralph/synthesize` or `/start` — only periodic `GET /ralph/status` + `/ralph/active` 200s. So the earlier Marionette "Run on Autopilot" overflow-item tap did NOT reach the server (device `get_logs` = "Server error"). The synthesize trigger must be fired via the live VM service (see prior lesson), then confirmed server-side with `runwsl 'docker logs --tail 200 openhands-app 2>&1 | grep -E "POST /api/v1/ralph"'`.
