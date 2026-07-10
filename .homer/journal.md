@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-007 @ 2026-07-10 13:05
+- Task picked: T3 — Git lifecycle (partial: protected-branch guard precondition sub-check)
+- Result: partial (box NOT checked — T3 still has open sub-checks: safe automatic merge, Review & Merge from a real Autopilot ralph/* branch, local-first publish, plus deferred read-backs for pull and conflict-resolution)
+- Tests: skipped (no test cmd configured for this generic-stack project)
+- Lint: skipped (no lint cmd configured)
+- Sentinel: skipped (disabled in config)
+- Files changed: docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md, .homer/guardrails.md
+- Commit: 2ecb9597
+- Notes: Worker enabled GitHub branch protection on gocode-test `main` (1 required review) via `gh api`, then recon-looped on screenshots/keyevents for several rounds instead of writing the finding — Oracle Prime took over (3rd takeover on the T3 bundle), wrote the REPORT.md section with the empirical finding (repo-admin direct push to protected main SUCCEEDS because `enforce_admins=false` — GitHub does not enforce PR-review requirements against admins by default), and appended a guardrail lesson. Worker resumed, ran the (no-op) gates, self-reviewed the diff, and committed. Carried-forward note: set `enforce_admins=true` in a future iter to get a clean HTTP 422 block for the in-app guard UI to mirror; in-app read-back (does the app itself warn on protected-branch push?) still deferred.
+
 ### iter-004 @ 2026-07-10 12:39
 - Task picked: T3 — Git lifecycle (partial: commit→push sub-check only)
 - Result: partial (box NOT checked — T3 has 7 more sub-checks remaining: pull/fetch, second-remote→pull, safe merge, conflict recovery, protected-branch guard, Review&Merge from Autopilot branch, local-first publish)
