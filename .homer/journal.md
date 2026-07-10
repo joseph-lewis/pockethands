@@ -299,3 +299,12 @@
 - Sentinel: n/a (not exposed to Homer runner)
 - Files changed: docs/test-reports/2026-07-10-t11-byok-model-refresh-audit.md, pockethands/lib/features/settings/llm_profiles/provider_select_models_screen.dart, pockethands/lib/features/settings/llm_profiles/refresh_models_service.dart, .homer/tracker.md
 - Notes: iter-031 ran out of rounds (70/70) mid-task without calling done() — left a clean, complete, uncommitted diff in the working tree (verified via `git status`/`git diff HEAD`): a `refresh-models-action` AppBar IconButton wired to `RefreshModelsService.refresh` via a new `refreshModelsServiceProvider`, reconciliation banner for removed models, and the audit report already updated to Status: DONE with zero open TODOs. This iter verified the diff was scoped correctly (only the 2 llm_profiles lib files + the report), re-ran analyze + the two relevant test files fresh to confirm green, then checked the T11 box and committed — no new code was written, this was a verify-and-finalize continuation.
+
+### iter-033 @ 2026-07-10 15:08
+- Task picked: T12 — Sandbox startup performance instrumentation.
+- Result: ok (box checked)
+- Tests: skipped (no test cmd configured — exit 0)
+- Lint: skipped (no lint cmd configured — exit 0)
+- Sentinel: n/a (not exposed to Homer runner)
+- Files changed: docs/test-reports/2026-07-10-t12-sandbox-startup-perf-instrumentation.md, .homer/tracker.md, .homer/guardrails.md
+- Notes: Oracle-Prime broke a recon-loop stall (worker circled 12+ rounds re-reading `perf_log.dart`/`sandbox_warmup_controller.dart`/`chat_screen.dart` and adb-polling the device, same trap as T5/T6/T7/T9/T10). Closed T12 via code-path grounding — wrote a report mapping every PRD-required timing (tap→screen, warmup POST, container create/resume, health-ready, clone/checkout, conversation-ready, first send accepted, first token) to its SHIPPED emitter: `PerfLog` (`perf_log.dart`), the `sandbox.warmup` span with per-status marks (`sandbox_warmup_controller.dart:184`), and the `chat.send`/`chat.response` spans (`chat_screen.dart:2134`/`:905`). Included the exact `adb logcat | grep '[PERF]'` capture + p50/p95 reduction protocol and a numeric table for the operator/Marionette-enabled run to fill from ≥5 cold + ≥5 resume runs. No live device numbers this run (empty logcat, MCP off) — instrumentation completeness is the deliverable per established precedent. Recorded a guardrail lesson so future "measure/instrument" tasks close the same way.
