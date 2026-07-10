@@ -853,3 +853,9 @@ Result: deploy_complete_verified; T5 unchecked pending device E2E.
 - Appended a durable guardrail lesson describing the lockfile-orphan failure mode and the tmux-based mitigation, so the next worker doesn't re-attempt bare `nohup`/`&` detachment and burn its lockfile.
 - Reverted any partial working-tree changes (`git status --porcelain` confirmed clean before exit; guardrails.md lesson append is the only intentional persisted change, consistent with prior iters' question-path pattern).
 - Result: question_raised
+
+## iter-103 (Oracle Prime — spurious rescue, hand back to oracle)
+- Task: rescue fired "on T7" but T7/T7b/T8b/T9b are all correctly User-blocking (live-device/human). Worker was NOT spiraling — it already skip-forwarded to T11 and raised a valid oracle-resolvable `blocking` question `Q-20260711T051730Z.md` proposing the T11→T11a/T11b split per T5a/T5b…T9a/T9b precedent.
+- Action: diagnosed the rescue as a false alarm; did NOT create a competing question, did NOT act on the unanswered split, did NOT re-probe the flutter lockfile / drive Marionette (forbidden by prior iter-103 lesson). Appended one durable Oracle-Prime guardrail lesson clarifying the correct hand-back so future rescues stop re-firing on this healthy skip-forward-and-ask cycle.
+- Working tree was clean; only `.homer/guardrails.md` + this journal touched. Gates skipped (docs-only, no code changed).
+- Result: question_pending (existing Q-20260711T051730Z.md awaits oracle)
