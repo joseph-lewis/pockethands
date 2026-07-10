@@ -64,19 +64,46 @@ URLs. Confirm each row above against the enum's actual template constants
 - TODO: verify that a previously-selected model that no longer appears in a
   fresh discovery is flagged as removed/stale rather than silently dropped.
 
-## E. "Refresh models" action — **GAP (primary T11 fix)**
+## E. "Refresh models" action — **CORE ADDED (iter-028), UI wiring still open**
 
-`grep -rn "Refresh models|refreshModels|refresh_models"` returns **nothing**.
-There is NO explicit "Refresh models" affordance that re-fetches the live
-model list, preserves still-valid selections, and flags removed models.
-T11 requires adding/verifying this. This is the main code change for T11.
+`grep -rn "Refresh models|refreshModels|refresh_models"` previously returned
+**nothing**. iter-028 added
+`lib/features/settings/llm_profiles/refresh_models_service.dart`:
+
+- `RefreshModelsDiff.compute({previouslySelected, liveModels})` — a PURE
+  (no I/O, no keys) reconciliation returning `{preserved, removed, added,
+  live}`. Still-valid selections are preserved; ids no longer in the live
+  list are flagged in `removed` (never silently dropped); new live ids
+  land in `added`.
+- `RefreshModelsService.refresh({provider, baseUrl, apiKey,
+  previouslySelected})` — runs `ModelDiscoveryService.discover` and maps
+  all 5 sealed `ModelDiscoveryResult` variants (`Ok` / `Unauthorized` /
+  `Unsupported` / `RateLimited` / `Error`) to `RefreshModelsSuccess` (a
+  diff) or `RefreshModelsFailure` (a key-free message). On ANY failure
+  the caller's existing selections are left untouched — a refresh never
+  clears a selection just because the endpoint was briefly unreachable.
+- `test/features/settings/llm_profiles/refresh_models_service_test.dart`
+  — 8 tests: 4 pure-diff cases (all preserved / one removed / empty
+  selection / empty live list) + 4 end-to-end cases through a fake `Dio`
+  transport (success diff, 401, 429, network timeout), including an
+  explicit assertion that the API key string never appears in a failure
+  message. `flutter analyze` clean, all 8 tests pass.
+
+**Still open before T11 can be marked done:** wire an actual "Refresh
+models" button into `provider_select_models_screen.dart` (or the profile
+edit screen) that calls `RefreshModelsService.refresh` and renders the
+diff (a removed-models banner + updated multi-select), and complete the
+Section A per-provider template verdicts (still TODO) plus the Section C
+key-secrecy TODO.
 
 ---
 
 ## Remaining work (next iters)
 1. Fill in section A verdicts by reading each `LlmProvider` template constant.
-2. Add a 429 → `ModelDiscoveryRateLimited` (or a useful 429 message) mapping in
-   `model_discovery_service.dart` `_get`, with a regression test.
-3. Add the "Refresh models" action (re-run discovery, diff against saved
-   selections, flag removed models, never log the key) + tests.
-4. Run `flutter analyze` + the `test/features/settings/llm_profiles/` tests.
+2. Wire the new `RefreshModelsService` into a real "Refresh models" UI button
+   (provider_select_models_screen.dart or the edit-profile flow) with a
+   removed-models banner; add a widget test.
+3. Verify the section C key-secrecy TODO (does `provider_credentials_screen.dart`
+   mask the API-key field / never log it).
+4. Run `flutter analyze` + the `test/features/settings/llm_profiles/` tests,
+   then check the T11 tracker box.

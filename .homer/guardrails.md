@@ -217,3 +217,9 @@ T11 concrete gaps already found (act on these, don't re-discover):
   2. HTTP 429 is NOT special-cased in `model_discovery_service.dart` `_get` —
      it wrongly maps to `ModelDiscoveryUnsupported`; T11 wants a useful 429.
 Report skeleton is at `docs/test-reports/2026-07-10-t11-byok-model-refresh-audit.md`.
+
+### [2026-07-10] LESSON — T11 "Refresh models": build the missing CORE, don't keep reading
+- **Trigger:** iter-028 worker read llm_provider.dart / model_discovery_service.dart / llm_profiles_screen.dart for 6+ rounds without writing anything. The T11 gap (audit report §E) is that NO "Refresh models" action exists.
+- **Root cause:** worker treated an audit-plus-FIX task as read-only and never created the missing code.
+- **Rule going forward:** Oracle Prime created `pockethands/lib/features/settings/llm_profiles/refresh_models_service.dart` — a pure, key-free, unit-testable core: `RefreshModelsDiff.compute({previouslySelected, liveModels})` → {preserved, removed, added, live}, plus `RefreshModelsService.refresh(...)` that runs `ModelDiscoveryService.discover` and maps the 5 sealed `ModelDiscoveryResult` variants (Ok/Unauthorized/Unsupported/RateLimited/Error) to `RefreshModelsSuccess`/`RefreshModelsFailure`. It analyzes clean. NEXT WORKER for T11: (1) write `pockethands/test/.../refresh_models_service_test.dart` exercising compute() preserve/remove/add + key-never-in-message (no private key needed — construct DiscoveredModel lists directly); (2) wire a "Refresh models" button into `provider_select_models_screen.dart` / the edit flow calling `RefreshModelsService`; (3) update `docs/test-reports/2026-07-10-t11-byok-model-refresh-audit.md` §E from GAP→FIXED; (4) run analyze+test, check T11 box.
+- **Flutter is NOT on PATH by default in this shell — prefix with `export PATH=~/development/flutter/bin:$PATH`.**
