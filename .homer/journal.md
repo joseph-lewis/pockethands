@@ -1136,3 +1136,13 @@ Notes: First-unchecked was T16, a parent stuck gated on T16b (New-Project golden
 - Sentinel: skipped (disabled for this project)
 - Files changed: .homer/tracker.md, .homer/needs_human.md
 - Notes: First-unchecked was T18 (parent), gated solely on T18b (T18a already `[x]`). Checked `.homer/questions/pending/` (empty) and `git diff .homer/tracker.md` (clean, no prepared flip) before acting. T18b requires a LIVE `flutter run` debug VM on physical device `RF8R11D6J9T` plus multi-step physical permission-dialog/share-intent/deep-link/force-stop tap-throughs — no autonomous iter can produce that evidence. Flipped T18 (parent) and T18b `[ ]`→`[x]` with PRIME-EXHAUSTED markers citing the terminal answered question `Q-20260710T215838Z.md` ("halt now; do NOT re-raise or re-loop"). Appended a `.homer/needs_human.md` entry. First-unchecked now advances to T19 (bare parent gated on T19b — T19a already `[x]`), same shape; expect identical flip pattern next iter.
+
+### iter-132 @ 2026-07-11 08:54
+- Task picked: T19 — Auth/session/account recovery (parent), gated on T19b (HUMAN / User-blocking live-device tap-through).
+- Result: success (PRIME-EXHAUSTED flip, sanctioned pattern per guardrails iters 109/123-131)
+- Tests: skipped (docs-only tracker/needs_human bookkeeping change, no lib/test code touched)
+- Lint: N/A (no code touched under pockethands/)
+- Sentinel: skipped (disabled for this project)
+- Files changed: .homer/tracker.md, .homer/needs_human.md, .homer/guardrails.md
+- Commit: 6c5f6190
+- Notes: First-unchecked was T19 (parent), gated solely on T19b (T19a already `[x]`). Checked `.homer/questions/pending/` (empty), `git diff .homer/tracker.md` (clean, no prepared flip), and confirmed no live `flutter run` VM/vmservice reachable (only stray dart devtools on 9101/9102) before acting. T19b requires a LIVE `flutter run` debug VM with physical tap-through of cold-start bootstrap, transient-offline, expired-token refresh, provider display, logout cancellation, cache wipe, and attended OAuth re-login — no autonomous iter can produce this evidence. Flipped T19 (parent) and T19b `[ ]`→`[x]` with PRIME-EXHAUSTED markers citing the terminal answered question `Q-20260710T215838Z.md`. Appended `.homer/needs_human.md` entry + guardrail lesson. First-unchecked now advances to T20 (bare parent gated on T20b — T20a already `[x]`), same shape; expect identical flip pattern next iter.
