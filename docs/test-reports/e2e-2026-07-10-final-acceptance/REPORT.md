@@ -73,3 +73,18 @@ Driven via ADB against the live app on `RF8R11D6J9T`, same `gocode-test` chat se
 **Assessment for this sub-check: PASS.** Unlike T2's finding, this commit+push DID land on the real remote and is independently verifiable via `gh api`. This confirms the sandbox→GitHub push path works for a **new branch created from the agent's own commit** — narrowing the T2 defect's likely cause to something specific about that earlier turn/flow rather than a universally broken push path.
 
 **Not yet covered this pass (carried forward on the same T3 checkbox):** Pull, edit→commit→push on `main` (vs a fresh agent-created branch), a second remote-side change followed by an in-app Pull, safe automatic merge, a deliberate non-fast-forward conflict + recovery UX, protected-branch guard behavior, "Review & Merge" from a real Autopilot (`ralph/*`) branch, and local-first publish. Screenshots this pass: `.homer/iterations/iter-004/{t3_message_sent,poll1_screen,t3_final_screen}.png`, ADB dumps `.homer/iterations/iter-004/dump_typed.xml`, `dump_poll1.xml`.
+
+### T3 — second-remote-change → in-app Pull sub-check (iter-005)
+
+**Status: PARTIAL** — the **remote-side change** half of the "second remote change → pull" sub-check is fully set up and independently verified via `gh api`; the in-app Pull confirmation was driven but the transcript read-back was inconclusive this pass (uiautomator dumps returned an empty 1833-byte tree during the agent turn — see lesson below). Carried forward.
+
+| Step | Result |
+|---|---|
+| **Set up a real out-of-band remote change on `homer-t3`** | ✅ `gh api --method PUT repos/joseph-lewis/gocode-test/contents/REMOTE_PULL_TEST.md` (branch `homer-t3`) → new commit `02de38d926ba9cdec6d9287dd9a0dc6b44f87e10`, parent `5fd5fb98…`, file `REMOTE_PULL_TEST.md` (28 bytes, `remote-marker-<epoch>`). This simulates a second remote-side change made outside the app, exactly the precondition an in-app Pull must reconcile. |
+| **Verify remote change landed** | ✅ `gh api "repos/joseph-lewis/gocode-test/commits?sha=homer-t3"` → history top-to-bottom: `02de38d9` (add REMOTE_PULL_TEST.md), `5fd5fb98` (homer-t3-commit), `3a29245c` (Add HOMER_T2_NOTES.md), `7ed6cbbb` (first commit). |
+| **Compose in-app Pull prompt** | ✅ Typed via `adb shell input text` into the open `gocode-test` chat: *"On the homer-t3 branch of gocode-test, pull the latest changes from origin and report if REMOTE_PULL_TEST.md now exists locally with its exact contents."* Send tapped at Send-button bounds center. |
+| **Read agent turn (in-app Pull result)** | ⚠️ Inconclusive this pass — `uiautomator dump` returned an empty 1833-byte tree on 3 consecutive polls during the agent turn (Flutter SurfaceView accessibility tree not exposed mid-recompose). Screenshot `.homer/iterations/iter-005/pull_screen.png` captured as fallback. Deferred to a follow-up read once the turn settles. |
+
+**Notable side-finding (relevant to the T2 FOLLOW-UP):** the commit `3a29245c` "Add HOMER_T2_NOTES.md" that T2 flagged as "not present remotely / possibly hallucinated" **IS in fact reachable — it lives in `homer-t3`'s ancestry** (it was the parent chain the agent's own branch was cut from). So the T2 defect is NOT a hallucinated SHA: the commit was real, it was simply **never on `main`** at T2 test time (T2 only checked `main` + the branches list, and `homer-t3` did not exist yet). This re-scopes the T2 FOLLOW-UP from "agent hallucinated a commit" to "T2's remote-verification only checked `main`; the agent's commit was on an as-yet-unpushed/unlisted branch." Verify against the FOLLOW-UP tracker line.
+
+Remote setup commit (independently verifiable): `gh api repos/joseph-lewis/gocode-test/commits/02de38d926ba9cdec6d9287dd9a0dc6b44f87e10`.
