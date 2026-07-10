@@ -308,3 +308,8 @@ Marionette, read the widget tree, and screencap via `adb -s <dev> exec-out
 screencap -p`. Persistence proof = tap Back to Home, confirm the chat surfaces
 in "Recent chats" with a recent timestamp, then re-tap and confirm SAME event
 IDs rehydrate. That is the acceptance evidence. Don't spiral re-reading source.
+
+## 2026-07-10 16:27 — Screenshot transition integrity
+- T2 was reopened after artifact audit: `t2-live-chat-response.png` and `t2-reopen-history.png` had identical SHA-256 hashes, so they did not prove distinct before/after states. The report also omitted a real continuation turn after reopen plus pagination/scroll evidence.
+- For multi-state tasks, screenshot files MUST have different hashes and visibly prove each named transition. Renaming/copying the same frame is invalid. Run `shasum -a 256` before checking the task.
+- T2 completion now requires: original response/tool card; Home/recent-chat state after closing; reopened transcript; load/scroll older history without jump/duplication; send a NEW continuation prompt after reopen and receive a contextually correct response. Capture distinct screenshots for each critical state and add them to SCREENSHOT_INDEX.md.
