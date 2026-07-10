@@ -65,3 +65,10 @@
 - Gates: `flutter test --timeout=30s` on the two install_hub test files → 13 passed. `flutter analyze` (full project) → No issues found.
 - Notes: Worker stalled 6+ rounds re-deriving existing schema/providers before writing anything; Oracle Prime took over, wrote the state-machine file (leveraging existing `liveInstalledTargetProvider` + `runningBackgroundJobsForRepoProvider` rather than new plumbing), and recorded a guardrail lesson (flutter not on PATH — must `export PATH=".../development/flutter/bin:$PATH"`). Worker resumed, added the widget/unit tests, ran gates, checked the box.
 - Result: success
+
+## iter-010 — T6 Client icons (C3)
+- Task: T6 — Client: icons with cache + monogram fallback (C3) + widget tests.
+- Change: new `install_hub_icon.dart` (InstallHubIcon: S2 icon URL via Image.network + built-in ImageCache, monogram fallback on 404/no-token/no-server); wired into `install_hub_screen.dart` rows (threaded repoFullName/moduleDir/flavourKey/iconToken, replaced placeholder `_MonogramIcon`, `_InstallHubRow` now takes `leading`). New `install_hub_icon_test.dart` (4 widget tests, all green).
+- Gates: `flutter analyze` (repo-wide) → No issues found. `flutter test test/features/install_hub/` → all pass.
+- Note: left unrelated dirty `prds/...PRD_2026-07-10.md` out of the commit.
+- Result: ok

@@ -125,10 +125,55 @@ status: planned
   Run full Flutter tests/analyze plus relevant overlay tests. Produce a report
   separating live-device PASS, fixed-and-retested PASS, code-review-only, and the
   two allowed human follow-ups (private BYOK keys and desktop receipt).
+- [ ] **T16 — New Project golden journey.** From Home tap New chat → New Project,
+  enter one natural-language prompt asking the configured AI to build a polished
+  basic responsive website, and let the agent create all files. From that same
+  chat publish to a NEW uniquely named GitHub repository derived from
+  `gocode-test`, verify the repo/branch/files externally, return Home, confirm the
+  project appears and search opens it, then use Install Hub to deploy/install the
+  generated website and open its live HTTPS URL. Confirm the rendered site matches
+  the prompt, then ask the AI for one visible revision, push/redeploy, and verify
+  the live site updates. This must be one uninterrupted live journey—not separate
+  widget tests or pre-created fixtures. Record timings for project creation,
+  sandbox readiness, first token, first committed file, remote creation, deploy,
+  and first successful Open.
+- [ ] **T17 — Home/Projects lifecycle and search.** Live-test Home recents, global
+  search, Projects sorting/provider badges, project detail, recent-chat resume,
+  refresh, empty/error/offline states, and deterministic appearance/removal after
+  creating/renaming/archiving the T16 test project. Verify tab switching preserves
+  scroll and loaded state and does not grow the back stack.
+- [ ] **T18 — Android lifecycle, permissions, intents, and deep links.** Exercise
+  notification, microphone, storage/media, package-install, and model-download
+  permission grant/deny/deny-permanently flows; share an image into GoCode from
+  another app; open supported notification/chat/project deep links from cold and
+  warm state; background, force-stop, and relaunch during safe chat/download/
+  build/deploy stages. Verify recovery has no duplicate send/job, lost draft,
+  orphaned spinner, stale route, or crash.
+- [ ] **T19 — Auth/session/account recovery.** Without deleting the real account,
+  verify cold-start signed-in bootstrap, transient-offline startup, expired-token
+  refresh/re-auth UX using a safe test seam, GitHub/GitLab linked-provider display,
+  logout cancellation, and cache wipe on confirmed logout. Do not perform final
+  logout until all other live tasks are complete; re-login may be the only
+  attended OAuth step if the browser session requests human confirmation.
+- [ ] **T20 — Navigation, accessibility, keyboard, and responsive gate.** Traverse
+  every reachable production route from Home/Projects/Autopilot/Settings on the
+  physical phone; verify system Back, app-bar Back, tab-state preservation,
+  keyboard/focus behavior, screen rotation, large text/font scaling, semantic
+  labels/tap targets, contrast, loading/empty/error states, and no dead or
+  misleading controls. Capture every major screen; fix visual and accessibility
+  defects and repeat.
+- [ ] **T21 — Failure matrix and observability/privacy.** Inject bounded failures
+  for offline/DNS/401/403/404/409/422/429/500, server restart, SSE interruption,
+  Git conflict, model timeout, clone/build failure, and app process death. Ensure
+  each operation has a stable correlation/job/conversation id and structured
+  phase timings sufficient to locate the delay or failure. Verify logs, crash
+  reports, screenshots, analytics, and UI never expose JWTs, Git tokens, provider
+  API keys, prompt secrets, or another user's identifiers. Every retry must be
+  idempotent and must not duplicate chats, commits, jobs, notifications, or repos.
 
 ## 5. Done bar
 
-- T1–T15 checked with evidence; no blanket “human/Marionette” deferrals.
+- T1–T21 checked with evidence; no blanket “human/Marionette” deferrals.
 - All discovered defects fixed and live scenarios repeated successfully.
 - `flutter test` and `flutter analyze` green; overlay tests green.
 - Timings, screenshots, GitHub commit/branch evidence, server logs, and remaining

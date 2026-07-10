@@ -115,3 +115,12 @@ Added 2026-06-10 after the marionette "works once, fails to reconnect" bug. Root
 - **Root cause 1:** Analysis-paralysis. T5 only needs ONE new file: a pure state-machine that joins the manifest row with the TWO existing drift streams (`liveInstalledTargetProvider` from installed_targets_providers.dart + `runningBackgroundJobsForRepoProvider` from background_jobs_provider.dart). Don't re-derive the whole schema — those providers already exist.
 - **Root cause 2:** `flutter`/`dart` are NOT on PATH in this worktree. `which flutter` fails. Flutter lives at `/Users/bigsms/development/flutter/bin/flutter`. ALWAYS prepend it: `export PATH="/Users/bigsms/development/flutter/bin:$PATH"` before ANY flutter/dart command (test/analyze gates).
 - **Rule going forward:** For provider/state-machine tasks: write the pure compute fn + a `Provider.family` that watches existing providers, in ONE file, THEN write the widget/unit test, THEN run gates. Prime Oracle already created `lib/features/install_hub/install_row_state.dart` (analyzes clean) — next iter must ADD the T5 widget test, run gates with the PATH export, check the box, commit.
+
+### 2026-07-10 LESSON — flutter not on PATH; use ~/development/flutter/bin
+`flutter` is NOT on the default PATH in this worktree — plain `flutter analyze`/`flutter test` returns "command not found". ALWAYS prefix shell commands with `export PATH=~/development/flutter/bin:$PATH &&`. Do not spiral re-running the same command; set PATH once.
+
+### 2026-07-10 LESSON — Install Hub icons: reuse Image.network + monogram, no new dep
+For C3 client icons (T6): there is NO `cached_network_image` package. Use `Image.network` (built-in ImageCache = the "disk cache") with `errorBuilder` → deterministic monogram avatar, mirroring `web_opener.dart` `_FaviconPreview`. flutter_test is offline so icon widget tests must assert the monogram fallback path (either no iconToken/no server → direct monogram, or network attempt → errorBuilder monogram). Override `serverConfigProvider` with a subclass returning a fixed `ServerConfig`.
+
+### 2026-07-10 LESSON — don't commit unrelated dirty PRD file
+`prds/GOCODE_..._PRD_2026-07-10.md` is left dirty in the worktree by a prior iter. Do NOT `git add -A` — stage ONLY your task's files (e.g. `git add pockethands/lib/... pockethands/test/... .homer/tracker.md .homer/guardrails.md .homer/journal.md`) so unrelated changes stay out of your task commit.
