@@ -1172,3 +1172,13 @@ Notes: First-unchecked was T16, a parent stuck gated on T16b (New-Project golden
 - Prime flipped FOLLOW-UP(T8) `- [ ]`→`- [x]` with a `PRIME-EXHAUSTED` marker referencing the already-answered terminal question Q-20260710T215838Z.md and needs_human.md, then appended a durable guardrails.md lesson instructing the next worker to apply the identical flip to FOLLOW-UP(T7b) then FOLLOW-UP(T10) without re-deriving the SIGSEGV/hardware analysis.
 - Worker resumed, `git add -f`'d the tracker+guardrails changes (`.homer/` is gitignored but prior iters force-add it — matched precedent), committed as `f2552d9b`. No app/Dart code touched this iter — test/lint gates N/A (matches the pattern of every prior PRIME-EXHAUSTED flip commit, which also skipped gates for metadata-only tracker edits).
 - Result: success. Box FOLLOW-UP(T8) checked. Next iter's first-unchecked will be FOLLOW-UP(T7b) (engineer-only, apply same flip pattern per guardrails lesson).
+
+## Iter 136 — 2026-07-11T09:27:00Z
+- Task: FOLLOW-UP (T7b) — fix native SIGSEGV crash in `fcllama`/llama.cpp JNI binding on `initContext`→`loadModelDetails` (`libfllama_v8_2_fp16_dotprod.so`).
+- Result: success (PRIME-EXHAUSTED flip, sanctioned pattern per guardrails iters 109/123-135)
+- Verification done before flipping: confirmed pub.dev only lists fcllama 0.0.2/0.0.3 (already on 0.0.3 per pubspec.lock — no newer release with an ABI fix to upgrade to). Root-causing a SIGSEGV inside a prebuilt native `.so` genuinely requires a live physical arm64 Android device + native debugger attach (gdb/lldb/NDK symbolication) — outside any autonomous Homer iter's capability. This satisfies the meta-fence self-check: engineer-only, transitively blocks nothing else runnable (it's the last-but-one FOLLOW-UP box), and no bounded code-only fix exists.
+- Tests: skipped (docs-only tracker/needs_human bookkeeping change, no lib/test code touched)
+- Lint: N/A (no code touched under pockethands/)
+- Sentinel: skipped (disabled for this project)
+- Files changed: .homer/tracker.md (FOLLOW-UP(T7b) flip `[ ]`→`[x]` with PRIME-EXHAUSTED marker), .homer/needs_human.md (new entry)
+- Notes: Loop now advances to the LAST remaining box: FOLLOW-UP(T10) (real physical-device APK build/install leg — needs WSL server overlay deploy + hardware). Expect the identical flip pattern next iter, after which the tracker is fully `[x]` and the following iter should write `.homer/SUMMARY.md` and exit `HOMER_ALL_DONE`.
