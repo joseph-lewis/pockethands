@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-112 @ 2026-07-11 06:52
+- Task picked: T15 — Visual/UX sweep and final report (next reachable non-User-blocking parent; driver's true first-unchecked T7b is correctly User-blocking/HALT).
+- Result: question_raised (severity: blocking)
+- Tests: skipped (no code changed)
+- Lint: skipped (no code changed)
+- Sentinel: skipped (disabled in config)
+- Files changed: .homer/guardrails.md (durable lesson only); .homer/questions/pending/Q-20260711T065235Z.md written (gitignored, not tracked)
+- Commit: (pending, guardrails-lesson only)
+- Notes: Worker recon-stalled ~30 rounds (grep/ps/adb/lsof/git-log) before Oracle Prime took over. T15 is the LAST reopened parent (T5–T16) not yet split into a/b — unlike its siblings it can't be closed via code-review alone (project-wide REOPENED clause already enforced against T11/T14 self-exemption attempts) but also has no `user_blocking` leg to skip to. Prime raised `Q-20260711T065235Z.md` requesting the oracle-authorized T15→T15a(close now, cite existing complete `docs/test-reports/2026-07-10-t15-visual-ux-sweep-final-report.md`)/T15b(user_blocking live-device sweep) split, mirroring the accepted T5a/T5b…T16a/T16b precedent, and appended a guardrail LESSON. Reverted no code (none was changed). Working tree left with only the guardrails.md lesson edit, matching prior question-path iters (e.g. iter-108).
+
 ### iter-110 @ 2026-07-11 06:29
 - Task picked: T14 — Security/isolation gate (first unchecked box) — resolved via oracle answer `Q-20260711T060640Z.md` (now in `.homer/questions/answered/`, auto-applied to guardrails).
 - Result: success
