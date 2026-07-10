@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-118 @ 2026-07-11 07:31
+- Task picked: T20 — Navigation, accessibility, keyboard, and responsive gate (first loop-verifiable unsplit parent; T18a/T18b, T19a/T19b already closed/split).
+- Result: success
+- Tests: skipped (doc-only tracker change, no lib/test code touched — consistent with T18a/T19a precedent)
+- Lint: pass (`cd pockethands && flutter analyze` → "No issues found!")
+- Sentinel: skipped (disabled in config)
+- Files changed: .homer/tracker.md
+- Commit: (pending, see this iter's commit)
+- Notes: Applied the standing T-split guardrail lesson (auto-recorded 2026-07-11 from oracle answer Q-20260711T070500Z: "A worker may apply this established split for T18–T21 WITHOUT a fresh oracle question, citing this lesson.") — split T20 into T20a (loop-verifiable code-path audit, left unchecked for a future iter to close against a REPORT.md §T20 grounding table) and T20b (`user_blocking` live-device tap-through, left unchecked). No pending questions existed at start of this iter (checked `.homer/questions/pending/` — empty; last answered question was Q-20260711T070500Z already applied by iter-116/117). Parent T20 stays unchecked until T20b passes. Did NOT close T20a this iter (no existing REPORT.md §T20 grounding table found yet — that audit work is the next iter's task, unlike T18/T19 which had ready-made grounding tables from the prior E2E acceptance report).
+
 ### iter-116 @ 2026-07-11 07:20
 - Task picked: T18 — Android lifecycle, permissions, intents, and deep links (first loop-verifiable parent after User-blocking wall T8b/T9b...T17b).
 - Result: success
