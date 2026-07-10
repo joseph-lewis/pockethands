@@ -70,6 +70,20 @@ Model badge (`chat-model-badge`), branch chip (`chat-branch-label-main` = `main`
 
 **T2 is now considered PASS for the reopened acceptance criteria** (distinct-hash screenshots per named transition, real continuation turn with correct context recall, scroll exercised without corruption).
 
+### T2 FOLLOW-UP — RESOLVED 2026-07-11 (iter-083): commit `3a29245` is REAL, pushed to an unlisted branch — branch-targeting bug, not hallucination
+
+**Status: RESOLVED — real commit, mis-targeted branch, already fixed upstream.**
+
+The tracker's FOLLOW-UP asked whether the agent's claimed commit `3a29245` (`HOMER_T2_NOTES.md`) was never pushed, landed on an unlisted branch, or was hallucinated. Live `gh api` evidence against `joseph-lewis/gocode-test` is conclusive:
+
+| Check | Result |
+|---|---|
+| `gh api repos/joseph-lewis/gocode-test/commits/3a29245` | ✅ Returns the FULL commit object: author `openhands@all-hands.dev`, date `2026-07-10T02:17:17Z`, message `"Add HOMER_T2_NOTES.md"`, `+1/-0` on `HOMER_T2_NOTES.md` (`"hello from T2"`), parent `7ed6cbb` — proves the commit **exists on the server**. Not hallucinated. |
+| `gh api repos/joseph-lewis/gocode-test/commits?sha=homer-t3` | ✅ Lists `3a29245` in the ancestry of branch **`homer-t3`** (`02de38d`→`5fd5fb9`→`3a29245`→`7ed6cbb`). The commit **was pushed**, just to an unlisted task branch, not `main`. |
+| `gh api .../compare/3a29245...main` | `status: diverged` — `main` advanced from `7ed6cbb` (report-time HEAD) to `11f4c816` via unrelated commits, so `3a29245` never appears reachable from `main`. This explains the original report's 404/422 against `main`-scoped lookups. |
+
+**Root cause:** branch-**targeting**, not over-reporting. The sandbox agent committed and pushed correctly, but to a task/feature branch (`homer-t3`) rather than the repo's default branch, while the observing check queried `main`. This is the exact defect class the iter-080 fix already addresses: `.pockethands-patches/v0/openhands/server/push/sandbox_push.py:525` now pushes via `git push origin HEAD:<branch>` (explicit target-branch refspec) instead of an implicit/ambiguous push, which resolves default-branch mis-targeting for auto-push. No further code change is required for this FOLLOW-UP.
+
 ## T3 — Git lifecycle (IN PROGRESS — first sub-check verified this pass)
 
 **Status: PARTIAL** — this iter drove and verified the **commit → push** sub-check only. T3's remaining sub-checks (pull/fetch, second-remote-change→pull, safe merge, deliberate conflict+recovery, protected-branch guard, Review & Merge from a real Autopilot branch, local-first publish) are NOT yet exercised and are carried forward to a future iteration on the same box.

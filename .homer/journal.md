@@ -670,3 +670,15 @@ Result: deploy_complete_verified; T5 unchecked pending device E2E.
 - Sentinel: skipped (not exposed to Homer runner)
 - Files changed: .pockethands-patches/v0/openhands/server/push/sandbox_push.py, .pockethands-patches/v0/tests/push/test_sandbox_push.py, .homer/tracker.md, .homer/guardrails.md
 - Notes: step-8 push now uses `git push origin HEAD:<branch>` instead of bare `<branch>`, fixing the case where `auto_push.default_branch`/per-repo `branch` differs from the checked-out branch (previously pushed a stale local ref, "Everything up-to-date", while still reporting outcome="pushed"). Overlay not yet redeployed to WSL — source-level fix + tests only, deploy is a separate step.
+
+### iter-083 @ 2026-07-11 01:50 (worker, continued from Oracle Prime handback)
+- Task picked: FOLLOW-UP — investigate T2 finding (commit 3a29245 not found on main / hallucination question), tracker line 31.
+- Result: success
+- Diagnosis (via Oracle Prime, confirmed by worker): commit 3a29245 IS real — `gh api repos/joseph-lewis/gocode-test/commits/3a29245` returns the full commit (author openhands@all-hands.dev, "Add HOMER_T2_NOTES.md", parent 7ed6cbb). It was pushed to the UNLISTED branch `homer-t3` (visible in that branch's ancestry), not `main`. `compare/3a29245...main` = diverged, explaining the original 404/422 against main. Root cause: branch-targeting bug (agent pushed to a task branch, observer checked main), NOT hallucination or a failed push. Already fixed upstream by the iter-080 `HEAD:<branch>` refspec change in `.pockethands-patches/v0/openhands/server/push/sandbox_push.py:525`. No new code required.
+- Fix applied: none needed (root cause already resolved by prior iter-080 fix); documented the finding.
+- Tests: N/A (docs-only change, no Dart touched)
+- Lint: pass (`flutter analyze` — No issues found!)
+- Sentinel: skipped (not exposed to Homer runner; disabled in config)
+- Files changed: docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md, .homer/tracker.md, .homer/guardrails.md (Oracle Prime lesson)
+- Commit: (pending, see next)
+- Notes: Investigation was broken open by an Oracle Prime rescue after the worker spiraled re-running gh recon for several rounds without writing the finding down. See guardrails.md iter-083 LESSON for the full evidence trail.
