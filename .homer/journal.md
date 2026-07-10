@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-108 @ 2026-07-11 06:06
+- Task picked: T14 — Security/isolation gate (first unchecked box).
+- Result: question_raised (severity: blocking)
+- Tests: skipped (no code changed)
+- Lint: skipped (no code changed)
+- Sentinel: skipped
+- Files changed: none (working tree reverted with `git checkout -- .`)
+- Commit: none
+- Notes: T14's REOPENED clause demands live-device evidence, but T14's core claim is CROSS-user isolation — needs TWO distinct signed-in GitHub identities on one device simultaneously, a genuine second-account precondition (matches Homer's "second account the oracle cannot synthesize" human-blocking case), unlike T5-T13's single-user live-device legs. Rather than unilaterally splitting the tracker myself (worker self-exemption from a REOPENED clause was explicitly rejected for T11 per Q-20260711T051730Z), wrote `.homer/questions/pending/Q-20260711T060640Z.md` proposing the same T14a(loop-verifiable code audit, closeable now via existing `docs/test-reports/2026-07-10-t14-security-isolation-gate.md`)/T14b(user_blocking, live dual-account proof) split used for T5a/T5b...T11a/T11b, and asking the oracle to authorize it. Default guess = Option 1 (the split). Checked answered/ and pending/ first — no existing T14 question found.
+
 ### iter-103 @ 2026-07-11 05:17
 - Task picked: T11 — BYOK and model-refresh audit/fix (first task NOT hard-blocked as `User-blocking`; skipped past T7/T7b/T8b/T9b per Oracle Prime lesson recorded this iter).
 - Result: question_raised
