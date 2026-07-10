@@ -25,8 +25,13 @@ deploys, BYOK model calls) are expected and in-scope.
 
 ## Environment (given — do not re-derive)
 
-- **Primary test device:** Android emulator `emulator-5554` (API 31). Secondary:
-  `emulator-5556` (API 34). Prefer 5554 unless a task needs API 34.
+- **Primary test device:** **PHYSICAL Android `RF8R11D6J9T`** (Samsung SM G780F,
+  Android 13 / API 33) — signed in as `@joseph-lewis`, server healthy. **Use this
+  device for ALL tasks**, and it is REQUIRED for the local on-device AI (H1–H6)
+  and offline-mode tasks (emulators can't run the GGUF llama.cpp engine). Launch:
+  `cd pockethands && flutter run -d RF8R11D6J9T --debug` and read the VM service
+  URI for Marionette. Secondary/parallel: emulators `emulator-5554` (API 31),
+  `emulator-5556` (API 34).
 - **App id:** `com.jeltechsolutions.pockethands`.
 - **Repo:** this worktree. Flutter project lives in `pockethands/`.
 - **Marionette needs a running debug app + its VM service URI.** Standard launch:
