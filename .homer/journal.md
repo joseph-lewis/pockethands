@@ -490,3 +490,12 @@ Commit: (guardrails-only commit follows)
 - Lint: not run (no Dart/app code changed this iter)
 - Files changed: .homer/guardrails.md only (lesson append)
 - Commit: (see below)
+
+### iter-062 @ 2026-07-10 18:41
+- Task picked: T5 — Autopilot end-to-end (REOPENED; device confirmed back online per iter-061).
+- Result: failed (box NOT checked — hit a server-side 405 "Method Not Allowed" on POST /ralph/synthesize when triggering Autopilot via long-press, before the loop could even start)
+- Notes: Reused iter-059's still-alive `flutter run` process (VM URI ws://127.0.0.1:55833/KuIpK_er048=/ws, confirmed listening via `lsof`), reconnected Marionette on first try (no reconnect struggle — iter-057's recipe worked). Typed a real autopilot test request into the composer, long-pressed `composer-send-button` (the correct manual-override key per manual_autopilot_action.dart — `composer-autopilot-long-press` is not a real interactive key). The app's `_startAutopilot()` called `POST /ralph/synthesize` and got back a snackbar "Could not draft a plan: Method Not Allowed" (405). Separately verified the server itself is reachable (`GET /ralph/active` → 200), so this is specific to the synthesize route or how it's being invoked. Did not have round budget left to dig into server logs / route registration. Recorded a detailed guardrail lesson with exact next-step diagnostics (curl the synthesize route directly, check .pockethands-patches overlay) so the next iter can act immediately instead of re-deriving.
+- Tests: not run (no Dart/app code changed this iter — pure device interaction + guardrail note)
+- Lint: not run (no Dart/app code changed this iter)
+- Files changed: .homer/guardrails.md only (lesson append)
+- Commit: (see below)
