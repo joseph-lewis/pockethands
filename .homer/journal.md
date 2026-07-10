@@ -757,3 +757,14 @@ Result: deploy_complete_verified; T5 unchecked pending device E2E.
 - Action: Oracle Prime rescue (round 20) resolved worker stall. Per oracle answer Q-20260711T023607Z, split T7 into T7a (loop-verifiable precondition re-confirm) + T7b (human/live-VM attended). Flutter debug VM was dead this run (curl /json/version → Not Found; only orphaned dart processes). Live-confirmed on physical device RF8R11D6J9T via adb: `files/local_models/gemma-3-270m-it.gguf` = 253115424 bytes; pulled+queried `pockethands_cache.sqlite` → `local_models` row status=downloaded bytes match; `local_conversations` count=0. Checked ONLY T7a. T7b checklist appended to `.homer/needs_human.md` for a future live-VM/human run. Parent T7 stays unchecked.
 - Gates: no .dart files touched (tracker/guardrails/needs_human.md only) — test/lint gates not applicable to this doc-only change, consistent with prior T11/T10 doc-only closes.
 - Result: success (T7a checked)
+
+### iter-091 @ 2026-07-11 (T7b partial progress — live VM confirmed working)
+- Task: T7b — Local LLM + offline live-device run (HUMAN/live-VM ATTENDED).
+- Result: partial_progress (box NOT checked — full 6-step checklist not completed within iter budget).
+- Progress made: Flutter debug VM was LIVE this run (unlike iter-089 where it was dead) at ws://127.0.0.1:63303/RM66mWlSPSE=/ws on device RF8R11D6J9T. Connected via Marionette successfully.
+  1. Opened gocode-test project, created new chat (Conversation 1a996).
+  2. Opened model picker (`chat-model-badge`), scrolled to "On-device (read-only)" section, found `model-entry-local-gemma-3-270m-it` ("Gemma 3 270M (it)" / Google / 🟢 Local badge).
+  3. Tapped it — chat header now shows "🟢 Gemma 3 270M (it)" confirming the model switch succeeded and persisted on the chat.
+  4. Focused composer-text-field, ready to send a text turn — but ran out of round budget (iter cap) before sending the message and completing steps 2-6 of the T7b checklist (real text turn, offline toggle via ADB, persistence check, Continue-in-GoCode-offline check, no-model-prompt check, network restore).
+- No code was changed this iter (pure E2E verification task) — git status clean, nothing to revert.
+- NEXT iteration: VM may still be live at same port — reconnect via marionette__connect to ws://127.0.0.1:63303/RM66mWlSPSE=/ws (verify port still live via `curl -m3 http://127.0.0.1:63303/json/version` first), the chat "Conversation 1a996" already has gemma-3-270m-it selected and composer focused — just enter_text + tap composer-send-button to continue where this iter left off, then proceed through remaining T7b steps.
