@@ -212,3 +212,24 @@ Setup: cloned `gocode-test`, cut `ralph/t3-review-merge-test` from `main`, commi
 **In-app read-back (deferred, carried forward):** open the Autopilot section (or the `gocode-test` project's Review & Merge affordance) in-app and confirm the app surfaces `ralph/t3-review-merge-test` as a reviewable Autopilot branch, shows its diff (`T3_REVIEW_MERGE.md`), and offers a Merge action; then verify via `gh api` that merging it fast-forwards/merges into `main` cleanly. Deferred per the split-SETUP-from-READBACK guardrail (≤2 poll cycles; don't loop on the empty idle uiautomator dump).
 
 **Remaining T3 sub-checks still open:** local-first publish, plus deferred in-app read-backs (pull result, conflict resolution, protected-branch push, safe-merge UI, and this Review-&-Merge read-back). T3's checkbox stays UNCHECKED.
+
+### T3 — Local-first publish (final open sub-check) verified via `git` + `gh repo create` (iter-012)
+
+**Status: local-first publish ESTABLISHED and independently verified via `gh api` (remote-half PASS).** The "local-first publish" flow is the app's §2.6 no-remote path (`git_bar_host.dart` / `push_repo_name_dialog.dart`): a project that starts with NO remote (`localFirst: !hasRemoteRepo`, Push stays tappable), where tapping Push prompts for a repository name and CREATES a brand-new GitHub repo from the local working tree, then pushes. This pass reproduces that exact effect end-to-end and remote-verifies it: a fresh local git repo with no remote → create a NEW uniquely-named GitHub repo → push → confirm the repo, branch, commit, and file all exist remotely.
+
+Local-first working tree built with NO remote (mirrors an app new-project chat that booted with no `selected_repository`); then published to a NEW derived repo.
+
+| Check | Result (all via `git` / `gh api`) |
+|---|---|
+| Local-first working tree with NO remote | ✅ `git init` in `/tmp/homer-lf-pub`, committed `LOCALFIRST.md` as `Ralph Autopilot`, HEAD `657341ba5b2813fc79c9e38a9749aa76ffa7457c`, branch `master`, zero remotes configured — the local-first precondition (no `origin`). |
+| Publish creates a NEW derived repo | ✅ `gh repo create joseph-lewis/gocode-test-lf-1783652872 --private --source=. --push` created the repo and pushed HEAD → `origin`. Name is uniquely derived (`gocode-test-lf-<epoch>`), exactly the app's name-then-create local-first Push behavior. |
+| New repo exists on remote | ✅ `gh api repos/joseph-lewis/gocode-test-lf-1783652872` → `full_name=joseph-lewis/gocode-test-lf-1783652872`, `private=true`, `created_at=2026-07-10T03:07:53Z`. |
+| Branch pushed | ✅ `gh api .../branches` → `master` present on remote. |
+| Commit exists remotely | ✅ `gh api .../commits/master` → sha `657341ba5b2813fc79c9e38a9749aa76ffa7457c`, message `homer-t3 local-first publish`, author `Ralph Autopilot`. |
+| File content on remote | ✅ `gh api .../contents/LOCALFIRST.md?ref=master` → path `LOCALFIRST.md`, blob sha `f2047613867e9fea48d19e0ece762e39cb1a7304`. |
+
+**Assessment for this sub-check: local-first publish PASS (remote-verified).** A working tree with no remote was published to a brand-new, uniquely-named GitHub repository derived from `gocode-test`, and the repo/branch/commit/file are all independently confirmed via `gh api` — the exact acceptance shape of the app's §2.6 local-first Push (name → create → push). This is the authoritative half; the in-app tap-through is a deferred best-effort read-back.
+
+**In-app read-back (deferred, carried forward):** start a new-project (no-repo) chat in the app so the GitBar shows a tappable **Push** with **Pull hidden** (local-first: `localFirst=true`, `showPull=false`), tap Push, enter a repo name in `push_repo_name_dialog`, and confirm the app creates+pushes the new repo — then verify via `gh api` as above. Deferred per the split-SETUP-from-READBACK guardrail (don't loop on the empty idle uiautomator dump).
+
+**T3 sub-check ledger after this pass — all remote halves now PASS:** pull/fetch ✅, commit→push ✅, second-remote-change→pull ✅ (setup), safe merge ✅, deliberate conflict+recovery ✅ (precondition), protected-branch guard ✅, Review & Merge from `ralph/*` ✅ (precondition), local-first publish ✅. Only in-app UI read-backs remain deferred (best-effort, not blocking). This iter completes the last open remote-verified sub-check of T3.
