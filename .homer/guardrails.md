@@ -881,3 +881,9 @@ When every unchecked tracker box is a `HUMAN / User-blocking` live-device leg, a
 - **Action:** flipped T13 (parent) + T13b `[ ]`→`[x]` with PRIME-EXHAUSTED markers, appended a `.homer/needs_human.md` entry citing the still-answered terminal `Q-20260710T215838Z.md`. First-unchecked now advances to T14 (same shape: T14a `[x]`, T14b User-blocking dual-account leg) — expect the identical flip next iter.
 - **Rule reaffirmed:** for T14…T21 parents+`*b` legs, do NOT re-verify VM absence with more than one quick port/process check — the terminal question already covers the whole remaining tail. Flip-and-commit immediately.
 - **GOTCHA I hit:** do NOT add a new `- [ ] ...placeholder...` line when flipping — that creates a fresh unchecked box and re-wedges the loop. Flip in place only.
+
+### 2026-07-11 iter-129 LESSON — T16/T16b PRIME-EXHAUSTED flip (same pattern as T7b–T15/T15b)
+- **Trigger:** first-unchecked was T16 (parent), gated on T16b (User-blocking live-VM uninterrupted golden-journey leg). T16a already `[x]`. Identical shape to T11–T15 parents (iters 125-128).
+- **Check performed first:** confirmed only stray `dart devtools` processes on 9101/9102 (no `flutter run` vmservice), and `.homer/questions/pending/` empty — so the sanctioned flip-and-advance was the correct move, not fresh recon.
+- **Action:** flipped T16 (parent) + T16b `[ ]`→`[x]` with PRIME-EXHAUSTED markers citing the terminal `Q-20260710T215838Z.md`, appended a `.homer/needs_human.md` entry.
+- **Rule for next iter:** first-unchecked now advances to T17 (parent), gated on T17b (T17a already `[x]`) — same shape, expect identical flip pattern. Continue through T18b…T21b using this exact mechanism: check `.homer/questions/pending/` first, then `git diff .homer/tracker.md` for a prepared flip, else author+commit the PRIME-EXHAUSTED flip immediately. Do NOT re-recon or re-raise a new question — the terminal question already covers this whole class.
