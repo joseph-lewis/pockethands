@@ -570,3 +570,19 @@ Commit: (guardrails-only commit follows)
 - Tests: not run (no Dart/code changes this iter; only WSL host config + .homer/guardrails.md).
 - Lint: not run (same reason).
 - Guardrail lesson added: yes — "2026-07-10 LESSON — openhands-app-run.sh is DEAD CODE; the real docker-run command is a systemd DROP-IN" in `.homer/guardrails.md`.
+
+### iter-070 @ 2026-07-10 19:45 (ORACLE PRIME RESCUE)
+- Task: T5 — Autopilot end-to-end (REOPENED; cheap worker spun 3 iters without a clean exit).
+- Result: question_raised (box NOT checked — new server-side blocker surfaced, needs oracle decision).
+- Diagnosis: prior spirals were recon-loops. This iter I DROVE the live launch: Marionette on RF8R11D6J9T, gocode-test chat → composer-attach-button → composer-autopilot-overflow-item ("Run on Autopilot") → POST /ralph/synthesize. Router (405, fixed iter-065) and allow-list (403, fixed iter-069) are BOTH cleared — request is now authorized and reaches the handler.
+- NEW blocker (real forward progress): UI rendered "Could not draft a plan: no project workspace for project_id='16fefd84136d4be99583befd20a8be1b'". Source: ralph.py:531-540 _require_workspace() 404s when projects_root/<pid>/workspace missing; supervisor.py:113-119 ProjectNotFoundError. The phone's chat sandbox never materializes a Ralph projects_root workspace.
+- Raised .homer/questions/pending/Q-20260710T194500Z.md (severity: blocking) with 3 options + default guess (one-time WSL seed for evidence + follow-up to auto-provision in synthesize path). NOT user_blocking: oracle CAN decide the provisioning approach; the fix is a bounded overlay edit, not a human-only action.
+- Evidence: live screenshot captured via Marionette (error string visible). WSL SSH base64-pipe bridge failed (path-mangling across 3 shell layers) but device-side evidence is conclusive.
+
+### iter-071 @ 2026-07-10 19:46 (ORACLE PRIME RESCUE — 2nd pass on T5)
+- Task: T5 — Autopilot end-to-end (REOPENED; cheap worker + iter-070 Prime already blocked).
+- Result: question_raised (box NOT checked). Escalated the existing Q-20260710T194500Z.md from blocking → user_blocking.
+- Diagnosis: independently reproduced iter-070's finding — T5 launch reaches POST /ralph/synthesize (router 405 fixed iter-065, allow-list 403 fixed iter-069 both cleared), then 404s on the missing projects_root/<pid>/workspace for gocode-test (16fefd84136d4be99583befd20a8be1b). Confirmed via source: ralph.py:531-540 _require_workspace / ralph_supervisor.py start_loop:669 _require_workspace.
+- Why user_blocking: the two viable fixes both need the WSL host. (a) Option 3 one-time seed: the Mac→WSL SSH bridge fails BEFORE WSL starts ("The system cannot find the path specified"), so mkdir+clone into projects_root is not executable from this harness. (b) Option 1 auto-provision overlay: authorable but sits in the never-5xx /synthesize hot path and cannot be built/redeployed/verified without the bridge — and T5's acceptance requires the DEPLOYED server + a live through-GoCode run. Shipping unverified would risk the always-runnable-fallback contract with no test.
+- Action: did NOT fake a T5 [x]; restored tracker to [ ]; kept iter-070's staged guardrail/journal diagnosis; appended an iter-071 guardrail lesson telling future Prime passes to STOP re-rescuing T5 and leave it human-blocked.
+- Gates: not run (no code changes — question_raised path per Homer steps 9-12).
