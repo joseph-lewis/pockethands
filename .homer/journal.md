@@ -421,3 +421,13 @@ Tests: not run (no Dart/code changes this iter).
 - Tests: skipped
 - Lint: skipped
 - Notes: Spent the iter re-verifying live harness (flutter run pid 10151 + VM ws://127.0.0.1:55466 alive, device RF8R11D6J9T connected, Marionette reconnected, screenshot captured) and re-reading the existing T4 REPORT.md section (ON/OFF/Plain/AI-mode sub-checks already remote-verified iter-013..016) but ran out of round budget before producing a NEW git/gh artifact for the remaining sub-checks. No code/tracker changes made. Guardrail lesson appended telling next iter to skip harness re-verification and go straight to the protected-branch-toggle artifact.
+
+### iter-053 @ 2026-07-10 17:10
+- Task picked: T4 — Auto-push settings (REOPENED-style bar; remaining evidence gap identified: no through-GoCode LIVE MARIONETTE evidence for any T4 sub-check — all iter-013..019 evidence is git/gh-api-only against a throwaway rig or `maybe_auto_push` imported directly, never driven from the live phone-app composer/settings UI).
+- Result: failed (no live-UI evidence artifact produced this iter; ran out of round budget on recon/triage)
+- Notes: Confirmed harness still alive (VM `ws://127.0.0.1:55466/mN8BUS9yTjY=/ws`, device `RF8R11D6J9T`, Marionette connects, live `gocode-test` chat still showing prior T2 transcript). Spent the round budget re-reading REPORT.md's T4 section (8 sub-checks already documented iter-013..019) and tracker/journal/guardrails history to precisely identify which evidence class is actually missing, but did not reach the point of navigating the Settings screen / toggling `notify-autopush-switch` / sending a live composer prompt before the round cap. No code or report files were changed this iter beyond a guardrail lesson recording the exact next-step plan (navigate to Settings via Marionette, toggle auto-push OFF, send a live prompt with a file change, confirm no new commit via `gh api`, toggle ON, repeat to confirm a new commit appears).
+- Tests: not run (no Dart/code changes this iter).
+- Lint: not run (no Dart/code changes this iter).
+- Sentinel: n/a (not exposed to Homer runner).
+- Files changed: .homer/guardrails.md (lesson only).
+- Commit: (this entry's commit, guardrails-only)
