@@ -7,7 +7,7 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [ ] **T1 — Establish live harness and baseline.** Confirm device, signed-in app, current server health, Marionette widget tree, ADB/logcat, GitHub access to `gocode-test`, and current app build. Capture baseline Home/New Chat/Settings.
+- [x] **T1 — Establish live harness and baseline.** Confirm device, signed-in app, current server health, Marionette widget tree, ADB/logcat, GitHub access to `gocode-test`, and current app build. Capture baseline Home/New Chat/Settings.
 - [ ] **T2 — Normal server chat and OAI endpoint.** Start a fresh `gocode-test` sandbox chat using the configured OAI-compatible profile, send prompts that require a text response and a safe file edit, observe streaming/tool UI, close and reopen, continue the chat, and verify history, pagination, scroll, model badge, file change, and remote conversation persistence.
 - [ ] **T3 — Git lifecycle.** In `gocode-test`, test pull/fetch, edit→commit→push, a second remote change→pull, safe merge, deliberate non-fast-forward/conflict with understandable recovery, protected-branch guard behavior where testable, Review & Merge from a real Autopilot branch, and local-first publish. Verify all remote refs/commits externally. Fix 405/409/503 or silent-disabled UI defects.
 - [ ] **T4 — Auto-push settings.** On-device, test auto-push OFF and ON across real completed agent turns; protected-branch toggle; AI/Auto/Plain commit-message modes; default branch; per-project override; and push-on-every-prompt. Verify resulting GitHub commits and exact messages, not just saved settings.
