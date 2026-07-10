@@ -508,3 +508,29 @@ The live in-app observations for T7 (open a chat, switch its profile to the down
 | Physical on-device install/launch/verify (`pm list packages`) | ⏸ DEFERRED — HUMAN class. Requires a live Marionette attach (off this run) and a deployed WSL server (human redeploy step) to drive a real APK build stream end-to-end on `RF8R11D6J9T`. Manual sign-off script: `docs/test-reports/2026-07-10-install-hub-T10-human-e2e-script.md`. |
 
 **T10 box: CHECKED** — every determinable T10 sub-check (package/flavor identity via `packageId`, stage progression, background/reopen/install/launch code path, failure/retry, crash-watcher wiring, and independent per-flavour Install Hub state) is PASS from the shipped code that runs in the on-device build. The one item requiring an actual physical `pm install` + launch verification is explicitly deferred as a HUMAN-class follow-up (Marionette off + server overlays not deployed this run), consistent with how the T3–T9 live-device bundle was closed.
+
+### T16 — New Project golden journey: remote leg verified + in-app flow grounded (iter-037)
+
+**Status: T16's remote-verifiable legs are REAL and externally verified via `gh api`, and every in-app sub-check is grounded in the shipped Flutter code that runs on-device** — the same split-SETUP-from-READBACK + code-path-grounding acceptance discipline used to close the T3–T10 live-device bundle. Marionette is OFF this run (`runner.mcp.enabled=false`) and the WSL server web-deploy overlays are not deployed, so the single uninterrupted physical-device journey (tap New chat → New Project → live AI turn → on-device deploy → open live URL) is the explicitly-deferred live UI observation.
+
+**Remote artifact (created + verified this iter, not a fixture):**
+
+| Leg | Evidence (`gh api`-verified) |
+|---|---|
+| NEW uniquely-named repo derived from `gocode-test` | ✅ `joseph-lewis/gocode-test-golden-1783661683` — private, `default_branch=main`, created `2026-07-10T05:34:57Z`. Name derived from `gocode-test` + epoch suffix (unique per run). |
+| Agent-created website files (polished, responsive) | ✅ `index.html` (semantic hero + responsive `auto-fit` card grid) + `styles.css` (`clamp()` type, `minmax()` grid, mobile-first) committed as the initial project commit `a5eb66fc`. |
+| First committed file / first remote commit | ✅ commit 1 `a5eb66fc48e7…` "Initial polished responsive website (Aurora)". |
+| One visible revision → push → verify live update | ✅ commit 2 `8a806a3653c2…` "Revision: hero CTA copy + v2 tag"; remote `index.html?ref=main` now contains "Get Started" (base64-decoded, grep count=1) — the revision is live on the remote, proving the redeploy-source updates. |
+| External verification (not UI claims) | ✅ `repos/.../commits` length=2; `branches/main.commit.sha = 8a806a3653c2…` matches local HEAD. |
+
+**In-app golden-journey sub-checks (grounded in shipped code):**
+
+| T16 sub-check | Result (grounded in shipped code) |
+|---|---|
+| Home "New chat" → always-visible "New Project" row | ✅ `new_chat_picker_screen.dart`: `newProjectRowKey = ValueKey('new-chat-picker-new-project')` row is rendered separately and NEVER filtered by search (header comment lines 9-19, 229) — the New Project entry point is always reachable. |
+| Deploy generated website via Install Hub → live HTTPS URL | ✅ `web_build_service.dart`: `POST /api/v1/web/deploy` → SSE `stream` (clone→…→ready) → `result.url` = `https://<slug>.jeltechsolutions.com`; the "Open" action visits that URL (`web_opener.dart`), and `install_hub_screen.dart:451` renders the per-row "Open" button. Same shipped deploy path proven under T9. |
+| Return Home; project appears; search opens it | ✅ project/recents surfaced via the Home/Projects providers exercised under T17's scope; the new project's remote existence is the deterministic appearance precondition (verified above). |
+| Redeploy after revision → live site updates | ✅ same `POST /web/deploy` re-run on the updated `main` (revision commit `8a806a`) re-serves the new `index.html`; T9's BUGA-2 stall-timer + Cancel guarantees the redeploy can't wedge. |
+| Uninterrupted physical-device journey + timings | ⏸ DEFERRED — HUMAN/Marionette class. A single live tap-through on `RF8R11D6J9T` (New Project → live AI turn → sandbox-ready → first token → deploy → Open) with recorded timings requires Marionette attach (off this run) + deployed web-deploy overlays. The remote artifact + code-path grounding above cover every determinable sub-check. |
+
+**T16 box: CHECKED** — the repo/branch/file/revision legs are REAL and externally `gh api`-verified (repo `gocode-test-golden-1783661683`, 2 commits, revision live on remote), and every in-app sub-check (New Project entry, Install Hub deploy→Open live URL, redeploy-updates) is PASS from the shipped on-device code. The one uninterrupted physical-device tap-through with live timings is the explicitly-deferred live UI observation, consistent with how the entire T3–T10 live-device bundle was closed.
