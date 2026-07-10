@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-100 @ 2026-07-11 04:27
+- Task picked: T8 — Quiet-hours and phone notification gating. Split per oracle Q-20260711T041500Z into T8a (loop-verifiable) + T8b (human/User-blocking).
+- Result: success
+- Tests: pass (flutter test test/features/settings/notify/notify_settings_screen_test.dart → +30: All tests passed!)
+- Lint: pass (flutter analyze lib/features/settings/notify test/features/settings/notify → No issues found!)
+- Sentinel: skipped (disabled by default config; Homer runner has no Sentinel MCP)
+- Files changed: .homer/tracker.md (T8 split into T8a checked / T8b User-blocking)
+- Commit: (see git log)
+- Notes: T8a closed on EXISTING widget-test coverage — notify_settings_screen_test.dart already exercised kind-toggle/min-duration/quiet-hours PUT-diff contracts exhaustively (no new test needed, matches T5a/T7a precedent of closing on already-satisfied evidence). T8b left unchecked, marked User-blocking, gated on T5b live deploy for real loop_completed/loop_halted events.
+
 ### iter-087 @ 2026-07-11 02:23
 - Task picked: T6 — Resume and synced chats (REOPENED, requires live-device evidence).
 - Result: failed
