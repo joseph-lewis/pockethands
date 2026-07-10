@@ -47,3 +47,13 @@
 - Commit: (pending)
 - Notes: Ported Fastlane's `icon.ts` largest-PNG-by-IHDR + launcher-name-preference + flavour-override-beats-main strategy as a new pure flow module (no web-framework imports, mirrors T1's `install_targets_flow.py` pattern). Added `RepoTree.read_bytes` since the existing `read_text` UTF-8-decodes with `errors='replace'`, which corrupts binary PNG bytes. No router wiring yet (T1 set the precedent of pure-flow-module-first; router mounting will follow in a later client-facing task per the PRD's server/client split).
 ```
+
+### iter-008 @ 2026-07-10 10:57
+- Task picked: T4 — Client: InstallHubScreen skeleton + navigation rewire from the app-bar action + widget tests (sections render from a scripted manifest).
+- Result: success
+- Tests: pass (`flutter test test/features/install_hub/install_hub_screen_test.dart` → 5 passed)
+- Lint: pass (`flutter analyze` → No issues found; fixed 2 pre-existing lint infos in install_hub_screen.dart: unnecessary_underscores, unnecessary_this)
+- Sentinel: skipped (disabled by default config)
+- Files changed: pockethands/lib/app.dart (GoRoute wiring for InstallHubScreen), pockethands/lib/features/install_hub/install_hub_screen.dart, pockethands/lib/features/install_hub/install_manifest_service.dart, pockethands/test/features/install_hub/install_hub_screen_test.dart (new), .homer/guardrails.md
+- Commit: d7a7b3bc
+- Notes: Screen + service already existed uncommitted from a prior session; worker spiraled re-exploring them for ~40 rounds before Oracle Prime took over, identified the ONLY missing deliverable was the widget test, wrote it (scripted-manifest coverage: empty/error→empty-state, Websites-before-Apps ordering, single-flavour=plain-name row, 2+ flavour=N rows with ' — <label>' suffix), and handed back. Worker located `flutter` at `~/development/flutter/bin` (not on default PATH in this shell), ran gates, fixed 2 lint infos, flipped T4, committed.
