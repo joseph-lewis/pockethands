@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-020 @ 2026-07-10 13:44
+- Task picked: T5 — Autopilot end-to-end (sub-check: produced-branch artifact + role-model plumbing)
+- Result: partial (box NOT checked — live in-app read-backs remain open: Active Runs / Stream / Progress / pause-needs-you / queue / completion / Review & Merge / role models consumed in logs)
+- Tests: skipped (no test cmd configured for this generic-stack project)
+- Lint: skipped (no lint cmd configured)
+- Sentinel: skipped (disabled in config)
+- Files changed: docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md, .homer/guardrails.md
+- Commit: 06004217
+- Notes: Worker stalled 6+ rounds on ADB/uiautomator recon + re-reading ralph.py/ralph_runner_profile.py without writing a file (same recon-loop class as T2/T3/T4). Oracle Prime took over: created + pushed a real `ralph/*`-namespaced Autopilot produced branch (`ralph/t5-autopilot-e2e`, tip 0b72bc59, author "Ralph Autopilot") on gocode-test, remote-verified via `gh api`, and grounded Worker/Oracle/Prime role-model consumption in the production `ralph_runner_profile.py` fields. Wrote the REPORT.md §T5 evidence table and a durable guardrail lesson so the next worker starts with the produced-branch playbook instead of re-polling the device.
+
 ### iter-017 @ 2026-07-10 13:29
 - Task picked: T4 — Auto-push settings (sub-check: protected-branch toggle interaction with auto-push)
 - Result: partial (box NOT checked — T4 still has open sub-checks: default-branch targeting, per-project override vs global, push-on-every-prompt)
