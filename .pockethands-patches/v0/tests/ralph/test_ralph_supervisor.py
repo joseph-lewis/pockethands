@@ -1045,6 +1045,65 @@ def test_start_loop_sanitises_traversal_filename(tmp_path):
     assert not (tmp_path / 'etc' / 'evil.md').exists()
 
 
+def test_start_loop_auto_provisions_missing_workspace(tmp_path):
+    """Regression for Q-20260710T194500Z: the phone never materializes a
+    `projects_root/<id>/workspace` before the first Autopilot launch, so
+    `start_loop` must auto-create it (via `_ensure_workspace`) instead of
+    404-ing with `ProjectNotFoundError`."""
+    root = tmp_path / 'projects'
+    # Deliberately do NOT call _make_project — no workspace exists yet.
+    assert not (root / 'p').exists()
+    runner = FakeRunner()
+    runner.script('ralph_init.sh', CommandResult(0), side_effect=_init_side_effect)
+    runner.script('ralph_run.sh', CommandResult(0))
+    sup = RalphSupervisor(root, command_runner=runner)
+
+    status = sup.start_loop('p', prd_markdown='# PRD\n- [ ] task one\n',
+                            oh_jwt='jwt-abc')
+
+    assert status['status'] == 'running'
+    assert (root / 'p' / 'workspace').is_dir()
+    assert (root / 'p' / 'workspace' / 'ralph-prd.md').is_file()
+
+
+def test_start_loop_leaves_existing_workspace_untouched(tmp_path):
+    """When the workspace already exists (the common case), `_ensure_workspace`
+    must not disturb pre-existing content before `start_loop` writes the PRD."""
+    root = tmp_path / 'projects'
+    ws = _make_project(root, 'p')
+    sentinel = ws / 'pre-existing.txt'
+    sentinel.write_text('keep me', encoding='utf-8')
+    runner = FakeRunner()
+    runner.script('ralph_init.sh', CommandResult(0), side_effect=_init_side_effect)
+    runner.script('ralph_run.sh', CommandResult(0))
+    sup = RalphSupervisor(root, command_runner=runner)
+
+    sup.start_loop('p', prd_markdown='- [ ] x', oh_jwt='jwt-abc')
+
+    assert sentinel.read_text(encoding='utf-8') == 'keep me'
+
+
+def test_ensure_workspace_mkdir_failure_raises_project_not_found(tmp_path, monkeypatch):
+    """If workspace provisioning hits an OSError (e.g. permissions), the
+    defensive `except OSError: pass` in `_ensure_workspace` must degrade to the
+    normal `ProjectNotFoundError` from the re-check `_require_workspace` call,
+    never a raw unhandled OSError."""
+    root = tmp_path / 'projects'
+    sup = RalphSupervisor(root)
+
+    real_mkdir = Path.mkdir
+
+    def _boom(self, *args, **kwargs):
+        if self == sup._workspace('p'):
+            raise OSError('simulated permission denied')
+        return real_mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'mkdir', _boom)
+
+    with pytest.raises(ProjectNotFoundError):
+        sup._ensure_workspace('p')
+
+
 # --------------------------------------------------------------------------
 # stop_loop
 # --------------------------------------------------------------------------

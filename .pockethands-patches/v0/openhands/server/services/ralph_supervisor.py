@@ -339,6 +339,34 @@ class RalphSupervisor:
             raise ProjectNotFoundError(project_id)
         return ws
 
+    def _ensure_workspace(self, project_id: str) -> Path:
+        """Return the project workspace, auto-provisioning it if absent.
+
+        The phone creates chats + docker sandboxes but never materializes a
+        Ralph ``projects_root/<project_id>/workspace`` directory, so the first
+        Autopilot launch (``/synthesize`` → ``start_loop``) used to 404 with
+        "no project workspace" (Q-20260710T194500Z). This mirrors the
+        ``_create_preflight_ralph_dir`` idiom: create the workspace on demand so
+        a loop can always start. It is deliberately separate from
+        ``_require_workspace`` (which stays strict) so read-only endpoints keep
+        returning 404 for a genuinely-unknown project instead of silently
+        materializing an empty tree.
+
+        Provisioning is best-effort/defensive: any OS error is swallowed and the
+        subsequent ``_require_workspace`` re-check raises the normal
+        ``ProjectNotFoundError``, so this never introduces a new unhandled
+        failure mode on the never-5xx ``/synthesize`` hot path.
+        """
+        ws = self._workspace(project_id)
+        if not ws.is_dir():
+            try:
+                ws.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                # Degrade gracefully — let _require_workspace surface the
+                # standard ProjectNotFoundError rather than a raw OSError.
+                pass
+        return self._require_workspace(project_id)
+
     def _run_command(
         self,
         argv: Sequence[str],
@@ -666,7 +694,7 @@ class RalphSupervisor:
         loop still starts — an unknown profile falls back at loop start, it never
         crashes here (PRD §7.4).
         """
-        workspace = self._require_workspace(project_id)
+        workspace = self._ensure_workspace(project_id)
 
         effective_kind = runner_kind or 'openhands-conversation'
         if effective_kind == 'openhands-conversation' and not oh_jwt:
