@@ -163,3 +163,17 @@ __HOMER_CALL__ {"role":"worker","served_model":"cc/claude-opus-4-8","endpoint":"
 __HOMER_CALL__ {"role":"worker","served_model":"cc/claude-opus-4-8","endpoint":"https://ai.jeltechsolutions.com/v1","label":"cc/claude-opus-4-8","group":null,"tokens_in":2127,"tokens_out":986,"tokens_total":3113,"wall_ms":14982,"outcome":"ok"}
 [runner] round 34: finish=tool_calls tokens=3113 dt=15.0s
 [runner]   tool run_shell({"command": "cd /Users/bigsms/src/Projects/.OpenHandApp-worktrees/homer-20260707-152350 && cat >> .homer/journal.md << 'EOF'\n\n### iter-006 @ 2026-07-10 12:46\n- Task picked: T3 \u2014 Git lifecycle  …)
+[runner] rounds-remaining notice injected at round 34/40
+[runner WARN] context compaction fired at round 35: flattened messages 151462B > 150000B (HOMER_CTX_COMPACT_BYTES) — compacted 1 old tool result(s) → 147125B
+[runner] round 35: calling API (80 msgs) [PRIME:cc/claude-opus-4-8]
+__HOMER_CALL__ {"role":"worker","served_model":"cc/claude-opus-4-8","endpoint":"https://ai.jeltechsolutions.com/v1","label":"cc/claude-opus-4-8","group":null,"tokens_in":2138,"tokens_out":148,"tokens_total":2286,"wall_ms":3814,"outcome":"ok"}
+[runner] round 35: finish=tool_calls tokens=2286 dt=3.8s
+[runner]   tool run_shell({"command": "cd /Users/bigsms/src/Projects/.OpenHandApp-worktrees/homer-20260707-152350 && git log --oneline -1 && echo \"---clean?---\" && git status --porcelain"})
+[runner] rounds-remaining notice injected at round 35/40
+[runner] round 36: calling API (83 msgs) [PRIME:cc/claude-opus-4-8]
+__HOMER_CALL__ {"role":"worker","served_model":"cc/claude-opus-4-8","endpoint":"https://ai.jeltechsolutions.com/v1","label":"cc/claude-opus-4-8","group":null,"tokens_in":2112,"tokens_out":395,"tokens_total":2507,"wall_ms":6546,"outcome":"ok"}
+[runner] round 36: finish=tool_calls tokens=2507 dt=6.5s
+[runner]   tool done({"exit_marker": "HOMER_ITER_OK", "summary": "T3 partial: set up + remote-verified (via gh api) a genuine non-fast-forward conflict precondition on gocode-test (main T3_GIT.md diverged from homer-t3, s …)
+
+HOMER_ITER_OK
+# summary: T3 partial: set up + remote-verified (via gh api) a genuine non-fast-forward conflict precondition on gocode-test (main T3_GIT.md diverged from homer-t3, status=diverged ahead_by=3 behind_by=1). Recorded evidence to REPORT.md, added durable guardrail lessons (empty uiautomator dumps are normal Flutter idle state; split live git sub-checks into gh-api SETUP vs deferred in-app read-back). Box left unchecked — T3 sub-checks remain. Committed 5a34fa18.
