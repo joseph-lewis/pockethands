@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-063 @ 2026-07-10 18:45
+- Task picked: T5 — Autopilot end-to-end (reopened)
+- Result: question_raised
+- Tests: skipped (no code change to repo — question-raising path)
+- Lint: skipped
+- Sentinel: skipped (disabled in config)
+- Files changed: .homer/guardrails.md (lesson appended), .homer/questions/pending/Q-20260710T085105Z.md (new)
+- Commit: none
+- Notes: Reconnected Marionette to the still-alive iter-059 flutter run VM (ws://127.0.0.1:55833). Long-pressed composer-autopilot-long-press per prior guardrail note but hit the same 405 "Could not draft a plan: Method Not Allowed" from iter-062. Worker then spiraled probing the server (curl/openapi) for many rounds without editing any file — Oracle Prime took over at round 38 and CONFIRMED the definitive root cause: ralph_router (routes/ralph.py:82) + its configure_supervisor seam are NEVER include_router'd on the live app_server/app.py (grep -c ralph_router == 0; deployed OpenAPI has zero /api/v1/ralph/* paths) — identical bug class to the already-documented gitlab_oauth_router gap. Every POST /api/v1/ralph/* falls through to the SPA catch-all → 405. This transitively blocks T5 and all Autopilot-dependent tasks. Prime recorded a durable guardrail lesson with the exact bounded fix (mirror git_ops_router precedent at app_server/app.py:429-445, ~20-25 lines/1 file) and raised a severity:blocking / subtype:scope_fence_override_requested question so the oracle can authorize the overlay edit + confirm RalphSupervisor wiring before a future iter lands it + redeploys to WSL. T5 box NOT checked. Repo-code working tree was clean (only .homer/ loop-memory files touched), nothing to revert.
+
 ### iter-028 @ 2026-07-10 14:29
 - Task picked: T11 — BYOK and model-refresh audit/fix (continuing from iter-027's audit scaffold)
 - Result: partial (box NOT checked — RefreshModelsService core + tests landed; UI wiring into provider_select_models_screen.dart and remaining audit sections A/C still open, documented as next steps in the audit report)
