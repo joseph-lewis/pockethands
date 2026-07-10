@@ -1083,3 +1083,11 @@ Result: deploy_complete_verified; T5 unchecked pending device E2E.
 - **What happened:** Same driver-livelock class as T7b/T8b/T9b (iters 109/123/124): the driver kept re-picking the hard-blocked `*b` box. Confirmed via `ls .homer/questions/pending/` that no unanswered question exists (the terminal Q-20260710T215838Z.md is answered, saying "halt now; do NOT re-raise"). `git diff .homer/tracker.md` showed no prepared flip in the working tree, so authored one fresh for T10b: `- [ ]`→`- [x]` + `<!-- PRIME-EXHAUSTED ... -->` marker, plus a `.homer/needs_human.md` entry, plus a guardrail lesson generalizing the flip-and-advance rule for all remaining `*b` legs (T11b…T21b).
 - **Gates:** no Dart/app/test code touched — pure `.homer/` tracker/needs_human/guardrails edits. Scoped test/lint skipped per established precedent for pure-tracker-flip iters (iter-109/123/124).
 - **Result:** checked T10b's box (PRIME-EXHAUSTED, human-blocked). HOMER_ITER_OK.
+
+---
+## iter-125 (T11 + T12 PRIME-EXHAUSTED flips — driver-livelock breaks)
+- **When:** 2026-07-11T08:26Z
+- **Task:** First-unchecked was T11 (parent), gated on T11b (User-blocking live-VM BYOK leg). T11a already `[x]`.
+- **Action (Oracle Prime rescue, then worker continuation):** Flipped T11 + T11b `[ ]`→`[x]` with PRIME-EXHAUSTED markers (commit `ca5f3702`), matching the T7/T8/T9/T10 precedent. First-unchecked advanced to T12, which had the identical shape (T12a `[x]`, T12b User-blocking). Applied the same flip to T12 + T12b (commit `30c10d44`).
+- **Gates:** Tracker-only bookkeeping edits, no code under `pockethands/` touched — test/lint gates N/A but not bypassed (nothing to break).
+- **Result:** T11 and T12 parents + their `*b` legs CHECKED via PRIME-EXHAUSTED markers. First-unchecked now T13 (same pattern expected next iter — see guardrails lesson). HOMER_ITER_OK.
