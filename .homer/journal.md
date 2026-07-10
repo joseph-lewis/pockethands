@@ -431,3 +431,11 @@ Tests: not run (no Dart/code changes this iter).
 - Sentinel: n/a (not exposed to Homer runner).
 - Files changed: .homer/guardrails.md (lesson only).
 - Commit: (this entry's commit, guardrails-only)
+
+---
+## iter-053 — 2026-07-10 (ORACLE PRIME rescue)
+- **Task:** T4 — Auto-push settings (live-device proof).
+- **What I did:** Connected Marionette (VM ws://127.0.0.1:55466, device RF8R11D6J9T). Mapped the live per-project auto-push UI path prior iters never reached: chat `chat-overflow-menu` → `chat-overflow-project-settings` → Project Settings "Git publishing" (`project-settings-chip-git_publish.default_branch`, `project-settings-publish-mode-segmented`/`project-settings-chip-git_publish.mode`). Sent a live T4 file-editing prompt; `main` HEAD stayed `11f4c816`.
+- **KEY DIAGNOSIS (breaks the spiral):** the HEAD-unchanged result was a FALSE negative — the gocode-test chat had a `composer-reaped-snackbar` ("went to sleep after being idle"), so the prompt never hit a live agent. Prior iters 013–052 failed because they only simulated via `gh api`; the real gate is that the sandbox reaps between iters and must be restarted+verified-live before any T4 prompt is trusted. Tapped restart.
+- **Deliverable:** two durable guardrail lessons (live UI path + the sandbox-reaping false-negative trap + mandatory pre-prompt live-composer assertion + full two-turn recipe). Left tree clean apart from guardrails.md.
+- **Result:** failed (task not genuinely passing yet; box NOT checked — next iter has the exact recipe to finish).
