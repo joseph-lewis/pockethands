@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-078 @ 2026-07-11 01:05
+- Task picked: T5 — Autopilot end-to-end (continuation)
+- Result: failed (no code change; live Marionette progress only — reconnected to still-alive iter-059 VM, tapped composer-autopilot-overflow-item, ran out of round budget before verifying Active Runs/Stream/etc.)
+- Tests: skipped (no code changes)
+- Lint: skipped (no code changes)
+- Sentinel: skipped (disabled in config)
+- Files changed: .homer/guardrails.md only (durable lesson + next-step pointer)
+- Commit: (this iter)
+- Notes: WSL runwsl() diagnostic attempt failed with the documented cmd.exe pipe-swallow symptom (bare quoted ssh pipeline, not the base64 helper) — reminder recorded to always use the runwsl() helper. Next iter should screenshot immediately after the overflow-item tap to see what screen opened.
+
 ### iter-077 @ 2026-07-11 01:XX
 - Task picked: FOLLOW-UP (T2) — fix pre-existing Riverpod "defunct element" assertion in `ChatEventsController._apply` (skip-forward from blocked T5 per task-skip policy; T5 is human-deferred per oracle Q-20260711T003530Z, and tracker line 31 needs live gh/sandbox forensics not runnable this iter).
 - Result: success
