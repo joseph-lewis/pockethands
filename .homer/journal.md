@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-028 @ 2026-07-10 14:29
+- Task picked: T11 — BYOK and model-refresh audit/fix (continuing from iter-027's audit scaffold)
+- Result: partial (box NOT checked — RefreshModelsService core + tests landed; UI wiring into provider_select_models_screen.dart and remaining audit sections A/C still open, documented as next steps in the audit report)
+- Tests: pass (8/8 new tests in refresh_models_service_test.dart; config test cmd is a no-op for this generic-stack project)
+- Lint: skipped (no lint cmd configured); `flutter analyze` on touched files clean
+- Sentinel: skipped (disabled in config)
+- Files changed: pockethands/lib/features/settings/llm_profiles/refresh_models_service.dart (new), pockethands/test/features/settings/llm_profiles/refresh_models_service_test.dart (new), docs/test-reports/2026-07-10-t11-byok-model-refresh-audit.md, .homer/guardrails.md
+- Commit: 5ace5795
+- Notes: Worker stalled 6+ rounds re-reading llm_provider.dart/model_discovery_service.dart/llm_profiles_screen.dart without writing anything — the T11 gap (no "Refresh models" action exists) requires code, not more reading. Oracle Prime broke the logjam by creating refresh_models_service.dart (pure RefreshModelsDiff.compute + RefreshModelsService orchestrator mapping all 5 ModelDiscoveryResult variants) and recorded a guardrail lesson with the exact next steps. Worker then wrote 8 passing unit tests (pure diff cases + fake-Dio end-to-end, incl. an explicit key-never-leaked assertion) and updated the audit report's §E from GAP to CORE-ADDED, committed.
+
 ### iter-020 @ 2026-07-10 13:44
 - Task picked: T5 — Autopilot end-to-end (sub-check: produced-branch artifact + role-model plumbing)
 - Result: partial (box NOT checked — live in-app read-backs remain open: Active Runs / Stream / Progress / pause-needs-you / queue / completion / Review & Merge / role models consumed in logs)
