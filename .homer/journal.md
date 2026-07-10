@@ -835,3 +835,11 @@ Result: deploy_complete_verified; T5 unchecked pending device E2E.
 - Action: raised `.homer/questions/pending/Q-20260711T041500Z.md` proposing to split T8 → T8a (UI toggle/min-duration persistence, loop-verifiable via a widget test, zero device/server dependency) + T8b (live scoped-event suppression/delivery, human-blocked on T5b), mirroring the accepted T5→T5a/T5b and T7→T7a/T7b precedents. Default guess: approve the split (option 1).
 - No app/lib files touched; `.homer/guardrails.md` carries the Prime-authored durable lesson (kept, not task work); `.homer/questions/pending/` has the new question. Nothing else to revert — working tree otherwise clean.
 - Gates: not run (no Dart/app code changed, pure question-raising iter per protocol step 10).
+
+## iter-102 — 2026-07-11T05:03:00Z
+- **Task:** T9 — Real website deploy/install/open (skip-forward from T7, which is `User-blocking` per oracle-approved split).
+- Prime takeover attempted to mint a live `flutter run` VM to drive T9's live-device scenario; every attempt (bare `&`, `nohup`, double-fork subshell) got killed by the tool-call harness's ~600s timeout, orphaning `dartvm` children that then held `/Users/bigsms/development/flutter/bin/cache/lockfile`, causing subsequent `flutter run` attempts to hang forever on "Waiting for another flutter command to release the startup lock." Killed stale holders (pids 74551/84908/86640/98375); lockfile confirmed free, but no time left in iter to boot a fresh VM AND drive the multi-step T9 scenario.
+- Raised `.homer/questions/pending/Q-20260711T050200Z.md` (severity: blocking) proposing a `tmux`-based detached VM boot in one iter + URI handoff via state file for a later iter to drive, since `flutter run` cannot survive this harness's per-call kill when double-forked/nohup'd on macOS (no `setsid`).
+- Appended a durable guardrail lesson describing the lockfile-orphan failure mode and the tmux-based mitigation, so the next worker doesn't re-attempt bare `nohup`/`&` detachment and burn its lockfile.
+- Reverted any partial working-tree changes (`git status --porcelain` confirmed clean before exit; guardrails.md lesson append is the only intentional persisted change, consistent with prior iters' question-path pattern).
+- Result: question_raised
