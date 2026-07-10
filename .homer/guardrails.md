@@ -467,3 +467,13 @@ Diagnosed (Oracle Prime, iter-064): the RUNNING container `openhands-app` is ima
 
 **NEXT ITER = T5 (Autopilot end-to-end), now unblocked.** Launch Autopilot from the phone (RF8R11D6J9T) against `gocode-test`: type a request into the composer, long-press `composer-send-button` (the real manual-override key per `manual_autopilot_action.dart` — `composer-autopilot-long-press` is NOT a real key). The `_startAutopilot()` → `POST /ralph/synthesize` should now draft a plan instead of the "Method Not Allowed" snackbar. Then verify Active Runs, Stream, Progress, pause/needs-you, Worker/Oracle/Prime role labels, queue, completion, produced branch, Review & Merge. Reuse the still-alive `flutter run` VM URI if present (see iter-062 recipe); reconnect Marionette. Screenshots → `docs/test-reports/`.
 
+
+### [2026-07-10] LESSON (Oracle Prime iter-067) — T5 Autopilot launch: use the OVERFLOW-ITEM TAP, not long-press
+- **Root blocker iter-062/066 kept hitting:** Marionette's synthetic `long_press` (key OR coords on `composer-send-button`) does NOT fire Flutter's `InkResponse.onLongPress`, so the long-press launch path (`SendButtonAutopilotLongPress`, key `composer-autopilot-long-press`) is UN-drivable from Marionette. Stop retrying long-press — it will never work through Marionette.
+- **THE FIX (Marionette-drivable, verified in code):** PRD §3.5 gives a SECOND always-on manual launch path — a plain `ListTile` with a normal `onTap` in the composer attach sheet. `marionette__tap` DOES fire `onTap`. Exact recipe:
+  1. Ensure a live gocode-test chat is open with the composer visible (no `composer-reaped-snackbar`; restart sandbox if reaped).
+  2. `marionette__tap` key `composer-attach-button` → opens the attach/overflow sheet.
+  3. `marionette__tap` key `composer-autopilot-overflow-item` (const `kAutopilotOverflowItemKey` in `manual_autopilot_action.dart:40`) → fires `onRunAutopilot` → `chat_screen._startAutopilot()` (chat_screen.dart:4022). This bypasses the classifier AND the broken long-press.
+  4. Router/deploy is already FIXED (iter-065: v83 image live, `/api/v1/ralph/synthesize` no longer 405). So `_startAutopilot` → `POST /ralph/synthesize` should now draft a plan (watch for the "ready" snackbar, autopilot roof banner `autopilot-roof-banner-collapsed`, and orange composer theme).
+  5. Then verify T5's evidence set: Active Runs screen, Stream, Progress, Worker/Oracle/Prime role labels, queue, completion, produced branch, Review & Merge — all live-device via Marionette screenshots (T5 REOPEN bars simulation/code-reading evidence).
+- **Do NOT** re-diagnose router/405 (fixed) or re-attempt long-press (dead end). Go straight to the attach-button → overflow-item tap.
