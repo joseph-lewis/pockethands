@@ -15,8 +15,9 @@
 - [x] T6 — Client: icons with cache + monogram fallback (C3) + widget tests.
 - [x] T7 — Client: inline progress + dismiss/background/re-attach on the Hub (C4) + widget tests (reuses BUGA-1/2/3 behaviours — do NOT duplicate them).
 - [x] T8 — Client: global in-progress badge + auto-scroll (C4) + widget tests.
-- [ ] T9 — Android background-continuation verification (C5) — a/b split: code-path widget/unit tests (a) + live-device Marionette leg (b, HUMAN class if budget-bound).
+- [x] T9 — Android background-continuation verification (C5) — a/b split: code-path widget/unit tests (a) + live-device Marionette leg (b, HUMAN class if budget-bound).
 - [ ] T10 — E2E on device: real repo with ≥2 flavours installs the CORRECT flavour binary (applicationId assert via `adb shell pm list packages`), web row deploys + opens. (HUMAN class allowed per convention.)
+- [ ] FOLLOW-UP: T9(b) live-device Marionette leg for C5 Android background-continuation — deferred as HUMAN class/budget-bound per the a/b split convention; verify on physical device `RF8R11D6J9T` that a build/deploy job survives the app being backgrounded/killed and the Hub row + SSE re-attach on return (code path already proven in `test/features/install_hub/install_background_continuation_test.dart`).
 <!-- TASKS_END -->
 
 ## When all boxes are checked
