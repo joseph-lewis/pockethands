@@ -529,3 +529,10 @@ Commit: (guardrails-only commit follows)
 - Lint: not run (no Dart/app code changed this iter)
 - Files changed: .homer/guardrails.md only (lesson append)
 - Commit: (see below)
+
+### iter-065 @ 2026-07-10 19:04
+- Task picked: FOLLOW-UP (T5) — rebuild+redeploy Docker image to WSL to pick up the app.py ralph_router mount fix (405→resolved).
+- Result: OK (box checked) — deploy complete AND verified.
+- Notes: Oracle Prime rescued twice (serial ssh calls flagged as spiral, but each returned useful output). Built `pockethands-openhands:e3d9abf-patches-v83` on WSL (FROM v82, 2 COPY layers + ast smoke check, `v83 smoke OK`). Active image tag is in `/home/claude/openhands-app.env` line 135 (NOT the systemd unit default) — bumped v82→v83 via ledger pattern, `systemctl --user restart openhands-app` → active, container on v83. VERIFIED: `/openapi.json` now lists all 15 `/api/v1/ralph/*` paths (was ZERO); `GET /api/v1/ralph/active` = HTTP 401 (auth) not 405. Router mounted; SPA catch-all no longer swallows ralph routes. The iter-062 `POST /ralph/synthesize` 405 is gone. T5 (live Autopilot E2E) is now UNBLOCKED for the next iter.
+- Tests: not run (no Dart/app code changed — pure WSL deploy + .homer doc edits; per hazard rules, flutter test/analyze unaffected).
+- Lint: not run (same reason).

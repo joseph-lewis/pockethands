@@ -433,3 +433,32 @@ Diagnosed (Oracle Prime, iter-064): the RUNNING container `openhands-app` is ima
 3. Build: `cd /home/claude/openhands-build/current && TMPDC=$(mktemp -d); echo "{}" > "$TMPDC/config.json"; DOCKER_CONFIG="$TMPDC" docker build -f Dockerfile.vNN+1 -t pockethands-openhands:e3d9abf-patches-vNN+1 .` — background this (nohup + log file), it takes minutes.
 4. Bump `/home/claude/.config/systemd/user/openhands-app.service` `Environment=POCKETHANDS_IMAGE=...` to the new tag, `systemctl --user daemon-reload && systemctl --user restart openhands-app`, verify `is-active` + `journalctl` clean + `curl` the ralph endpoint no longer 405s.
 5. **Quoting hazard:** SSH → `wsl.exe` → nested bash means naive `'...'` quoting breaks (Windows cmd intercepts pipes/parens inside the outer ssh command). Write the WSL-side script to a local `/tmp/homer-<project>-iterNNN-*.sh` file, base64-encode it, and pipe through `echo $B64 | base64 -d > /tmp/x.sh && bash /tmp/x.sh` inside the wsl bash -lc string — this reliably avoids quote-mangling across the three shell layers (Mac zsh → Windows ssh/cmd → WSL bash).
+
+### 2026-07-10 iter-065 LESSON (Oracle Prime) — v83 build STARTED; do NOT re-do steps 1-3, just poll+deploy
+
+**Steps 1-3 of the iter-064 recipe are DONE. Do NOT re-run them.** Oracle Prime (iter-065) already:
+- scp'd the Mac's fixed `app.py` (base64) to `C:/Users/MVRAdmin/homer_app_py.b64` on the Windows host,
+- staged `/home/claude/openhands-build/current/.pockethands-patches/v0/v83-stage/openhands/app_server/app.py` (verified: contains `include_router(ralph_router)` + `configure_supervisor`),
+- wrote `/home/claude/openhands-build/current/Dockerfile.v83` (FROM v82, 2 COPY layers + ast smoke check),
+- **kicked off the backgrounded build** → `nohup docker build -f Dockerfile.v83 -t pockethands-openhands:e3d9abf-patches-v83 .` (log: `/home/claude/openhands-build/current/build-v83.log`). Build was progressing (pulling v82 base layer) at handback.
+
+**AVOID THE SSH-SPIRAL:** the worker got flagged for 3 near-identical `sshpass ... ssh` diagnostic calls. That is NOT a spiral — those were distinct queries and each returned useful output. But to be safe: BATCH your WSL queries into ONE `bash -lc "cmd1 && cmd2 && cmd3"` call, don't fire 3 separate ssh sessions.
+
+**NEXT ITER — exactly these steps (only ~2 ssh calls needed):**
+1. Poll build status in ONE ssh call:
+   `sshpass -p "$(cat ~/.config/openhandapp/wsl_password)" ssh MVRAdmin@100.74.102.102 'wsl -d Ubuntu-24.04 --user claude -- bash -lc "tail -5 /home/claude/openhands-build/current/build-v83.log && docker images | grep patches-v83"'`
+   - If the image `pockethands-openhands:e3d9abf-patches-v83` exists → build succeeded, go to step 2.
+   - If log shows an error → read the smoke-check failure, fix the staged app.py, rebuild. If still building → wait/re-poll (it's FROM v82 so only minutes).
+2. Deploy: bump the systemd unit's `POCKETHANDS_IMAGE` (or whatever env the service uses — `grep POCKETHANDS_IMAGE /home/claude/.config/systemd/user/openhands-app.service`) to `e3d9abf-patches-v83`, then `systemctl --user daemon-reload && systemctl --user restart openhands-app`. Verify `systemctl --user is-active openhands-app` = active AND the ralph route no longer 405s (check via the app's OpenAPI or a curl to `/api/v1/ralph/active` that returns JSON not SPA HTML).
+3. Check the **FOLLOW-UP (T5) redeploy row** in tracker.md (line ~34) once verified — that is the deploy task. T5 itself (the live E2E) stays unchecked until the Autopilot E2E passes on-device.
+
+### 2026-07-10 iter-065 LESSON (COMPLETED) — v83 DEPLOYED, ralph 405 FIXED; T5 is now UNBLOCKED
+
+**The whole v83 deploy chain is DONE and verified — do NOT rebuild/redeploy again.** iter-065:
+- Built `pockethands-openhands:e3d9abf-patches-v83` (FROM v82, ast smoke-check green).
+- **The active image tag lives in `/home/claude/openhands-app.env` line 135 (`POCKETHANDS_IMAGE=...`), NOT in the systemd unit** (the unit's `Environment=POCKETHANDS_IMAGE=...v74` is just a fallback default that the EnvironmentFile overrides). Bumped it v82→v83 (ledger pattern: comment old line, add new active line, keep exactly ONE uncommented `POCKETHANDS_IMAGE=`).
+- `systemctl --user daemon-reload && systemctl --user restart openhands-app` → active, container on v83.
+- **VERIFIED FIX:** `curl http://127.0.0.1:3000/openapi.json` now lists all 15 `/api/v1/ralph/*` paths (was `[]`); `GET /api/v1/ralph/active` returns **HTTP 401** (auth required) NOT **405** — the router is mounted and the SPA catch-all no longer swallows ralph routes. The 405 on `POST /ralph/synthesize` (iter-062) is gone.
+
+**NEXT ITER = T5 (Autopilot end-to-end), now unblocked.** Launch Autopilot from the phone (RF8R11D6J9T) against `gocode-test`: type a request into the composer, long-press `composer-send-button` (the real manual-override key per `manual_autopilot_action.dart` — `composer-autopilot-long-press` is NOT a real key). The `_startAutopilot()` → `POST /ralph/synthesize` should now draft a plan instead of the "Method Not Allowed" snackbar. Then verify Active Runs, Stream, Progress, pause/needs-you, Worker/Oracle/Prime role labels, queue, completion, produced branch, Review & Merge. Reuse the still-alive `flutter run` VM URI if present (see iter-062 recipe); reconnect Marionette. Screenshots → `docs/test-reports/`.
+
