@@ -11,7 +11,7 @@
 - [x] T2 — Server: icon endpoint (S2) + unit tests (largest-PNG IHDR rule, launcher-name preference, flavour override beats main, favicon fallback, 404 path).
 - [x] T3 — Server: flavour-aware APK build params (S3) + tests.
 - [x] T4 — Client: InstallHubScreen skeleton + navigation rewire from the app-bar action + widget tests (sections render from a scripted manifest).
-- [ ] T5 — Client: row state machine (C2) + widget tests (installable/installing/ installed/update; single-flavour = one row, no dialog; 2+ flavours = N rows).
+- [x] T5 — Client: row state machine (C2) + widget tests (installable/installing/ installed/update; single-flavour = one row, no dialog; 2+ flavours = N rows).
 - [ ] T6 — Client: icons with cache + monogram fallback (C3) + widget tests.
 - [ ] T7 — Client: inline progress + dismiss/background/re-attach on the Hub (C4) + widget tests (reuses BUGA-1/2/3 behaviours — do NOT duplicate them).
 - [ ] T8 — Client: global in-progress badge + auto-scroll (C4) + widget tests.

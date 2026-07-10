@@ -57,3 +57,11 @@
 - Files changed: pockethands/lib/app.dart (GoRoute wiring for InstallHubScreen), pockethands/lib/features/install_hub/install_hub_screen.dart, pockethands/lib/features/install_hub/install_manifest_service.dart, pockethands/test/features/install_hub/install_hub_screen_test.dart (new), .homer/guardrails.md
 - Commit: d7a7b3bc
 - Notes: Screen + service already existed uncommitted from a prior session; worker spiraled re-exploring them for ~40 rounds before Oracle Prime took over, identified the ONLY missing deliverable was the widget test, wrote it (scripted-manifest coverage: empty/error→empty-state, Websites-before-Apps ordering, single-flavour=plain-name row, 2+ flavour=N rows with ' — <label>' suffix), and handed back. Worker located `flutter` at `~/development/flutter/bin` (not on default PATH in this shell), ran gates, fixed 2 lint infos, flipped T4, committed.
+
+## Iteration 9 — 2026-07-10
+- Task: T5 — Client: row state machine (C2) + widget tests (installable/installing/installed/update; single-flavour = one row, no dialog; 2+ flavours = N rows).
+- Implementation: `lib/features/install_hub/install_row_state.dart` — pure `computeInstallRowState()` (precedence: installing > updateAvailable > installed > installable) plus `installRowStateProvider` family joining `liveInstalledTargetProvider` (installed_targets) + `runningBackgroundJobsForRepoProvider` (background_jobs). `InstallRowKey` identifies a row by (repo, kind, flavourKey, moduleDir, manifestRef).
+- Tests: `test/features/install_hub/install_row_state_test.dart` — 8 new unit tests covering all 4 states + precedence + InstallRowKey equality/driftTarget mapping. Existing `install_hub_screen_test.dart` (single/multi-flavour row rendering) still passes.
+- Gates: `flutter test --timeout=30s` on the two install_hub test files → 13 passed. `flutter analyze` (full project) → No issues found.
+- Notes: Worker stalled 6+ rounds re-deriving existing schema/providers before writing anything; Oracle Prime took over, wrote the state-machine file (leveraging existing `liveInstalledTargetProvider` + `runningBackgroundJobsForRepoProvider` rather than new plumbing), and recorded a guardrail lesson (flutter not on PATH — must `export PATH=".../development/flutter/bin:$PATH"`). Worker resumed, added the widget/unit tests, ran gates, checked the box.
+- Result: success
