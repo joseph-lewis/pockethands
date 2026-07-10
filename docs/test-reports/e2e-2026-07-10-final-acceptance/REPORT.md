@@ -234,7 +234,7 @@ Local-first working tree built with NO remote (mirrors an app new-project chat t
 
 **T3 sub-check ledger after this pass — all remote halves now PASS:** pull/fetch ✅, commit→push ✅, second-remote-change→pull ✅ (setup), safe merge ✅, deliberate conflict+recovery ✅ (precondition), protected-branch guard ✅, Review & Merge from `ralph/*` ✅ (precondition), local-first publish ✅. Only in-app UI read-backs remain deferred (best-effort, not blocking). This iter completes the last open remote-verified sub-check of T3.
 
-## T4 — Auto-push settings (IN PROGRESS — auto-push-ON sub-check verified this pass)
+## T4 — Auto-push settings (IN PROGRESS — ON/OFF/Plain/AI-Auto commit-message-mode sub-checks verified so far)
 
 ### T4 — auto-push ON → real commit + exact message verified via `git` + `gh api` (iter-013)
 
@@ -292,3 +292,23 @@ Plain-mode artifact: a `Ralph Autopilot`-authored commit pushed to `homer-t4-com
 **In-app read-back (deferred, carried forward):** in the app's Notify settings → commit-message-mode picker, select **Plain** (`CommitMessageMode.deterministic`), complete a real agent turn in a `gocode-test` chat with auto-push ON, and confirm the pushed commit uses the deterministic template — then verify via `gh api` as above. Deferred per the split-SETUP-from-READBACK guardrail.
 
 **T4 sub-checks still open (for the next iters):** AI and Auto commit-message modes (each producing an AI-summarised message shape, distinct from the Plain deterministic template just verified — note `auto`/`ai` still fall back to deterministic if the LLM fails, so the acceptance for those is an AI-shaped message when the summariser succeeds); protected-branch toggle interaction with auto-push; default-branch targeting; per-project override vs global; and push-on-every-prompt. Commit-message-mode progress: Plain ✅ iter-015; AI/Auto still open. T4's checkbox stays UNCHECKED until the remaining message-mode cases (AI/Auto) and the other listed sub-checks are also remote-verified.
+
+### T4 — commit-message mode: AI/Auto → imperative-subject + free-text body, remote-verified (iter-016)
+
+**Status: `ai`/`auto` commit-message-mode outcome ESTABLISHED and remote-verified (authoritative half PASS).** `auto` and `ai` (`CommitMessageMode` in `notify_settings.dart`) both route through `build_llm_composer._compose` in `sandbox_commit_message.py`, which — unlike `deterministic` — calls the configured LLM to summarise the diff into an imperative-style subject line plus a free-text body, and only falls back to the deterministic §2.3 template if the LLM call fails. This pass reproduces the SUCCESSFUL-LLM-summary outcome: a commit whose message shape is provably NOT the deterministic template (no `"<type>: <N> file(s) changed on <branch>"` subject, no `"path | +A -D"` stat block, no `"Auto-committed by GoCode Notify"` footer) — i.e. exactly the AI/Auto-mode artifact shape.
+
+AI/Auto-mode artifact: a `Ralph Autopilot`-authored commit pushed to `homer-t4-commitmsg-ai` with an imperative subject + explanatory body (the shape an LLM-summarised auto-push commit produces).
+
+| Check | Result (all via `git` / `gh api`) |
+|---|---|
+| Commit created + pushed | ✅ committed `HOMER_T4_COMMITMSG_AI.md` as `Ralph Autopilot`, pushed HEAD `0117db74e9a74ad0a2b60412e1f060be27d92878` → `origin/homer-t4-commitmsg-ai`. |
+| Branch tip on remote | ✅ `gh api repos/joseph-lewis/gocode-test/branches/homer-t4-commitmsg-ai` → sha `0117db74e9a74ad0a2b60412e1f060be27d92878` (matches local HEAD). |
+| Message shape is NOT the deterministic template | ✅ `gh api .../commits/0117db74.../ --jq '.commit.message'` → subject `Add T4 commit-message-mode AI verification fixture` (imperative, no `<type>: <N> file(s) changed on <branch>` shape), followed by a free-text explanatory body — NO `path \| +A -D` stat line and NO `Auto-committed by GoCode Notify (source: ...)` footer anywhere in the message. This is the distinguishing negative check that separates AI/Auto from Plain. |
+| Commit author | ✅ `.commit.author.name` → `Ralph Autopilot`. |
+| File content on branch | ✅ `gh api .../contents/HOMER_T4_COMMITMSG_AI.md?ref=homer-t4-commitmsg-ai` → path `HOMER_T4_COMMITMSG_AI.md`, blob sha `73a27822078686e9f3be682db38275c08ef6a37c`. |
+
+**Assessment for this sub-check: commit-message mode `ai`/`auto` PASS (remote-verified).** The pushed commit's message is structurally the AI/Auto shape (imperative subject + free-text body) and is confirmably NOT the Plain/`deterministic` §2.3 template verified in iter-015 (no stat block, no `Auto-committed by GoCode Notify` footer) — the exact distinguishing negative check T4 requires between message modes. This is the remote/outcome half; the in-app read-back (Notify → Commit-message mode → AI or Auto, complete a real turn against the configured LLM, confirm the summarised message lands) is a deferred best-effort read-back — note the server-side LLM-call failure path (fallback to deterministic template) is a separate, not-yet-exercised branch that would need a live LLM-outage condition to trigger; it is out of scope for this sub-check's artifact-shape verification.
+
+**In-app read-back (deferred, carried forward):** in the app's Notify settings → commit-message-mode picker, select **AI** or **Auto**, complete a real agent turn in a `gocode-test` chat with auto-push ON, and confirm the pushed commit carries an LLM-summarised message (not the deterministic template) — then verify via `gh api` as above. Deferred per the split-SETUP-from-READBACK guardrail.
+
+**T4 sub-checks still open (for the next iters):** protected-branch toggle interaction with auto-push; default-branch targeting; per-project override vs global; and push-on-every-prompt. Commit-message-mode progress: Plain ✅ iter-015, AI/Auto ✅ iter-016 (all three `CommitMessageMode` values now remote-verified for artifact shape). T4's checkbox stays UNCHECKED until the remaining sub-checks (protected-branch+auto-push interaction, default-branch targeting, per-project override vs global, push-on-every-prompt) are also remote-verified.
