@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-110 @ 2026-07-11 06:29
+- Task picked: T14 — Security/isolation gate (first unchecked box) — resolved via oracle answer `Q-20260711T060640Z.md` (now in `.homer/questions/answered/`, auto-applied to guardrails).
+- Result: success
+- Tests: skipped (no Dart/lib/test files changed — tracker-only split, matches T13a precedent)
+- Lint: pass (`flutter analyze` clean, no issues found)
+- Sentinel: skipped (not exposed to Homer runner)
+- Files changed: .homer/tracker.md (T14 split into T14a/T14b per oracle instructions)
+- Commit: (see next commit)
+- Notes: Applied oracle's exact instructions: split T14 into T14a (loop-verifiable code audit, closed now citing existing `docs/test-reports/2026-07-10-t14-security-isolation-gate.md`) + T14b (`user_blocking`, live dual-account cross-user isolation proof requiring a second GitHub test identity, PRD §1 authorizes only one device/account). Checked T14a's box; T14 parent and T14b remain unchecked pending the human live-device dual-account leg.
+
 ### iter-108 @ 2026-07-11 06:06
 - Task picked: T14 — Security/isolation gate (first unchecked box).
 - Result: question_raised (severity: blocking)

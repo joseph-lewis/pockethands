@@ -754,3 +754,11 @@ Worker stalled ~6 rounds running `lsof`/`ps`/`curl`/`adb` recon on dead Dart VM 
 - **Trigger:** iter-110 worker ran 6+ rounds of read/grep/ps/adb/lsof recon (tracker, guardrails, journal, T15 report, flutter procs, VM ports) WITHOUT changing any file. The whole time, `.homer/questions/pending/Q-20260711T060640Z.md` (T14→T14a/T14b split proposal) was already sitting UNANSWERED — `grep -l T14 .homer/questions/answered/*.md` returns nothing.
 - **Root cause:** the worker treated "figure out what to do" as an open problem when it was already resolved: an unanswered pending question means the ONLY correct move is to exit `HOMER_QUESTION` so the driver spawns the oracle. Re-reconning the blocked live-device tasks (T7b/T8b/…/T13b) and re-reading the T15 report changes nothing.
 - **Rule (do this FIRST every iter):** `ls .homer/questions/pending/` at the very start. If a `.md` exists there AND no matching answer is in `.homer/questions/answered/`, do NOT pick a task, do NOT recon, do NOT write code — immediately `git checkout -- .` (if dirty) and `done(exit_marker='HOMER_QUESTION')`. The pending question IS the current state; the next iter reads the oracle's answer and acts. Only when `pending/` is empty do you pick the first-unchecked task.
+
+### 2026-07-11 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260711T060640Z.md)
+
+_Auto-recorded by Homer from `Q-20260711T060640Z.md` so the next iter does not re-spiral on this blocker._
+
+1. Edit `.homer/tracker.md` line 35: replace the single T14 row with two rows — **T14a** (code audit: sandbox JWT/per-user ownership, MCP catalog per-user isolation, phone-local scope boundary, E2B trade-offs — grounded in the existing report) and **T14b** (`user_blocking`: live dual-account cross-user isolation proof on-device `RF8R11D6J9T`).
+2. Close **T14a** now, citing `docs/test-reports/2026-07-10-t14-security-isolation-gate.md` (the existing code-path evidence: `docker_sandbox_service.py:311/507-509`, `live_status_app_conversation_service.py:874`, `per_user_category_c_actions.py`). Do NOT add new claims beyond what the report already grounds.
+3. Mark **T14b** `user_blocking` with a one-line precondition note: "requires a second GitHub test account + a second signed-in identity on-device; PRD §1 authorizes only one device/account." Then continue to the next unchecked task.
