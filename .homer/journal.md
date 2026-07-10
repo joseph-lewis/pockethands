@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-086 @ 2026-07-11 02:16
+- Task picked: T6 — Resume and synced chats (REOPENED, requires live-device evidence).
+- Result: failed
+- Tests: skipped (no Dart/app code changed)
+- Lint: skipped (no Dart/app code changed)
+- Sentinel: skipped (not exposed to Homer runner)
+- Files changed: .homer/guardrails.md (lesson only)
+- Commit: e5c74c16 (guardrail lesson commit only; T6 box NOT checked)
+- Notes: Connected Marionette successfully and confirmed the home screen was live (chat list with `home-chat-*` tiles, greeting "Good evening, @joseph-lewis"), but burned the round budget re-reading REPORT.md/source files (continue_in_gocode.dart, offline_continue_decision.dart) and re-dumping interactive elements instead of tapping a chat tile to actually drive the resume/Continue-in-GoCode flow. Recorded a guardrail lesson to force the next worker to tap within the first 5 rounds. Reverted no code (none was written); only the guardrail lesson was committed.
+
 ### iter-082 @ 2026-07-11 01:40 (ORACLE PRIME RESCUE)
 - Task picked: T5 — Autopilot end-to-end (worker spiraled re-diagnosing the same WSL SSH quoting issue 3x; Prime took over).
 - Result: progress (box NOT checked — server-side deploy defect fixed, live E2E still pending).
