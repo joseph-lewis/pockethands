@@ -1,6 +1,8 @@
 # T11 — BYOK & Model-Refresh Audit (2026-07-10)
 
-Status: **IN PROGRESS** (Homer iter-027). This report is the T11 deliverable.
+Status: **DONE** (Homer iter-031 wired the "Refresh models" UI; all
+sections below have PASS/FIXED verdicts, zero open TODOs). This report is
+the T11 deliverable.
 Scope: code-review audit (no private keys required) of provider templates,
 base URLs, `/v1/models` parsing, credential validation, key secrecy, model
 selection/persistence, stale-model handling, HTTP error mapping, and the
@@ -99,21 +101,29 @@ are handled by dedicated adapters (`_discoverAnthropic` / `_discoverGoogle`).
   explicit assertion that the API key string never appears in a failure
   message. `flutter analyze` clean, all 8 tests pass.
 
-**Still open before T11 can be marked done:** wire an actual "Refresh
-models" button into `provider_select_models_screen.dart` (or the profile
-edit screen) that calls `RefreshModelsService.refresh` and renders the
-diff (a removed-models banner + updated multi-select), and complete the
-Section A per-provider template verdicts (still TODO) plus the Section C
-key-secrecy TODO.
+**UI wiring — DONE (iter-031).** `provider_select_models_screen.dart` now
+has a "Refresh models" `IconButton` in the AppBar (key
+`refresh-models-action`) that calls `RefreshModelsService.refresh` (exposed
+via the new `refreshModelsServiceProvider` Riverpod provider) with the
+current selection. On success it replaces the mutable model list with the
+live one, keeps still-valid selections checked, and — if any previously-
+selected model is now missing — shows a dismissible `MaterialBanner` (key
+`refresh-models-removed-banner`) listing the removed ids plus a snackbar;
+on failure it leaves the list/selection untouched and shows the discovery
+service's key-free error message in a snackbar. `flutter analyze` clean;
+`refresh_models_service_test.dart` (8 tests) and
+`provider_select_models_screen_test.dart` both pass.
+
+Section A per-provider verdicts and the Section C key-secrecy check were
+already completed in a prior iter (all rows show ✅/FIXED, zero TODOs
+remain) — this iter only closed the UI-wiring gap, which was the last
+open item.
 
 ---
 
-## Remaining work (next iters)
-1. Fill in section A verdicts by reading each `LlmProvider` template constant.
-2. Wire the new `RefreshModelsService` into a real "Refresh models" UI button
-   (provider_select_models_screen.dart or the edit-profile flow) with a
-   removed-models banner; add a widget test.
-3. Verify the section C key-secrecy TODO (does `provider_credentials_screen.dart`
-   mask the API-key field / never log it).
-4. Run `flutter analyze` + the `test/features/settings/llm_profiles/` tests,
-   then check the T11 tracker box.
+## Remaining work
+
+None — all four items from the prior "Remaining work" list are complete:
+section A verdicts, the "Refresh models" UI wiring + widget coverage,
+the section C key-secrecy verification, and green `flutter analyze` +
+`test/features/settings/llm_profiles/` tests. T11 tracker box checked.

@@ -18,6 +18,8 @@
 // only ever pass through the canned messages [ModelDiscoveryService]
 // already guarantees are key-free (see its SECURITY note).
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import 'llm_provider.dart';
 import 'model_discovery_service.dart';
 
@@ -91,10 +93,13 @@ sealed class RefreshModelsOutcome {
   const RefreshModelsOutcome();
 }
 
-/// Refresh succeeded — live list fetched and reconciled.
+/// Refresh succeeded — live list fetched and reconciled. [liveModels]
+/// carries the full discovered objects (with display names) alongside
+/// [diff], which only tracks ids for the pure reconciliation logic.
 class RefreshModelsSuccess extends RefreshModelsOutcome {
-  const RefreshModelsSuccess(this.diff);
+  const RefreshModelsSuccess(this.diff, this.liveModels);
   final RefreshModelsDiff diff;
+  final List<DiscoveredModel> liveModels;
 }
 
 /// Refresh failed (network, auth, empty, unsupported). [message] is the
@@ -135,6 +140,7 @@ class RefreshModelsService {
             previouslySelected: previouslySelected,
             liveModels: models,
           ),
+          models,
         );
       // Every non-success degrades to a key-free failure message and
       // leaves the caller's selections untouched. `message` is `String?`
@@ -154,3 +160,11 @@ class RefreshModelsService {
     }
   }
 }
+
+/// Riverpod-injectable singleton wrapping [modelDiscoveryServiceProvider]
+/// (which already uses a plain, non-authenticated Dio — see that
+/// provider's doc comment). Tests override this with a service built on
+/// a stubbed discovery service.
+final refreshModelsServiceProvider = Provider<RefreshModelsService>((ref) {
+  return RefreshModelsService(ref.watch(modelDiscoveryServiceProvider));
+});

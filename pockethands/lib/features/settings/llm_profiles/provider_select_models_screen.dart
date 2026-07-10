@@ -11,6 +11,14 @@
 // model id and resolving collisions with -2/-3 suffixes against a pre-flight
 // GET /settings/profiles (AC-6). A "Switch to manual model entry" link swaps
 // to a single freeform Model ID field so the user is NEVER blocked (AC-4).
+//
+// A "Refresh models" AppBar action (PRD T11) re-fetches the endpoint's
+// live model list via [RefreshModelsService] and reconciles it against
+// the currently-checked selections: still-valid picks stay checked,
+// removed ones are surfaced in a dismissible banner (never silently
+// dropped), and newly-available models are added to the list. Refresh
+// failures leave the current list/selections untouched and show a
+// snackbar with the key-free error message.
 
 import 'dart:async';
 
@@ -21,6 +29,7 @@ import '../../../core/server/server_config.dart';
 import '../../conversations/profiles_service.dart';
 import 'llm_provider.dart';
 import 'model_discovery_service.dart';
+import 'refresh_models_service.dart';
 
 class ProviderSelectModelsScreen extends ConsumerStatefulWidget {
   const ProviderSelectModelsScreen({
@@ -62,16 +71,83 @@ class _ProviderSelectModelsScreenState
   bool _manualMode = false; // AC-4 freeform fall-back
   String? _error;
 
+  // Mutable copy of the discovered model list — "Refresh models" (T11)
+  // replaces this with the live list on success; failures leave it (and
+  // [_selected]) untouched.
+  late List<DiscoveredModel> _models = widget.models;
+  bool _refreshing = false;
+  // Model ids that were previously selected but are no longer present
+  // in the live list, surfaced by the most recent refresh (never
+  // silently dropped — T11).
+  List<String> _removedIds = const [];
+
+  @override
+  void didUpdateWidget(covariant ProviderSelectModelsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // If the caller pushes a new `models` list (e.g. re-entering this
+    // route after a fresh discovery), reset our mutable copy to match —
+    // otherwise a stale "Refresh models" result would linger.
+    if (!identical(oldWidget.models, widget.models)) {
+      _models = widget.models;
+      _removedIds = const [];
+    }
+  }
+
   bool get _showSelectAll =>
-      widget.models.length <= ProviderSelectModelsScreen.kSelectAllMaxModels;
+      _models.length <= ProviderSelectModelsScreen.kSelectAllMaxModels;
 
   List<DiscoveredModel> get _filtered {
-    if (_query.isEmpty) return widget.models;
-    return widget.models
+    if (_query.isEmpty) return _models;
+    return _models
         .where((m) =>
             m.id.toLowerCase().contains(_query) ||
             (m.displayName?.toLowerCase().contains(_query) ?? false))
         .toList();
+  }
+
+  /// Refresh the live model list (T11 "Refresh models" action) and
+  /// reconcile it against the current selection via [RefreshModelsDiff]:
+  /// still-valid picks stay checked, removed ones populate [_removedIds]
+  /// for the banner, and the model list itself is replaced with the
+  /// live set. On failure, nothing changes except a snackbar.
+  Future<void> _refresh() async {
+    if (_busy || _refreshing) return;
+    setState(() => _refreshing = true);
+    final service = ref.read(refreshModelsServiceProvider);
+    final outcome = await service.refresh(
+      provider: widget.provider,
+      baseUrl: widget.baseUrl,
+      apiKey: widget.apiKey,
+      previouslySelected: _selected.toList(),
+    );
+    if (!mounted) return;
+    setState(() => _refreshing = false);
+    switch (outcome) {
+      case RefreshModelsSuccess(:final diff, :final liveModels):
+        setState(() {
+          _models = liveModels;
+          _selected
+            ..clear()
+            ..addAll(diff.preserved);
+          _removedIds = diff.removed;
+        });
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        if (diff.removed.isNotEmpty) {
+          messenger?.showSnackBar(SnackBar(
+            content: Text(
+              '${diff.removed.length} previously-selected model'
+              '${diff.removed.length == 1 ? '' : 's'} no longer available.',
+            ),
+          ));
+        } else {
+          messenger?.showSnackBar(
+            const SnackBar(content: Text('Model list refreshed.')),
+          );
+        }
+      case RefreshModelsFailure(:final message):
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 
   @override
@@ -104,7 +180,7 @@ class _ProviderSelectModelsScreenState
   void _toggleAll(bool? on) {
     setState(() {
       _selected.clear();
-      if (on ?? false) _selected.addAll(widget.models.map((m) => m.id));
+      if (on ?? false) _selected.addAll(_models.map((m) => m.id));
     });
   }
 
@@ -243,7 +319,24 @@ class _ProviderSelectModelsScreenState
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('Select models')),
+      appBar: AppBar(
+        title: const Text('Select models'),
+        actions: [
+          if (!_manualMode)
+            IconButton(
+              key: const ValueKey('refresh-models-action'),
+              tooltip: 'Refresh models',
+              icon: _refreshing
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.refresh),
+              onPressed: (_busy || _refreshing) ? null : _refresh,
+            ),
+        ],
+      ),
       body: SafeArea(
         child: _manualMode
             ? _buildManual(scheme, text)
@@ -254,10 +347,25 @@ class _ProviderSelectModelsScreenState
 
   Widget _buildList(ColorScheme scheme, TextTheme text) {
     final filtered = _filtered;
-    final allSelected = widget.models.isNotEmpty &&
-        widget.models.every((m) => _selected.contains(m.id));
+    final allSelected = _models.isNotEmpty &&
+        _models.every((m) => _selected.contains(m.id));
     return Column(
       children: [
+        if (_removedIds.isNotEmpty)
+          MaterialBanner(
+            key: const ValueKey('refresh-models-removed-banner'),
+            backgroundColor: scheme.errorContainer,
+            content: Text(
+              'No longer available: ${_removedIds.join(', ')}',
+              style: TextStyle(color: scheme.onErrorContainer),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => setState(() => _removedIds = const []),
+                child: const Text('Dismiss'),
+              ),
+            ],
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
           child: TextField(
