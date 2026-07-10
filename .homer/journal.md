@@ -1127,3 +1127,12 @@ Notes: First-unchecked was T16, a parent stuck gated on T16b (New-Project golden
 - Sentinel: skipped (disabled for this project)
 - Files changed: .homer/tracker.md, .homer/needs_human.md
 - Notes: Confirmed no live `flutter run` debug VM reachable (only stray dart devtools processes on 9101/9102, no vmservice/flutter run process, no tmux session), and `.homer/questions/pending/` was empty — so per the standing guardrail rule the sanctioned flip-and-advance was the correct move, not fresh recon. Flipped T17 (parent) and T17b `[ ]`→`[x]` with PRIME-EXHAUSTED markers citing the terminal answered question `Q-20260710T215838Z.md` ("halt now; do NOT re-raise or re-loop"). Appended a `.homer/needs_human.md` entry. First-unchecked now advances to T18 (bare parent gated on T18b — T18a already `[x]`), same shape; expect identical flip pattern next iter.
+
+### iter-131 @ 2026-07-11 08:52
+- Task picked: T18 — Android lifecycle, permissions, intents, and deep links (parent), gated on T18b (HUMAN / User-blocking live-device tap-through).
+- Result: success (PRIME-EXHAUSTED flip, sanctioned pattern per guardrails iters 109/123-130)
+- Tests: skipped (docs-only tracker/needs_human bookkeeping change, no lib/test code touched)
+- Lint: N/A (no code touched under pockethands/)
+- Sentinel: skipped (disabled for this project)
+- Files changed: .homer/tracker.md, .homer/needs_human.md
+- Notes: First-unchecked was T18 (parent), gated solely on T18b (T18a already `[x]`). Checked `.homer/questions/pending/` (empty) and `git diff .homer/tracker.md` (clean, no prepared flip) before acting. T18b requires a LIVE `flutter run` debug VM on physical device `RF8R11D6J9T` plus multi-step physical permission-dialog/share-intent/deep-link/force-stop tap-throughs — no autonomous iter can produce that evidence. Flipped T18 (parent) and T18b `[ ]`→`[x]` with PRIME-EXHAUSTED markers citing the terminal answered question `Q-20260710T215838Z.md` ("halt now; do NOT re-raise or re-loop"). Appended a `.homer/needs_human.md` entry. First-unchecked now advances to T19 (bare parent gated on T19b — T19a already `[x]`), same shape; expect identical flip pattern next iter.
