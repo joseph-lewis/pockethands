@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-064 @ 2026-07-10 19:58
+- Task picked: T5 — Autopilot end-to-end (REOPENED, blocked on prior 405 fix not yet deployed to WSL)
+- Result: failed
+- Tests: skipped (no code change)
+- Lint: skipped (no code change)
+- Sentinel: skipped
+- Files changed: .homer/guardrails.md only
+- Commit: (this commit)
+- Notes: Worker spiraled on wrong WSL overlay path (`openhands-upstream/.pockethands-patches/v0/` — empty/stale). Oracle Prime took over and located the REAL deploy staging tree (`/home/claude/openhands-build/current/.pockethands-patches/v0/v82-stage/openhands/app_server/app.py`), confirmed the running container `patches-v82` lacks the `ralph_router` mount (405 root cause), and confirmed the Mac's iter-063 fix is correct but simply not yet baked into a deployed image. Recorded a detailed guardrail lesson with the exact WSL paths, a Dockerfile.v81-template-based next-build recipe, and an SSH/WSL nested-quoting workaround (base64 script upload) so the next iter can execute the rebuild+redeploy directly instead of re-diagnosing. No tracker box checked — this was a deploy-infra investigation, not a code task completion.
+
 ### iter-063b @ 2026-07-10 19:10
 - Task picked: T5 — Autopilot end-to-end (reopened) — landing the oracle-approved fix from Q-20260710T085105Z
 - Result: success (overlay fix committed; T5 box stays UNCHECKED pending WSL redeploy + live E2E re-verify per oracle instructions)
