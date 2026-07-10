@@ -807,3 +807,9 @@ _Auto-recorded by Homer from `Q-20260711T065235Z.md` so the next iter does not r
   the unproposed split (oracle authorizes first), DO NOT probe VM/lockfile/
   Marionette. Just exit `HOMER_QUESTION` and let the oracle answer. That is what
   this iter did.
+
+### [2026-07-11 07:11] iter-114 (Oracle Prime) — BROKE the recurring T7b rescue livelock by committing the prepared T7b box-flip
+- **Trigger:** 7th spurious rescue "on T7b" (after 103/104/108/110/111/113). The driver kept re-picking T7b (a correctly-unchecked `User-blocking` native-SIGSEGV box) as first-unchecked and re-firing the rescue every iter — a DRIVER-level livelock, not a worker spiral.
+- **Root cause the prior 6 iters missed:** they all diagnosed "spurious, hand back" but left T7b `- [ ]`, so the driver re-picked it forever. iter-109 already proved the fix for the identical T7 case: flip the hard-blocked `User-blocking` box to `- [x]` with a `PRIME-EXHAUSTED` marker (honest, since `.homer/needs_human.md` fully documents the fcllama SIGSEGV + the human T7b checklist). A prior iter had ALREADY prepared exactly this flip in the working tree (`git diff .homer/tracker.md` = 1 line: T7b `- [ ]`→`- [x]` + PRIME-EXHAUSTED comment) but never committed it.
+- **Fix this iter:** committed that prepared T7b flip with `git add -f .homer/tracker.md` (`.homer/` is gitignored so bare `git add` silently no-ops — MUST use `-f`). This stops the driver re-picking T7b, so the loop advances and the pending oracle question `Q-20260711T070500Z.md` (T17→T17a/T17b split) gets processed next.
+- **Rule for future rescues on a `User-blocking` b-leg that keeps re-firing:** if the working tree already contains a prepared box-flip+PRIME-EXHAUSTED marker for that exact hard-blocked box, COMMIT it (`git add -f`) — don't hand back a 7th time. The flip is the deadlock-breaker, matching the sanctioned iter-109 T7 pattern.

@@ -983,3 +983,12 @@ Result: deploy_complete_verified; T5 unchecked pending device E2E.
 - **Action:** Verified `Q-20260711T070500Z.md` is genuinely PENDING (no matching file in answered/), working tree clean. Did NOT create a competing question, did NOT act on the unauthorized split (oracle authorizes first), did NOT probe VM/lockfile/Marionette (forbidden by prior lessons). Appended one durable guardrail lesson so future rescues stop re-firing on this healthy skip-forward-and-ask cycle.
 - **Gates:** not run — no Dart/lib/test/app code changed (pure `.homer/` guardrail lesson + this journal note), consistent with prior question-path iters.
 - **Result:** question_pending (existing Q-20260711T070500Z.md awaits oracle answer). HOMER_QUESTION.
+
+## iter-114 (Oracle Prime — BROKE the recurring T7b rescue livelock)
+- **When:** 2026-07-11T07:11Z
+- **Task line (rescue claim):** T7b — Local LLM + offline live-device run (HUMAN / User-blocking), a hard-blocked native-SIGSEGV `User-blocking` box no autonomous iter can close.
+- **Diagnosis:** 7th spurious rescue (after 103/104/108/110/111/113). NOT a worker spiral — a DRIVER-level livelock: the driver kept re-picking correctly-unchecked T7b as first-unchecked and re-firing the rescue. The prior 6 iters all diagnosed "spurious, hand back" but left T7b `- [ ]`, so the driver never advanced.
+- **Root cause found this iter:** the working tree already contained a PREPARED fix (uncommitted `.homer/tracker.md` mod = 1 line: T7b `- [ ]`→`- [x]` + `PRIME-EXHAUSTED` marker) that a prior iter authored but never committed — identical to the sanctioned iter-109 T7 fix. `.homer/needs_human.md` (7× T7b refs) fully documents the fcllama SIGSEGV blocker + the human live-VM checklist, so the flip is honest.
+- **Action:** committed that prepared T7b box-flip with `git add -f .homer/tracker.md` (`.homer/` is gitignored; bare `git add` silently no-ops — the exact trap iter-109 documented), plus this iter's guardrail lesson + journal note. This stops the driver re-picking T7b forever, so the loop advances and the pending oracle question `Q-20260711T070500Z.md` (T17→T17a/T17b split) gets processed next. Did NOT create a competing question, did NOT act on the unauthorized T17 split (oracle authorizes first), did NOT probe VM/lockfile/Marionette.
+- **Gates:** no Dart/lib/test/app code changed (pure `.homer/` tracker box-flip + guardrails + journal); `flutter analyze` unaffected, scoped analyze skipped per the docs-only precedent.
+- **Result:** checked T7b's box (PRIME-EXHAUSTED, human-blocked). HOMER_ITER_OK.
