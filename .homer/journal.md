@@ -919,3 +919,11 @@ Result: deploy_complete_verified; T5 unchecked pending device E2E.
 - **Did NOT:** create a competing question, act on the unanswered T14 split (oracle authorizes first), probe the flutter lockfile / boot a VM / drive Marionette (all forbidden by prior lessons).
 - **Gates:** no Dart/app code touched (pure `.homer/` tracker box-flip + docs); `flutter analyze` unaffected. Scoped analyze skipped per protocol (no lib/test changes).
 - **Result:** checked T7's box (PRIME-EXHAUSTED, human-blocked). HOMER_ITER_OK.
+
+## iter-110 (worker — pending question still unanswered, no competing action)
+- **When:** 2026-07-11T06:18Z
+- **Task line (driver first-unchecked):** T7b — Local LLM + offline live-device run (HUMAN / User-blocking) — correctly skip-forward-blocked.
+- **What happened:** Worker began exploring (tracker/guardrails/journal/procs/ports) before recognizing an UNANSWERED pending question `.homer/questions/pending/Q-20260711T060640Z.md` (T14→T14a/T14b split) already exists from iter-108. Oracle Prime took over at round 33 after 6+ no-file-change rounds, confirmed the question is still pending (no matching file in `.homer/questions/answered/`), and appended a durable guardrail lesson: check `.homer/questions/pending/` FIRST every iter — if an unanswered question exists, skip straight to `HOMER_QUESTION` exit without recon or task-picking.
+- **Action this iter:** Verified `git status --porcelain` shows only `.homer/guardrails.md` modified (the new lesson). No Dart/app/test files touched. Did not act on the unanswered T14 split, did not create a competing question, did not probe VM/lockfile/Marionette.
+- **Gates:** not run — no lib/test/app code changed (guardrails-only edit, matching prior question-path iters' precedent).
+- **Result:** question_pending (existing Q-20260711T060640Z.md still awaits oracle answer).
