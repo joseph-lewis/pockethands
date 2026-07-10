@@ -12,3 +12,7 @@
 | T2 | 2026-07-10 16:31 | RF8R11D6J9T (live Marionette) | Reopened transcript (same event IDs rehydrated) | Distinct from Home + response frames | Captured, SHA-256 `55ad85d633…` | [t2-reopened-transcript-v2.png](screenshots/t2-reopened-transcript-v2.png) | Valid, distinct hash — proves persistence |
 | T2 | 2026-07-10 16:32 | RF8R11D6J9T (live Marionette) | Continuation turn response (context-aware recall of prior filename) | New agent reply referencing prior turn correctly | Captured, SHA-256 `740e302a7d…` | [t2-continuation-response.png](screenshots/t2-continuation-response.png) | Valid, distinct hash — proves context passed on resume |
 | T2 | 2026-07-10 16:32 | RF8R11D6J9T (live Marionette) | Post-scroll transcript state | Transcript intact after swipe, no duplication | Captured, SHA-256 `d8c22d939a…` | [t2-scroll-check.png](screenshots/t2-scroll-check.png) | Valid, distinct hash |
+
+## T4 auto-push live settings (iter-059)
+- `screenshots/t4-project-settings-git-publishing-live.png` — Project Settings → Git publishing screen, all auto-push controls (sha ed7a6218…)
+- `screenshots/t4-publish-mode-picker-live.png` — publish-mode chip tapped → picker open, proves control is live/interactive (sha f41cb639…)
