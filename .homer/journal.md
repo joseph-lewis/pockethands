@@ -1156,3 +1156,13 @@ Notes: First-unchecked was T16, a parent stuck gated on T16b (New-Project golden
 - Files changed: .homer/tracker.md, .homer/needs_human.md
 - Commit: 9e735a5c
 - Notes: Flipped T20 (parent) and T20b `- [ ]`→`- [x]` with `PRIME-EXHAUSTED` HTML-comment markers citing the already-answered terminal question `Q-20260710T215838Z.md` ("halt now; do NOT re-raise or re-loop"). Appended a `.homer/needs_human.md` entry. Loop now advances to T21 (parent, gated on T21b) — expect the identical flip pattern next iter per the standing rule.
+
+## Iter 134 — 2026-07-11T09:10:00Z
+- Task: T21 (parent) + T21b — Failure matrix and observability/privacy live-device tap-through (HUMAN / User-blocking).
+- Result: success (PRIME-EXHAUSTED flip, sanctioned pattern per guardrails iters 109/123-133)
+- Tests: skipped (docs-only tracker/needs_human bookkeeping change, no lib/test code touched)
+- Lint: N/A (no code touched under pockethands/)
+- Sentinel: skipped (disabled for this project)
+- Files changed: .homer/tracker.md (T21+T21b flip `[ ]`→`[x]` with PRIME-EXHAUSTED markers), .homer/needs_human.md (new entry)
+- Notes: This was the LAST unsplit/unflipped box in the T7–T21 human-gated cluster (same pattern as T7b–T20b in iters 109/123-133), citing the terminal answered oracle question Q-20260710T215838Z.md ("halt now; do NOT re-raise or re-loop"). Scanned remaining `- [ ]` boxes after the flip: only 3 documented FOLLOW-UP items remain (T8 on-device tray verify, T7b fcllama SIGSEGV fix, T10 real-device APK build/install) — all require hardware/engineer work, none closeable by an autonomous iter. The tracker's live-device cluster is now fully terminal; only human/engineer FOLLOW-UPs remain.
+- Human action required: see .homer/needs_human.md iter-134 entry — resolve the 3 FOLLOW-UP items, then check them off.
