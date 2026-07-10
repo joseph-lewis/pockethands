@@ -17,6 +17,15 @@
 - Notes: <one line, optional>
 ```
 
+### iter-082 @ 2026-07-11 01:40 (ORACLE PRIME RESCUE)
+- Task picked: T5 — Autopilot end-to-end (worker spiraled re-diagnosing the same WSL SSH quoting issue 3x; Prime took over).
+- Result: progress (box NOT checked — server-side deploy defect fixed, live E2E still pending).
+- Diagnosis: root-caused the Autopilot synthesize HTTP 500 (blocking T5 since at least iter-074) to a MISSING bind mount: `openhands-app`'s actual `docker run` command (the `v22-env-passthrough.conf` systemd drop-in, which shadows `openhands-app-run.sh`) never mounted `/home/claude/openhands-ralph/bin` into the container, so `ralph_supervisor.py`'s hardcoded `DEFAULT_SCRIPTS_DIR` couldn't find `ralph_init.sh` → `FileNotFoundError` → 500 on every `/api/v1/ralph/synthesize` call. This was NOT a Marionette/client bug — `composer-autopilot-overflow-item` was firing correctly all along.
+- Fix applied: added `-v /home/claude/openhands-ralph/bin:/home/claude/openhands-ralph/bin:ro` to the drop-in (backed up original first), `daemon-reload` + `restart openhands-app`. Verified `docker exec openhands-app test -x .../ralph_init.sh` and `ralph_run.sh` both succeed now; service active.
+- Recorded a durable guardrail lesson (root cause, fix, and the working WSL-probe pattern: write probes to `.sh` files + `scp` + `ssh ... wsl ... -- bash /mnt/c/...` to dodge nested Windows/WSL shell quoting that eats `|` and Go-template `{{}}`).
+- Tests: not run (no Dart/app code changed — server-infra-only fix, per iter-059 precedent).
+- Next: T5's live Marionette E2E should now succeed (or reveal a different, now-unmasked bug) — next iter should retry synthesize → Active Runs → role labels; full run-to-completion still deferred to human per Q-20260711T003530Z guidance for time-budget reasons.
+
 ### iter-081 @ 2026-07-11 01:29
 - Task picked: FOLLOW-UP (T8) — wire a real elapsed-time caller for the min-duration gate: measure turn start→end in `hooks.py`/`ralph_events.py` and pass `turn_duration_seconds` into `send_for_event`.
 - Result: success (skip-forward from blocked T5 — T5 is human-deferred per prior oracle answer Q-20260711T003530Z; this FOLLOW-UP task is independent, code-only, and currently runnable)
