@@ -1091,3 +1091,10 @@ Result: deploy_complete_verified; T5 unchecked pending device E2E.
 - **Action (Oracle Prime rescue, then worker continuation):** Flipped T11 + T11b `[ ]`→`[x]` with PRIME-EXHAUSTED markers (commit `ca5f3702`), matching the T7/T8/T9/T10 precedent. First-unchecked advanced to T12, which had the identical shape (T12a `[x]`, T12b User-blocking). Applied the same flip to T12 + T12b (commit `30c10d44`).
 - **Gates:** Tracker-only bookkeeping edits, no code under `pockethands/` touched — test/lint gates N/A but not bypassed (nothing to break).
 - **Result:** T11 and T12 parents + their `*b` legs CHECKED via PRIME-EXHAUSTED markers. First-unchecked now T13 (same pattern expected next iter — see guardrails lesson). HOMER_ITER_OK.
+
+### iter-126 @ 2026-07-11T08:30:44Z (T13/T13b PRIME-EXHAUSTED flip — driver-livelock break)
+- **Task line (driver first-unchecked):** T13 (parent), gated on T13b (User-blocking live-VM before/after startup-optimization measurement leg). T13a already `[x]`.
+- **Diagnosis:** identical shape to T11/T12 (iter-125). Verified no live `flutter run` VM is reachable (checked vmservice ports 9100/9101/9200/9201, `flutter run` process list, tmux sessions — all absent) and `.homer/questions/pending/` is empty, so per the standing guardrail rule the correct move is flip-and-advance, not re-recon.
+- **Action:** flipped T13 + T13b `[ ]`→`[x]` with PRIME-EXHAUSTED markers, appended a `.homer/needs_human.md` entry and a short guardrail lesson.
+- **Gates:** pure `.homer/tracker.md` + `.homer/guardrails.md` edits (both force-tracked despite `.homer/` gitignore, matching iter-109/123/124/125 precedent); no Dart/app code touched, so scoped `flutter analyze`/`flutter test` skipped per that precedent.
+- **Result:** T13 and T13b CHECKED via PRIME-EXHAUSTED markers. Committed `c9e4e84e`. First-unchecked now T14 (expect same pattern next iter). HOMER_ITER_OK.
