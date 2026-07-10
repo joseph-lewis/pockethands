@@ -46,3 +46,13 @@
 - Files changed: docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md, docs/test-reports/e2e-2026-07-10-final-acceptance/screenshots/t1-baseline-current-screen.png
 - Commit: (pending, see git log)
 - Notes: Verified device RF8R11D6J9T live via ADB, app foregrounded (versionName=1.0.1), server health 200, GitHub gocode-test full read/write access via gh CLI, logcat functional, Wi-Fi on. Marionette MCP not enabled this run (runner.mcp.enabled=false, no servers configured) — used ADB screencap/logcat/dumpsys + gh api + curl as the evidence trail instead, consistent with PRD's "repair/probe before deferring" guidance. Captured baseline screenshot of current foreground screen.
+
+### iter-005 @ 2026-07-10 12:43
+- Task picked: T3 — Git lifecycle (partial: second-remote-change→pull sub-check, remote-half only)
+- Result: partial (box NOT checked — T3 still has many sub-checks remaining: safe merge, conflict recovery, protected-branch guard, Review&Merge from Autopilot branch, local-first publish; in-app pull transcript read was inconclusive)
+- Tests: skipped (no test cmd configured for this generic-stack project)
+- Lint: skipped (no lint cmd configured)
+- Sentinel: skipped (disabled in config)
+- Files changed: .homer/guardrails.md, docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md
+- Commit: 9a401d3f
+- Notes: Worker stalled polling an empty (1833-byte) uiautomator dump 3x in a row after sending an in-app "pull" prompt — Oracle Prime took over, set up a real remote-side change on homer-t3 via `gh api --method PUT .../contents/REMOTE_PULL_TEST.md` (verified commit 02de38d9), wrote the T3 pull-sub-check evidence to REPORT.md (remote-half PASS, in-app read deferred), and recorded a durable guardrail lesson: empty uiautomator dumps mid-recompose are not a polling signal — gh api is the authoritative evidence source for these live-device git tests. Side-finding: the T2 "hallucinated" SHA 3a29245c is actually reachable in homer-t3's ancestry, re-scoping the T2 FOLLOW-UP (not a hallucination, just a branch-scope gap in T2's original remote check).
