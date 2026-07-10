@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-004 @ 2026-07-10 12:39
+- Task picked: T3 — Git lifecycle (partial: commit→push sub-check only)
+- Result: partial (box NOT checked — T3 has 7 more sub-checks remaining: pull/fetch, second-remote→pull, safe merge, conflict recovery, protected-branch guard, Review&Merge from Autopilot branch, local-first publish)
+- Tests: skipped (no test cmd configured for this generic-stack project)
+- Lint: skipped (no lint cmd configured)
+- Sentinel: skipped (disabled in config)
+- Files changed: .homer/guardrails.md, docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md
+- Commit: 39b4f84b
+- Notes: Worker recon-looped on the same live chat screen (~10 rounds of uiautomator dump without acting) — Oracle Prime took over, composed+sent a concrete git-lifecycle test prompt ("create T3_GIT.md, commit homer-t3-commit, push branch homer-t3, report SHA") to the open gocode-test chat, and handed back. Worker polled and verified via `gh api`: branch `homer-t3` exists remotely, commit `5fd5fb98` message `homer-t3-commit` present, file content matches, diff from main confirms 2 commits ahead. Unlike the T2 bug (agent claimed a commit that never landed), this commit+push DID land on the real remote — narrows the T2 defect to something specific about that earlier flow. Added a durable guardrail lesson (multi-part live-test tasks: pick ONE bounded sub-step per iter, tap Send within ~3 rounds, verify remotely via gh api, don't read app source for live-test tasks). T3's remaining 7 sub-checks carried forward to a future iteration.
+
 ### iter-003 @ 2026-07-10 12:26
 - Task picked: T2 — Normal server chat and OAI endpoint.
 - Result: success
