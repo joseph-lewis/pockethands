@@ -1108,3 +1108,8 @@ Result: deploy_complete_verified; T5 unchecked pending device E2E.
 - Files changed: .homer/tracker.md, .homer/needs_human.md
 - Commit: (this iter's commit)
 - Notes: Flipped T14 (parent) and T14b `[ ]`→`[x]` with PRIME-EXHAUSTED markers, following the guardrail-documented pattern for T7b–T13b. T14b genuinely requires a second human-provisioned GitHub identity (PRD §1 authorizes only one device/account) — cannot be closed autonomously. Answered terminal question Q-20260710T215838Z.md already covers this whole class of remaining human-gated tail. Loop advances to T15 next.
+
+## Iter 128 — 2026-07-11T08:39:34Z
+Task: T15/T15b (parent gated on human-only live-device visual/UX sweep leg)
+Result: ok (PRIME-EXHAUSTED flip)
+Notes: First-unchecked was T15, a parent stuck gated on T15b (live-device visual/UX sweep, User-blocking). Confirmed no live `flutter run` VM present (only a stray `dart devtools` process on 9101, no vmservice), no pending questions in `.homer/questions/pending/`, no prepared flip in the working tree. This is the same terminal-halt pattern already sanctioned by the answered oracle question `Q-20260710T215838Z.md` and applied identically to T7b through T14/T14b in iters 109/123/124/125/126/127. Flipped T15 (parent) + T15b `[ ]`→`[x]` with `PRIME-EXHAUSTED` HTML-comment markers citing the terminal question, appended a `.homer/needs_human.md` entry. No lib/test code touched; `flutter analyze` reconfirmed clean (No issues found!). This advances first-unchecked to T16 (same shape: T16a done, T16b User-blocking live golden-journey run) — expect the identical flip pattern next iter per the standing guardrail lesson.
