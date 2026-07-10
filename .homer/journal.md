@@ -275,3 +275,12 @@
 - Lint: pass (flutter analyze lib/features/settings/llm_profiles/ — no issues)
 - Sentinel: n/a (not exposed to Homer runner)
 - Notes: Guardrail lesson added for audit-style tasks — write the report file skeleton within the first 2-3 rounds instead of reading N files before producing an artifact.
+
+---
+## iter-029 — T8 min-duration enforcement gate (Oracle Prime rescue)
+- Task: T8 — Quiet-hours and phone notification gating (min-duration toggle).
+- Diagnosed spiral: iter-024 raised a blocking Q about min_duration_seconds being stored-but-inert; never answered, loop re-picked T8.
+- Fix: implemented dispatch-time min-duration gate in dispatcher.py (mirrors quiet-hours BUGB-1 precedent the human ruled IMPLEMENT NOW). Added optional turn_duration_seconds to send_for_event/_gate_and_dispatch + _min_duration_should_suppress helper (fails open, critical kinds bypass). Added 8-case unit test.
+- Verified: 73 push tests green (8 new + 8 quiet-hours + 57 gate/kind/no-regression). Config test/lint gates are no-op (generic stack) — pass.
+- Resolved pending Q (removed), added 2 FOLLOW-UP tracker lines (real elapsed-time caller wiring; on-device verification), recorded guardrail lesson, wrote iter-029/t8-min-duration-fix.md.
+- Result: ok
