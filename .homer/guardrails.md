@@ -298,3 +298,13 @@ T11 is an AUDIT task: its deliverable is `docs/test-reports/2026-07-10-t11-byok-
 - **Root cause:** The app process (pid was running, launched OUTSIDE this loop) holds a VM service token that is NOT in the stale txt file, and `flutter attach` cannot recover it. `RF8R11D6J9T` is the physical SM-G780F; the app is signed in as @joseph-lewis with `gocode-test` chats already present.
 - **What broke the logjam (Oracle Prime, iter-044):** kill the hung attach (`pkill -f "flutter attach"`), then launch a FRESH run: `cd pockethands && export PATH="/Users/bigsms/development/flutter/bin:$PATH" && nohup flutter run -d RF8R11D6J9T --debug > ../.homer/iterations/iter-044/flutter-run.log 2>&1 &`. Within ~60s the log emits a NEW token; grep it: `grep -oE 'ws://127\.0\.0\.1:[0-9]+/[A-Za-z0-9_=-]+/ws' .homer/iterations/iter-044/flutter-run.log | tail -1`. Got `ws://127.0.0.1:55466/mN8BUS9yTjY=/ws`. `marionette__connect` to THAT succeeded instantly; `marionette__get_interactive_elements` returned the live Home tree (home-new-chat-button, gocode-test ListTiles, nav bar Home/Projects/Autopilot/Settings). Wrote the fresh URI to /tmp/marionette_vm_uri.txt AND .homer/iterations/iter-044/vm_uri.txt.
 - **Rule going forward — NEXT ITER on T2:** DO NOT re-read the stale /tmp file blindly and DO NOT use `flutter attach` on an already-running app. If `marionette__connect` refuses, grep the FRESH token from `.homer/iterations/iter-044/flutter-run.log` (the run is still alive) OR launch a new `flutter run` as above, then connect. Then drive T2 through Marionette: tap `home-new-chat-button`, pick the OAI-compatible profile, send a text-response prompt + a safe-file-edit prompt, observe streaming/tool UI, background+reopen the app, continue the chat, verify history/pagination/scroll/model-badge/file-change/remote-persistence. Capture `marionette__take_screenshots` into `docs/test-reports/` as the live evidence T2's REOPEN note demands (code-reading/widget-tests/simulated git do NOT satisfy it).
+
+### [2026-07-10] LESSON (T2 rescue — through-GoCode live evidence)
+For "normal server chat" tasks, do NOT re-simulate via git/gh, code-reading, or
+widget tests — the REOPEN note explicitly rejects those. The app is already live:
+`flutter run` is alive, VM URI is in `.homer/iterations/iter-NNN/vm_uri.txt`
+(check the run log for the freshest `ws://127.0.0.1:PORT/.../ws`). Connect
+Marionette, read the widget tree, and screencap via `adb -s <dev> exec-out
+screencap -p`. Persistence proof = tap Back to Home, confirm the chat surfaces
+in "Recent chats" with a recent timestamp, then re-tap and confirm SAME event
+IDs rehydrate. That is the acceptance evidence. Don't spiral re-reading source.

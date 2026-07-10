@@ -370,3 +370,13 @@ Worker recon-looped 6+ rounds (adb dumpsys, grep, read_file across manifest+serv
 - Files changed: .homer/guardrails.md (lesson only)
 - Commit: none (guardrails.md is gitignored; no app code changed)
 - Notes: Worker stalled on stale /tmp/marionette_vm_uri.txt + hung `flutter attach` (attach cannot mint a token for an already-running app). Oracle Prime broke logjam by launching a FRESH `flutter run -d RF8R11D6J9T --debug` (still running, log at .homer/iterations/iter-044/flutter-run.log), which minted ws://127.0.0.1:55466/mN8BUS9yTjY=/ws; Marionette connected and read the live Home tree. Worker then: tapped home-new-chat-button, opened new-chat-picker-project-joseph-lewis/gocode-test (created "Conversation 16fef"), typed and sent a combined text+file-edit prompt via composer. Ran out of rounds before: confirming streaming/tool-UI response, close+reopen persistence check, history/pagination/scroll/model-badge verification, and screenshot capture to docs/test-reports/. NEXT ITER: flutter run is likely still alive — re-grep the token from .homer/iterations/iter-044/flutter-run.log or /tmp/marionette_vm_uri.txt before falling back to a fresh run; the gocode-test chat "Conversation 16fef" already has the test prompt sent — check its response next, then complete the remaining T2 sub-checks and write the report.
+
+## iter-045 (Oracle Prime rescue) — 2026-07-10
+- Task: T2 — Normal server chat and OAI endpoint (through-GoCode live evidence).
+- Result: completed
+- Approach: Broke the recon spiral (worker re-read source / re-simulated git 3x). App was already live on device RF8R11D6J9T; connected Marionette (ws://127.0.0.1:55466/mN8BUS9yTjY=/ws) and observed real in-app evidence in conversation 16fefd8... (gocode-test): OAI-profile chat, exact text reply "OK-T2-TEST" (event-7b8f27a5), safe file edit + tool card "✅ Create homer_t2_test.txt" with success text, model badge (chat-model-badge), branch chip main, git bar. Close+reopen: tapped Back → chat surfaced top of "Recent chats (536)" as home-chat-16fefd84... "· 2m ago"; re-tapped → SAME event IDs (event-3edcbd0f / event-7b8f27a5) rehydrated from server = remote persistence + history proven.
+- Screens: docs/test-reports/e2e-2026-07-10-final-acceptance/screenshots/t2-{live-chat-response,reopen-history}.png
+- Report: docs/test-reports/e2e-2026-07-10-final-acceptance/T2-normal-chat-oai-endpoint.md
+- Follow-up filed: pre-existing Riverpod defunct-element assertion in ChatEventsController._apply (chat_screen.dart:869) — independent bug, did not affect T2 flow.
+- Sentinel: n/a (not exposed to Homer runner)
+- Files changed: docs/test-reports/e2e-2026-07-10-final-acceptance/T2-normal-chat-oai-endpoint.md, screenshots (2), .homer/tracker.md, .homer/guardrails.md
