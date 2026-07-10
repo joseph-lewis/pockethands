@@ -635,3 +635,9 @@ Autopilot synthesize cannot be reliably triggered via Marionette long-press (`co
 - **Trigger:** Worker spent all ~39 rounds reconnecting Marionette, reading interactive-elements dumps, and re-reading REPORT.md/continue_in_gocode.dart/offline_continue_decision.dart source without ever tapping into a chat, resuming it, or driving "Continue in GoCode" — no file was ever touched, so nothing could be committed.
 - **Root cause:** Home screen was already loaded (`marionette__connect` succeeded immediately, chat list visible with `home-chat-*` ListTiles) but the worker never proceeded past inventorying elements to actually TAP a `home-chat-*` tile to resume it, or navigate the ide_chats screens.
 - **Rule going forward:** For T6 (or any REOPENED live-device task), as soon as `marionette__connect` succeeds and `get_interactive_elements` shows `home-chat-*` tiles, IMMEDIATELY tap one (`marionette__tap key="home-chat-<id>"`) to resume it, take a screenshot, then look for the "Continue in GoCode" affordance and tap it — do not re-read source files or reports more than once. Budget: connect+one tap+one screenshot within the first 5 rounds, or escalate.
+
+### 2026-07-11 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260711T023607Z.md)
+
+_Auto-recorded by Homer from `Q-20260711T023607Z.md` so the next iter does not re-spiral on this blocker._
+
+When a tracker task is REOPENED demanding live-device evidence but the Flutter debug VM service is dead this run, DO NOT re-close via code-grounding — split into a loop-verifiable subtask (precondition re-confirm) + a human/live-VM subtask parked in needs_human.md, per the T5a/T5b precedent.
