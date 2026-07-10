@@ -70,6 +70,7 @@ import 'features/settings/mcp_catalog/mcp_catalog_screen.dart';
 import 'features/settings/memory/memory_screen.dart';
 import 'features/settings/notify/notify_project_overrides_screen.dart';
 import 'features/settings/notify/notify_settings_screen.dart';
+import 'features/install_hub/install_hub_screen.dart';
 import 'features/settings/project_settings/project_settings_screen.dart';
 import 'features/settings/rules/rules_global_screen.dart';
 import 'features/settings/rules/rules_paste_import_screen.dart';
@@ -540,6 +541,24 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           return ProjectSettingsScreen(
             repoKey: (repo != null && repo.isNotEmpty) ? repo : null,
             repoLabel: (label != null && label.isNotEmpty) ? label : null,
+          );
+        },
+      ),
+      GoRoute(
+        // Install Hub PRD §4, T4 — the TestFlight-style install list. `repo`
+        // is a query parameter (not a path segment) for the same reason as
+        // ProjectDetailScreen: GitHub repo names contain a `/` that go_router
+        // would otherwise treat as a path separator.
+        path: InstallHubScreen.routePath,
+        name: InstallHubScreen.routeName,
+        builder: (context, state) {
+          final repo = state.uri.queryParameters['repo'] ?? '';
+          final provider = state.uri.queryParameters['gitProvider'] ?? 'github';
+          final ref = state.uri.queryParameters['ref'] ?? 'main';
+          return InstallHubScreen(
+            repoFullName: repo,
+            gitProvider: provider,
+            ref: ref,
           );
         },
       ),
