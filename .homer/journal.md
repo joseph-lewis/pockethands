@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-063b @ 2026-07-10 19:10
+- Task picked: T5 — Autopilot end-to-end (reopened) — landing the oracle-approved fix from Q-20260710T085105Z
+- Result: success (overlay fix committed; T5 box stays UNCHECKED pending WSL redeploy + live E2E re-verify per oracle instructions)
+- Tests: `python3 -m pytest tests/ralph/test_ralph_routes.py -q` → 27 passed / 4 pre-existing failures (same 4 fail identically on a clean stash of this change — confirmed via git stash/pop A-B compare — so no regression introduced). `flutter analyze`/`flutter test` skipped: zero Dart files changed this iter (pure Python overlay), same precedent as iter-102's journal entry.
+- Lint: n/a (python overlay, no dart changes)
+- Sentinel: skipped (disabled in config)
+- Files changed: .pockethands-patches/v0/openhands/app_server/app.py (mount `ralph_router` + wire `configure_supervisor(RalphSupervisor())` mirroring the `git_ops_router`/`configure_git_ops` precedent, exactly as approved), .homer/tracker.md (added FOLLOW-UP(T5) row for the required redeploy step), .homer/guardrails.md (already had the auto-recorded oracle lesson from the answered question; no further edit needed here beyond what was already staged)
+- Commit: (see next commit)
+- Notes: Oracle answer Q-20260710T085105Z.md APPROVED authoring exactly this fix (scope_fence_override_granted, fix_path=app_server/app.py, fix_size ~20-25 lines/1 file). Implemented verbatim: `from openhands.server.routes.ralph import ralph_router, configure_supervisor`, `app.include_router(ralph_router)`, constructed `RalphSupervisor()` with module defaults (mirrors `pockethands/systemd/ralph_supervisor_launcher.py`), called `.refresh()` then `configure_supervisor(_ralph_supervisor)`. python3 -c ast.parse syntax-checked OK. This CANNOT be verified E2E in this same iter (needs Docker rebuild + WSL redeploy per AGENTS.md rule 1) — added the FOLLOW-UP tracker row per the oracle's lesson #3, T5 remains unchecked.
+
 ### iter-063 @ 2026-07-10 18:45
 - Task picked: T5 — Autopilot end-to-end (reopened)
 - Result: question_raised

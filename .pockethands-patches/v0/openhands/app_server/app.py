@@ -568,6 +568,31 @@ _configure_git_ops(
     work_dir_is_in_sandbox=True,
 )
 
+# PocketHands Ralph API — server-side Autopilot loop control (PRD §5.2,
+# T-RP-J6). Mounts /api/v1/ralph/* (start/status/progress/stream/stop/answer/
+# synthesize/prd/queue/*/review) on the LIVE app_server (mirrors the
+# git_ops_router precedent directly above). The router is a thin adapter that
+# delegates to a single in-process RalphSupervisor (per its own module
+# docstring: "one server process owns it, hence the in-process call rather
+# than the Unix socket — the socket is for out-of-process clients").
+# Oracle-approved 2026-07-10 (Q-20260710T085105Z, scope_fence_override_granted):
+# this router was authored but never include_router'd, so every /api/v1/ralph/*
+# call 405'd through the SPA catch-all — same bug class as the
+# gitlab_oauth_router fix below. Construct the supervisor with its module
+# defaults (mirrors pockethands/systemd/ralph_supervisor_launcher.py's
+# construction) and wire it via the configure_supervisor seam (mirrors
+# configure_git_ops above).
+from openhands.server.routes.ralph import ralph_router, configure_supervisor
+app.include_router(ralph_router)
+
+from openhands.server.services.ralph_supervisor import (
+    RalphSupervisor as _RalphSupervisor,
+)
+
+_ralph_supervisor = _RalphSupervisor()
+_ralph_supervisor.refresh()
+configure_supervisor(_ralph_supervisor)
+
 # PocketHands GoCode "Install" button — the server-side APK build farm (Build &
 # Install APK PRD §2, T-IA2). Mounts POST /api/v1/apk/build (JWT-scoped,
 # extra="forbid") → {buildId}; SSE GET /apk/build/:id/stream; GET
