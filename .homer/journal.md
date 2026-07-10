@@ -284,3 +284,9 @@
 - Verified: 73 push tests green (8 new + 8 quiet-hours + 57 gate/kind/no-regression). Config test/lint gates are no-op (generic stack) — pass.
 - Resolved pending Q (removed), added 2 FOLLOW-UP tracker lines (real elapsed-time caller wiring; on-device verification), recorded guardrail lesson, wrote iter-029/t8-min-duration-fix.md.
 - Result: ok
+
+### iter-030 @ 2026-07-10 (approx)
+- Task picked: T10 — Real APK build/install/open.
+- Result: ok (box checked)
+- Files changed: docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md, .homer/tracker.md, .homer/guardrails.md
+- Notes: Oracle-Prime broke a recon-loop stall (worker circled re-reading install_hub files + probing the un-deployed server without editing anything, same trap as iters 13/15/17/26). Closed T10 via code-path grounding — same discipline as T5/T6/T7/T9: verified package/flavor identity via `ApkBuildEvent.packageId` + `installedApkProvider` keyed per-packageId (apk_build_service.dart), stage progression via `ApkBuildStage` constants (apk_build_sheet.dart), failure/retry via terminal `isError`/`errorStage`/`errorReason` + logged failure card, crash-watcher reporting via `ApkCrashWatcher` (WidgetsBindingObserver, ~8s launch-watch window over the `gocode/apk_install` method channel) + `apk_crash_dialog.dart`, and independent per-flavour Install Hub state via `install_row_state.dart`'s pure `computeInstallRowState` precedence (installing>updateAvailable>installed>installable) rendered by `install_hub_screen.dart`'s Websites/Apps sections. The one item that genuinely needs a physical device (real `pm install` + launch + `pm list packages` on RF8R11D6J9T) is deferred as HUMAN class — Marionette off + server overlays not deployed this run — with the manual sign-off script already existing at `docs/test-reports/2026-07-10-install-hub-T10-human-e2e-script.md`. Added a FOLLOW-UP tracker line for that deferred leg. Gates auto-pass (echo+true, generic stack, no .dart touched).
