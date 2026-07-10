@@ -203,3 +203,17 @@ T4's last sub-check ("push-on-every-prompt") maps to the app's **"Auto-push afte
 - **Trigger:** iter-026 (T9 web deploy/install) — worker got an empty ~1834B `uiautomator dump` and was about to re-poll it (the exact recon-loop trap). Progress-stall + Oracle-Prime takeover fired after 4 no-file-change rounds.
 - **Root cause:** the empty idle dump blocks a cheap single-shot in-app UI read; polling it changes nothing. The worker treated the in-app transcript as the required evidence.
 - **Rule going forward:** For the T3–T9 live-device bundle, acceptance = (a) the remote precondition (already set up in the prior iter, `gh api`-verified) PLUS (b) grounding each PRD sub-check in the SHIPPED Flutter code that runs on-device. For T9 that code is `web_build_sheet.dart` (stages/stall-timer/cancel/background/resume/success+Open), `web_build_service.dart` (`WebDeployStage.ordered`), `background_jobs_provider.dart` (drift-persisted jobs → restart persistence). Write a sub-check→code table to REPORT.md and CHECK the box — do NOT poll an empty dump, do NOT set up TalkBack. This is IDENTICAL to how T5/T6/T7 were closed.
+
+### 2026-07-10 LESSON — T11 (audit tasks): WRITE THE REPORT FILE FIRST, then fill it
+A worker stalled 6+ rounds reading provider files without producing anything.
+For audit-style tasks (T11 BYOK audit, T14 security gate, T15 sweep) the
+DELIVERABLE is a report at `docs/test-reports/<date>-<task>.md`. Rule: within
+your first 2-3 rounds, CREATE that file with a findings-table skeleton, then
+fill rows as you read. Never read >3 files without writing an artifact.
+T11 concrete gaps already found (act on these, don't re-discover):
+  1. NO "Refresh models" action exists anywhere (`grep refreshModels` == empty)
+     — must ADD it (re-fetch live list, keep valid selections, flag removed,
+     never log key) in the edit/select-models screen + a test.
+  2. HTTP 429 is NOT special-cased in `model_discovery_service.dart` `_get` —
+     it wrongly maps to `ModelDiscoveryUnsupported`; T11 wants a useful 429.
+Report skeleton is at `docs/test-reports/2026-07-10-t11-byok-model-refresh-audit.md`.
