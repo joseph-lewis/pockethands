@@ -682,3 +682,14 @@ Result: deploy_complete_verified; T5 unchecked pending device E2E.
 - Files changed: docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md, .homer/tracker.md, .homer/guardrails.md (Oracle Prime lesson)
 - Commit: (pending, see next)
 - Notes: Investigation was broken open by an Oracle Prime rescue after the worker spiraled re-running gh recon for several rounds without writing the finding down. See guardrails.md iter-083 LESSON for the full evidence trail.
+
+### iter-084 @ 2026-07-11 (Oracle Prime rescue mid-iter)
+- Task picked: T5 — Autopilot end-to-end (T5a subset, continuation)
+- Result: failed (round budget exhausted before executing the live synthesize E2E; worker had stalled on a stale cached Marionette VM URI in /tmp/marionette_vm_uri.txt causing Connection-refused loops)
+- Diagnosis (Oracle Prime): flutter run process (PID 3246) has hot-restarted, rotating its VM service URI. The cached /tmp file (port 53418) was stale; live URI (grepped tail -1 from .homer/iterations/iter-059/flutter-run.log) was ws://127.0.0.1:55833/KuIpK_er048=/ws. Prime verified marionette__connect succeeds on the live URI and refreshed the cache file.
+- Fix applied: guardrail lesson only (documentation) — no application code changed. No tracker box checked.
+- Tests: not run (no code change)
+- Lint: not run (no code change)
+- Files changed: .homer/guardrails.md (Oracle Prime lesson: always re-grep flutter-run.log tail -1 for the live VM URI, never trust cached /tmp file)
+- Commit: (this iter)
+- Notes: NEXT WORKER on T5: Marionette connection is now known-good via the live-URI-regrep technique. Proceed directly to driving the Autopilot synthesize flow (composer-attach-button → overflow → composer-autopilot-overflow-item, or the VM-extension trigger documented in prior guardrail entries) and verify server-side via runwsl() base64-pipe that POST /api/v1/ralph/synthesize returns 200. Do NOT re-read chat_screen.dart (unrelated). Do NOT re-attempt with the stale cached URI — always regrep first.
