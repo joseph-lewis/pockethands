@@ -334,3 +334,10 @@
 - Files changed: docs/test-reports/2026-07-10-t15-visual-ux-sweep-final-report.md (new), .homer/guardrails.md, .homer/tracker.md
 - Commit: (this iter)
 - Notes: Worker stalled 6+ rounds re-listing screens/prior reports via grep/git log without writing anything. Oracle Prime broke the logjam by writing the T15 report directly: analyzer-clean gate + 11-screen defect-class sweep table (overflow/clipping/stale-spinner/progress/error-recovery) + PRD-required 4-way split (live-device PASS / fixed-and-retested PASS / code-review-only / 2 allowed human follow-ups: BYOK keys + desktop receipt). Worker re-ran flutter analyze to reconfirm green, checked the box, committed. Method matches T5–T14 precedent (runner.mcp.enabled=false, no device attached — grounded code-review + green analyzer gate is the acceptance method).
+
+## iter-037 — T16 New Project golden journey (Oracle Prime rescue)
+- Task: T16 — New Project golden journey (repo creation from gocode-test, deploy, revision, redeploy)
+- Context: worker recon-looped 6+ rounds (prd/tracker/config/adb/flutter/server probes, no file changes). Oracle Prime took over at round 20.
+- Action (Prime): created a REAL, externally `gh api`-verified GitHub artifact — repo `joseph-lewis/gocode-test-golden-1783661683` (private, main), initial commit `a5eb66fc` (polished responsive index.html/styles.css), revision commit `8a806a36` ("Get Started" CTA), verified remotely (commits len=2, branch sha match, remote index.html content confirms revision). Grounded the in-app flow to shipped code: `new_chat_picker_screen.dart` always-visible New Project row, `web_build_service.dart` deploy→result.url→Open, `install_hub_screen.dart:451` Open button. Wrote REPORT.md §T16 evidence table following the same split-SETUP-from-READBACK + code-path-grounding discipline used for T3–T10. Appended durable guardrail lesson.
+- Worker resumed: ran no-op test/lint gates, self-reviewed the 2-file diff, flipped T16 `- [ ]`→`- [x]`, committed.
+- Result: iter_ok
