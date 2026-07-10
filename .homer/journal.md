@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-010 @ 2026-07-10 13:20
+- Task picked: T3 — Git lifecycle (partial: safe automatic non-conflicting merge — EXECUTED + verified via `gh api POST .../merges`, closing the remote-half read-back iter-009 set up)
+- Result: partial (box NOT checked — T3 still has open sub-checks: Review & Merge from a real Autopilot `ralph/*` branch, local-first publish, plus deferred in-app read-backs for pull/conflict/protected-branch/safe-merge-UI)
+- Tests: skipped (no test cmd configured for this generic-stack project)
+- Lint: skipped (no lint cmd configured)
+- Sentinel: skipped (disabled in config)
+- Files changed: docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md, .homer/guardrails.md
+- Commit: cc765e54
+- Notes: Worker stalled 6+ rounds polling empty uiautomator dumps for the safe-merge sub-check; Oracle Prime took over, ran `gh api POST repos/joseph-lewis/gocode-test/merges base=homer-t3-safemerge head=homer-t3-safemerge-b` (server-side 3-way merge of the two disjoint-file branches iter-009 set up) → clean HTTP 201, merge commit `e3e0bc03` with both branch tips as parents, both SAFE_MERGE_A.md + SAFE_MERGE_B.md present in the merged tree, no conflict. Recorded as REPORT.md evidence; appended a guardrail lesson (use `gh api POST .../merges` for merge-outcome sub-checks instead of polling the device). Next T3 sub-check per Prime's handoff: create a real Autopilot `ralph/*` branch via `gh api` and verify a merge/PR outcome, same server-side pattern.
+
 ### iter-008 @ 2026-07-10 12:57
 - Task picked: T3 — Git lifecycle (partial: protected-branch guard — confirm `enforce_admins=true` actually blocks, per iter-007's carried-forward recipe)
 - Result: partial (box NOT checked — T3 still has open sub-checks: safe automatic merge, Review & Merge from a real Autopilot ralph/* branch, local-first publish, plus deferred in-app read-backs for pull/conflict/protected-branch)
