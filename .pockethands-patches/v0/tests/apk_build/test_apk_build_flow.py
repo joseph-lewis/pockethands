@@ -53,10 +53,10 @@ def _make_deps(checkout: Path, **overrides) -> flow.BuildDeps:
         _flutter_tree(dest, module_dir=overrides.get('clone_module', ''))
         return _ok()
 
-    def _build(kind, co, module_dir):
-        apk = (co / module_dir if module_dir else co) / (
-            'build/app/outputs/flutter-apk/app-release.apk'
-        )
+    def _build(kind, co, module_dir, flavour=None, entrypoint=None):
+        base = co / module_dir if module_dir else co
+        name = f'app-{flavour}-release.apk' if flavour else 'app-release.apk'
+        apk = base / 'build/app/outputs/flutter-apk' / name
         apk.parent.mkdir(parents=True, exist_ok=True)
         apk.write_bytes(b'PK\x03\x04 fake-apk-bytes')
         return _ok()
@@ -330,6 +330,40 @@ def test_run_build_job_public_shape_has_apk_url():
     assert pub['status'] == flow.BuildStatus.QUEUED
 
 
+def test_run_build_job_threads_flavour_to_build_and_locator(tmp_path):
+    """PRD S3 (T3): `job.flavour` must reach both `deps.build` and
+    `deps.locate_apk` unchanged, and the resulting apk must be the
+    flavour-named one the fake build produced."""
+    seen: dict = {}
+
+    def _build(kind, co, module_dir, flavour=None, entrypoint=None):
+        seen['flavour'] = flavour
+        seen['entrypoint'] = entrypoint
+        base = co / module_dir if module_dir else co
+        name = f'app-{flavour}-release.apk' if flavour else 'app-release.apk'
+        apk = base / 'build/app/outputs/flutter-apk' / name
+        apk.parent.mkdir(parents=True, exist_ok=True)
+        apk.write_bytes(b'PK\x03\x04 fake-apk-bytes')
+        return _ok()
+
+    job = _job(flavour='staging', entrypoint='lib/main_staging.dart')
+    deps = _make_deps(tmp_path, build=_build)
+    out = flow.run_build_job(job, deps, emit=lambda e: None)
+
+    assert out.status == flow.BuildStatus.OK
+    assert seen['flavour'] == 'staging'
+    assert seen['entrypoint'] == 'lib/main_staging.dart'
+    assert out.to_public()['flavour'] == 'staging'
+
+
+def test_run_build_job_no_flavour_is_unchanged_regression(tmp_path):
+    job = _job()  # no flavour/entrypoint set
+    deps = _make_deps(tmp_path)
+    out = flow.run_build_job(job, deps, emit=lambda e: None)
+    assert out.status == flow.BuildStatus.OK
+    assert out.to_public()['flavour'] is None
+
+
 def test_run_build_job_clone_failure_is_classified_and_cleans_up(tmp_path):
     job = _job()
     deps = _make_deps(
@@ -580,6 +614,39 @@ def test_locator_unsigned_via_rglob_fallback(tmp_path):
 def test_locator_returns_none_when_no_apk(tmp_path):
     (tmp_path / 'app').mkdir()
     assert flow.default_apk_locator(tmp_path, 'gradle', '') is None
+
+
+# --- default_apk_locator: flavour-aware paths (PRD S3, T3) --------------------
+
+
+def test_locator_finds_flutter_flavour_release(tmp_path):
+    apk = _touch(
+        tmp_path / 'build/app/outputs/flutter-apk/app-staging-release.apk'
+    )
+    assert (
+        flow.default_apk_locator(tmp_path, 'flutter', '', 'staging') == apk
+    )
+
+
+def test_locator_finds_gradle_flavour_release(tmp_path):
+    apk = _touch(
+        tmp_path / 'app/build/outputs/apk/staging/release/app-staging-release.apk'
+    )
+    assert flow.default_apk_locator(tmp_path, 'gradle', '', 'staging') == apk
+
+
+def test_locator_flavour_falls_back_to_unflavoured_when_missing(tmp_path):
+    # No flavour-specific output exists; the unflavoured candidates are still
+    # checked as a fallback (defensive — should not happen in practice, but the
+    # locator must not blow up).
+    apk = _touch(tmp_path / 'build/app/outputs/flutter-apk/app-release.apk')
+    assert flow.default_apk_locator(tmp_path, 'flutter', '', 'staging') == apk
+
+
+def test_locator_no_flavour_is_unchanged_regression(tmp_path):
+    apk = _touch(tmp_path / 'build/app/outputs/flutter-apk/app-release.apk')
+    assert flow.default_apk_locator(tmp_path, 'flutter', '') == apk
+    assert flow.default_apk_locator(tmp_path, 'flutter', '', None) == apk
 
 # --------------------------------------------------------------------------
 # make_command_runner — clone-hang fix (I1a): a bad/expired token or an

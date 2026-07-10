@@ -305,6 +305,10 @@ class BuildBody(BaseModel):
     gitProvider: str
     ref: Optional[str] = None
     moduleDir: Optional[str] = None
+    #: Flavour/product-flavour key to build (PRD S3). None → single-flavour repo.
+    flavour: Optional[str] = None
+    #: Optional Dart entrypoint override (flutter `-t <path>`).
+    entrypoint: Optional[str] = None
 
 
 # --------------------------------------------------------------------------
@@ -351,6 +355,8 @@ async def apk_build_start(request: Request, body: BuildBody):
         git_provider=provider,
         ref=(body.ref or None),
         module_dir=(body.moduleDir or ''),
+        flavour=(body.flavour or None),
+        entrypoint=(body.entrypoint or None),
     )
     state = _JobState(job)
     _registry.register(state)
@@ -613,7 +619,13 @@ def _default_build_deps(token: Optional[str]) -> BuildDeps:
         argv += [url, str(dest)]
         return run(argv, None)
 
-    def _build(kind: str, checkout: Path, module_dir: str) -> CommandResult:
+    def _build(
+        kind: str,
+        checkout: Path,
+        module_dir: str,
+        flavour: Optional[str] = None,
+        entrypoint: Optional[str] = None,
+    ) -> CommandResult:
         # Mount the WHOLE checkout at /work (not just the module subdir) and set
         # the container workdir to the module subpath. A monorepo subdir build
         # resolves paths ABOVE module_dir — e.g. a Dart pub workspace
@@ -646,8 +658,18 @@ def _default_build_deps(token: Optional[str]) -> BuildDeps:
         run(['chown', '-R', f'{builder_uid}:{builder_uid}', str(checkout)], None)
         if kind == 'flutter':
             inner = 'flutter build apk --release'
+            if flavour:
+                inner += f' --flavor {shlex.quote(flavour)}'
+            if entrypoint:
+                inner += f' -t {shlex.quote(entrypoint)}'
         else:
-            inner = './gradlew assembleRelease'
+            if flavour:
+                # Gradle productFlavor task: assemble<Flavour>Release
+                # (capitalise the first char; e.g. staging → assembleStagingRelease).
+                task = f'assemble{flavour[:1].upper()}{flavour[1:]}Release'
+                inner = f'./gradlew {shlex.quote(task)}'
+            else:
+                inner = './gradlew assembleRelease'
         # `flutter pub get` (Dart pub) and the Android Gradle build both fetch
         # dependencies from pub.dev / Maven / the Gradle distribution service at
         # build time — there is no fully-vendored offline cache in the builder

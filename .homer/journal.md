@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-005 @ 2026-07-10 10:37
+- Task picked: T3 — Server: flavour-aware APK build params (S3) + tests.
+- Result: success
+- Tests: pass (`cd .pockethands-patches/v0 && python3 -m pytest tests/apk_build/ -q` → 85 passed; `flutter analyze` clean)
+- Lint: pass
+- Sentinel: skipped (disabled by default config)
+- Files changed: .pockethands-patches/v0/openhands/server/routes/apk_build.py, .pockethands-patches/v0/openhands/server/routes/apk_build_flow.py, .pockethands-patches/v0/tests/apk_build/test_apk_build_flow.py, .homer/guardrails.md
+- Commit: see next commit
+- Notes: Threaded `flavour`/`entrypoint` through BuildJob → BuildDeps.build/locate_apk → run_build_job; router `_build` now passes `--flavor`/`-t` (flutter) or `assemble<Flavour>Release` (gradle) via shlex-quoted args; `default_apk_locator` checks flavour-named output paths first with unflavoured fallback. Oracle Prime assisted with the edit map after worker paused on file-comprehension (spiral detector false-positive on legitimate sequential edits — see guardrails).
+
 ### iter-003 @ 2026-07-10 10:27
 - Task picked: T1 — Server: targets manifest endpoint (S1) + unit tests (fixture repos: flutter+shorebird 3-flavour, native android 2-flavour, plain web, mixed).
 - Result: success
