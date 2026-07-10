@@ -120,6 +120,26 @@ class RepoTree:
         except OSError:
             return []
 
+    def read_bytes(self, rel: str, max_bytes: Optional[int] = None) -> Optional[bytes]:
+        """Raw bytes of a file, or ``None`` if it doesn't exist / isn't a file.
+
+        Used by `install_icon_flow.py` (S2) for binary asset reads (PNG icon
+        headers) where `read_text`'s UTF-8-with-replacement decoding would
+        corrupt the bytes. ``max_bytes`` caps how much is read (e.g. just the
+        24-byte PNG IHDR header); ``None`` reads the whole file.
+        """
+        try:
+            p = self._resolve(rel)
+        except ValueError:
+            return None
+        if not p.is_file():
+            return None
+        try:
+            with p.open('rb') as f:
+                return f.read(max_bytes) if max_bytes is not None else f.read()
+        except OSError:
+            return None
+
 
 # --------------------------------------------------------------------------
 # Small shared helpers (ported from Fastlane/backend/src/flavours.ts).

@@ -8,7 +8,7 @@
 
 <!-- TASKS_START -->
 - [x] T1 — Server: targets manifest endpoint (S1) + unit tests (fixture repos: flutter+shorebird 3-flavour, native android 2-flavour, plain web, mixed).
-- [ ] T2 — Server: icon endpoint (S2) + unit tests (largest-PNG IHDR rule, launcher-name preference, flavour override beats main, favicon fallback, 404 path).
+- [x] T2 — Server: icon endpoint (S2) + unit tests (largest-PNG IHDR rule, launcher-name preference, flavour override beats main, favicon fallback, 404 path).
 - [ ] T3 — Server: flavour-aware APK build params (S3) + tests.
 - [ ] T4 — Client: InstallHubScreen skeleton + navigation rewire from the app-bar action + widget tests (sections render from a scripted manifest).
 - [ ] T5 — Client: row state machine (C2) + widget tests (installable/installing/ installed/update; single-flavour = one row, no dialog; 2+ flavours = N rows).
