@@ -6,6 +6,14 @@
 
 ## Format for new entries
 
+### [2026-07-11 03:05] iter-091 — T7b multi-step live-device task exceeded round budget
+- **Trigger:** T7b (local LLM + offline 6-step live-device checklist). Flutter debug VM was live this run; connected via Marionette, opened gocode-test, created chat, selected local model `gemma-3-270m-it` (confirmed via chat header badge "🟢 Gemma 3 270M (it)"), focused composer.
+- **Failure:** Ran out of round budget before sending even the first text turn (step 2 of 6). Each Marionette step (connect/tap/get_interactive_elements/screenshot) costs a full round; a 6-step checklist with model-switch + offline toggling + persistence + reopen checks needs way more than ~35 rounds.
+- **Root cause:** Underestimated round cost of multi-step live-device E2E flows; didn't front-load a plan of exact key/element targets before starting, so spent rounds re-discovering `get_interactive_elements` output each step.
+- **Rule going forward:** For big multi-step live-device tasks (T7b-style), the NEXT iteration should resume directly from the noted state (see journal iter-091) rather than restarting from scratch — reconnect straight to the noted VM ws URI if still live, skip project navigation/chat creation, and go straight to `enter_text` + `composer-send-button`. Consider splitting T7b into finer-grained subtasks (T7b-1 text turn, T7b-2 offline, T7b-3 persistence, etc.) if it keeps failing to complete in one iter.
+
+
+
 ```
 ### [YYYY-MM-DD HH:MM] <one-line title>
 - **Trigger:** what the agent was trying to do
