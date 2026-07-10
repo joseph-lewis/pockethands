@@ -1004,6 +1004,12 @@ Result: deploy_complete_verified; T5 unchecked pending device E2E.
 - **Gates:** not run — no Dart/lib/test/app code changed (pure `.homer/` guardrail lesson + this journal note), consistent with prior question-path iters.
 - **Result:** question_pending (existing Q-20260711T070500Z.md awaits oracle answer). HOMER_QUESTION.
 
+## iter-117 (Oracle Prime split T19, worker closed T19a)
+- **Task picked:** T19a — Auth/session/account recovery code-path audit (loop-verifiable subset of T19), after Oracle Prime applied the standing T18–T21 split rule to T19 (guardrail lesson at line ~821, auto-applied from oracle Q-20260711T070500Z) since the parent T19 was still unsplit and REOPENED.
+- **Action:** Oracle Prime edited `.homer/tracker.md` to split T19 → T19a (loop-verifiable) + T19b (User-blocking live tap-through), and recorded a durable lesson in `.homer/guardrails.md`. Worker then verified the existing complete grounding table in `docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md` §T19 against shipped code — spot-checked `auth_controller.dart:40-44` and `jwt_bootstrap_validator.dart:88-103`, both match citations exactly. All 7 T19 sub-checks are grounded PASS in the report.
+- **Gates:** `cd pockethands && flutter analyze` → "No issues found!" (clean). No test gate needed — audit-only, no lib/test code changed.
+- **Result:** T19a checked. T19 parent and T19b remain unchecked (User-blocking live-device tap-through deferred). HOMER_ITER_OK.
+
 ## iter-114 (Oracle Prime — BROKE the recurring T7b rescue livelock)
 - **When:** 2026-07-11T07:11Z
 - **Task line (rescue claim):** T7b — Local LLM + offline live-device run (HUMAN / User-blocking), a hard-blocked native-SIGSEGV `User-blocking` box no autonomous iter can close.
