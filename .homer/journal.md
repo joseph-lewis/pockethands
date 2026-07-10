@@ -72,3 +72,10 @@
 - Gates: `flutter analyze` (repo-wide) → No issues found. `flutter test test/features/install_hub/` → all pass.
 - Note: left unrelated dirty `prds/...PRD_2026-07-10.md` out of the commit.
 - Result: ok
+
+### iter-013 — T7 Client inline progress + re-attach on Install Hub (C4)
+- **Task:** T7 — Client: inline progress + dismiss/background/re-attach on the Hub (C4) + widget tests.
+- **Result:** ok
+- **What:** Wired `_InstallHubRow` to a `ConsumerWidget` watching the T5 `installRowStateProvider(InstallRowKey)`; added `_TrailingAffordance` rendering Install/Open/Update button or a live `CircularProgressIndicator` (key `install-hub-row-progress`) when installing. Re-attach is automatic (provider re-reads the running-jobs + installed-targets drift streams on rebuild) — no duplicated BUGA registry. Added 4 widget tests (one per state) overriding `installRowStateProvider`; installing test uses `pump()` not `pumpAndSettle()` (indeterminate ring never settles).
+- **Gates:** `flutter analyze` (scoped) → No issues. `flutter test test/features/install_hub/install_hub_screen_test.dart` → 9/9 passed.
+- **Notes (Oracle Prime rescue):** prior workers spiraled adding only tap→sheet; the real C4 piece was watching the existing state machine. Lesson recorded in guardrails.

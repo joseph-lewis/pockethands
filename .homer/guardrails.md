@@ -124,3 +124,9 @@ For C3 client icons (T6): there is NO `cached_network_image` package. Use `Image
 
 ### 2026-07-10 LESSON — don't commit unrelated dirty PRD file
 `prds/GOCODE_..._PRD_2026-07-10.md` is left dirty in the worktree by a prior iter. Do NOT `git add -A` — stage ONLY your task's files (e.g. `git add pockethands/lib/... pockethands/test/... .homer/tracker.md .homer/guardrails.md .homer/journal.md`) so unrelated changes stay out of your task commit.
+
+### [2026-07-10 11:32] LESSON — T7 Install Hub inline progress: wire the T5 state machine, don't reinvent it
+- **Trigger:** T7/C4 wants inline per-row progress + dismiss/background/re-attach on the Install Hub. Prior workers spiraled adding tap→sheet only, never wiring the live state.
+- **Root cause:** the C4 piece is NOT a new job registry — T5 already built `installRowStateProvider(InstallRowKey)` (reactive over `runningBackgroundJobsForRepoProvider` + `liveInstalledTargetProvider`). The row just has to WATCH it.
+- **Rule going forward:** make `_InstallHubRow` a `ConsumerWidget`, `ref.watch(installRowStateProvider(rowKey))`, render trailing affordance (Install/Open/Update button vs `CircularProgressIndicator` when installing). Re-attach is automatic (provider re-reads drift on rebuild). Do NOT duplicate BUGA registry.
+- **Test gotcha:** an installing row renders an indeterminate `CircularProgressIndicator` → `pumpAndSettle()` TIMES OUT. Use `pump()` + a fixed `pump(Duration)` for that state; override `installRowStateProvider` in the test to script state (no live drift DB needed).

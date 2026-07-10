@@ -10,14 +10,20 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pockethands/features/install_hub/install_hub_screen.dart';
 import 'package:pockethands/features/install_hub/install_manifest_service.dart';
+import 'package:pockethands/features/install_hub/install_row_state.dart';
 
 /// Pump the Hub with [installManifestProvider] overridden to resolve to
-/// [manifest] (or an error, when [error] is set).
+/// [manifest] (or an error, when [error] is set). [rowState] scripts the C2
+/// row-state (T5) that the trailing affordance renders (C4/T7); it defaults to
+/// [InstallRowState.installable] so the skeleton tests don't need a live drift
+/// database.
 Future<void> _pumpHub(
   WidgetTester tester, {
   InstallManifest? manifest,
   Object? error,
   String repoFullName = 'owner/repo',
+  InstallRowState rowState = InstallRowState.installable,
+  bool settle = true,
 }) async {
   await tester.pumpWidget(
     ProviderScope(
@@ -26,14 +32,23 @@ Future<void> _pumpHub(
           if (error != null) throw error;
           return manifest ?? InstallManifest.empty;
         }),
+        // Script the per-row state so tests don't need a live database.
+        installRowStateProvider.overrideWith((ref, key) => rowState),
       ],
       child: MaterialApp(
         home: InstallHubScreen(repoFullName: repoFullName),
       ),
     ),
   );
-  // Resolve the FutureProvider.
-  await tester.pumpAndSettle();
+  // Resolve the FutureProvider. When the row renders an indeterminate progress
+  // ring (installing state), pumpAndSettle would time out on the never-ending
+  // animation — pump a couple of fixed frames instead.
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+  }
 }
 
 void main() {
@@ -122,5 +137,54 @@ void main() {
     expect(find.text('MultiApp — Prod'), findsOneWidget);
     // The plain unsuffixed name must NOT appear on its own row.
     expect(find.text('MultiApp'), findsNothing);
+  });
+
+  // ---- C4/T7: inline progress + state-driven trailing affordance ----------
+
+  const oneAppManifest = InstallManifest(targets: <InstallTargetEntry>[
+    InstallTargetEntry(
+      kind: InstallTargetKind.apk,
+      moduleDir: '',
+      name: 'SoloApp',
+      description: 'one flavour',
+    ),
+  ]);
+
+  testWidgets('installable row shows the Install button (C4/T7)', (tester) async {
+    await _pumpHub(tester,
+        manifest: oneAppManifest, rowState: InstallRowState.installable);
+
+    expect(find.byKey(const Key('install-hub-row-install')), findsOneWidget);
+    expect(find.byKey(const Key('install-hub-row-progress')), findsNothing);
+  });
+
+  testWidgets('installing row shows the live progress ring, not a button (C4/T7)',
+      (tester) async {
+    await _pumpHub(tester,
+        manifest: oneAppManifest,
+        rowState: InstallRowState.installing,
+        settle: false);
+
+    // The row flips to the progress ring while a background job runs — this is
+    // the re-attach affordance (page re-entry re-reads the jobs stream).
+    expect(find.byKey(const Key('install-hub-row-progress')), findsOneWidget);
+    expect(find.byKey(const Key('install-hub-row-install')), findsNothing);
+    expect(find.byKey(const Key('install-hub-row-open')), findsNothing);
+  });
+
+  testWidgets('installed row shows the Open button (C4/T7)', (tester) async {
+    await _pumpHub(tester,
+        manifest: oneAppManifest, rowState: InstallRowState.installed);
+
+    expect(find.byKey(const Key('install-hub-row-open')), findsOneWidget);
+    expect(find.byKey(const Key('install-hub-row-progress')), findsNothing);
+  });
+
+  testWidgets('update-available row shows the Update button (C4/T7)',
+      (tester) async {
+    await _pumpHub(tester,
+        manifest: oneAppManifest, rowState: InstallRowState.updateAvailable);
+
+    expect(find.byKey(const Key('install-hub-row-update')), findsOneWidget);
   });
 }
