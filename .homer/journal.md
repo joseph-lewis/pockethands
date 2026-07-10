@@ -33,6 +33,16 @@
 - Tests: pass (python3 -m pytest tests/install_targets/ -q from .pockethands-patches/v0 → 10 passed)
 - Lint: pass (flutter analyze → No issues found)
 - Sentinel: skipped (disabled by default config)
+-
+
+## Iter 16 — T9 (a) Android background-continuation code-path tests (C5)
+- Task: T9 — a/b split; a-leg = code-path widget/unit tests (this iter); b-leg (live-device Marionette) deferred as HUMAN-class FOLLOW-UP per convention.
+- Result: success (this iter used an Oracle Prime takeover mid-way after the worker stalled exploring for several rounds without editing files; Prime wrote the test file + guardrail lesson, worker closed out tracker/journal/commit).
+- Change: added `pockethands/test/features/install_hub/install_background_continuation_test.dart` — 5 tests driving the REAL `installRowStateProvider` against a REAL in-memory drift DB, proving a job persisted in `background_jobs` re-attaches the Hub row to `installing` on foreground re-entry (account-fenced, module-scoped, repo-wide-null-moduleDir, and post-completion-clears cases all covered).
+- Tracker: flipped T9 to `[x]`; added a FOLLOW-UP line for the deferred b-leg (live-device Marionette verification on a physical device).
+- Tests: pass (flutter test test/features/install_hub/ → all green, 5 new + existing suite)
+- Lint: pass (flutter analyze → No issues found)
+- Sentinel: skipped (disabled by default config)
 - Files changed: .pockethands-patches/v0/openhands/server/routes/install_targets_flow.py, .pockethands-patches/v0/tests/install_targets/conftest.py, .pockethands-patches/v0/tests/install_targets/test_install_targets_flow.py, .homer/tracker.md, .homer/guardrails.md
 - Commit: 19327184
 - Notes: Oracle Prime took over mid-iter after worker spiraled re-reading prd.md; Prime confirmed T1 code+tests were already complete/green from a prior uncommitted iter, worker resumed to run gates + commit.
