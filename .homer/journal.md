@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-008 @ 2026-07-10 12:57
+- Task picked: T3 — Git lifecycle (partial: protected-branch guard — confirm `enforce_admins=true` actually blocks, per iter-007's carried-forward recipe)
+- Result: partial (box NOT checked — T3 still has open sub-checks: safe automatic merge, Review & Merge from a real Autopilot ralph/* branch, local-first publish, plus deferred in-app read-backs for pull/conflict/protected-branch)
+- Tests: skipped (no test cmd configured for this generic-stack project)
+- Lint: skipped (no lint cmd configured)
+- Sentinel: skipped (disabled in config)
+- Files changed: docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md
+- Commit: 6882549f
+- Notes: Flipped `enforce_admins` false→true on gocode-test `main`'s branch protection via `gh api` (body in `.homer/iterations/iter-008/protection_enforce_admins.json`), then re-probed a direct admin push — now genuinely BLOCKED (`HTTP 409 "Changes must be made through a pull request"`, not the 422 iter-007 predicted, but same guard outcome). Wrote the finding to REPORT.md immediately per the iter-006/iter-007 lessons (device accessibility dump came back the known empty ~1833-byte idle state this pass — did NOT re-poll, used `gh api` as authoritative evidence per guardrails). `main` protection is left with `enforce_admins=true` intentionally, as test state for a future in-app read-back (does the app itself surface a clear protected-branch error when the agent tries to push directly to main?).
+
 ### iter-007 @ 2026-07-10 13:05
 - Task picked: T3 — Git lifecycle (partial: protected-branch guard precondition sub-check)
 - Result: partial (box NOT checked — T3 still has open sub-checks: safe automatic merge, Review & Merge from a real Autopilot ralph/* branch, local-first publish, plus deferred read-backs for pull and conflict-resolution)
