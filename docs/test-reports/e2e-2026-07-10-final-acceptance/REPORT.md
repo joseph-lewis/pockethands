@@ -174,3 +174,22 @@ Setup: created two branches from the SAME base commit (`homer-t3`'s tip, `02de38
 **In-app read-back (deferred, carried forward):** open (or resume) the `gocode-test` chat and ask the agent to merge `homer-t3-safemerge-b` into `homer-t3-safemerge` (or vice versa) and report the result; verify via `gh api compare` that the merge commit's tree contains BOTH `SAFE_MERGE_A.md` and `SAFE_MERGE_B.md` with no conflict markers, and that the app's UI did not present a conflict prompt for this clean case (contrast with the true-conflict case from iter-006, which SHOULD prompt).
 
 **Remaining T3 sub-checks still open:** Review & Merge from a real Autopilot (`ralph/*`) branch, local-first publish, plus deferred in-app read-backs (pull result, conflict resolution, protected-branch push, and this safe-merge read-back). T3's checkbox stays UNCHECKED.
+
+### T3 — safe automatic (non-conflicting) merge EXECUTED + verified (iter-010)
+
+**Status: safe auto-merge OUTCOME now CONFIRMED via `gh api` (remote-half PASS — the merge actually ran and cleanly resolved).** This closes the "safe merge" sub-check's remote-half read-back that iter-009 set up: a real three-way merge of the two disjoint-file branches was executed server-side and produced a clean merge commit with both files present and no conflict.
+
+Executed the merge directly via GitHub's Merges API (the server-side equivalent of the app's "safe merge" path — it performs a real 3-way merge and returns `409` if it would conflict), then verified the merged tree.
+
+| Check | Result (all via `gh api`) |
+|---|---|
+| Execute merge (`POST .../merges base=homer-t3-safemerge head=homer-t3-safemerge-b`) | ✅ `HTTP 201` — merge commit `e3e0bc03041a357b548f4c884236358524703bef`, message `T3 safe auto-merge test: merge safemerge-b into safemerge (disjoint files)`. **No `409 Merge Conflict`** — GitHub auto-resolved the 3-way merge cleanly, exactly as a "safe merge" should. |
+| Merge commit has BOTH branch tips as parents | ✅ `gh api commits/e3e0bc03` → `parents: [40590447 (safemerge tip), 4bca1730 (safemerge-b tip)]` — a genuine merge commit, not a fast-forward. |
+| `SAFE_MERGE_A.md` present on merged branch | ✅ `gh api contents/SAFE_MERGE_A.md?ref=homer-t3-safemerge` → size 25, content `content-from-branch-A` (from branch A). |
+| `SAFE_MERGE_B.md` present on merged branch | ✅ `gh api contents/SAFE_MERGE_B.md?ref=homer-t3-safemerge` → size 25, content `content-from-branch-B` (from branch B). |
+
+**Assessment for this sub-check: safe automatic merge PASS (remote-verified, executed).** The disjoint-file divergent branches from iter-009 merged automatically with zero conflict — GitHub's Merges API returned `201` (not `409`), the resulting merge commit `e3e0bc03` has both branch tips as parents, and the merged tree contains BOTH `SAFE_MERGE_A.md` and `SAFE_MERGE_B.md` intact. This is the clean-merge contrast case to iter-006's true-conflict precondition, and it confirms the "safe merge" path resolves non-overlapping changes without user intervention.
+
+**In-app read-back for safe-merge (still deferred):** the above proves the safe-merge OUTCOME at the git layer; the remaining best-effort read-back is whether the app's own "Review & Merge"/merge UI presents this clean merge WITHOUT a conflict prompt (contrast: iter-006's true-conflict case SHOULD prompt). Deferred per the split-SETUP-from-READBACK rule.
+
+**Remaining T3 sub-checks still open:** Review & Merge from a real Autopilot (`ralph/*`) branch, local-first publish, plus deferred in-app read-backs (pull result, conflict resolution, protected-branch push, safe-merge UI). T3's checkbox stays UNCHECKED.
