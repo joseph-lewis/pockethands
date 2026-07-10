@@ -79,3 +79,13 @@
 - **What:** Wired `_InstallHubRow` to a `ConsumerWidget` watching the T5 `installRowStateProvider(InstallRowKey)`; added `_TrailingAffordance` rendering Install/Open/Update button or a live `CircularProgressIndicator` (key `install-hub-row-progress`) when installing. Re-attach is automatic (provider re-reads the running-jobs + installed-targets drift streams on rebuild) — no duplicated BUGA registry. Added 4 widget tests (one per state) overriding `installRowStateProvider`; installing test uses `pump()` not `pumpAndSettle()` (indeterminate ring never settles).
 - **Gates:** `flutter analyze` (scoped) → No issues. `flutter test test/features/install_hub/install_hub_screen_test.dart` → 9/9 passed.
 - **Notes (Oracle Prime rescue):** prior workers spiraled adding only tap→sheet; the real C4 piece was watching the existing state machine. Lesson recorded in guardrails.
+
+### iter-015 @ 2026-07-10 11:48
+- Task picked: T8 — Client: global in-progress badge + auto-scroll (C4) + widget tests.
+- Result: success
+- Tests: pass (`flutter test --timeout=30s test/features/install_hub/` → 24 passed)
+- Lint: pass (`flutter analyze lib/features/install_hub/ test/features/install_hub/` → No issues found, after renaming a leading-underscore local `_runningJob` → `runningJob` in the new test helper)
+- Sentinel: skipped (disabled by default config)
+- Files changed: pockethands/lib/features/install_hub/install_hub_screen.dart, pockethands/test/features/install_hub/install_hub_screen_test.dart, .homer/guardrails.md
+- Commit: see next commit
+- Notes: The T8 diff was already staged uncommitted in the working tree from a prior guardrail-driven pass (per the 11:40 guardrail lesson) — converted `_InstallHubList` to a `StatefulWidget` holding per-row `GlobalKey`s keyed by `moduleDir::flavourKey`, added `_InstallHubGlobalBadge` to the Hub's own AppBar (key `install-hub-global-badge`) watching `runningBackgroundJobsForRepoProvider`, wired auto-scroll via `Scrollable.ensureVisible` on mount (post-frame) and on badge tap. Added 3 new widget tests (no-badge, badge-renders, tap-doesn't-throw). Only remaining fix needed this iter was a lint-only rename.

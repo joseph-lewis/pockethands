@@ -14,7 +14,7 @@
 - [x] T5 — Client: row state machine (C2) + widget tests (installable/installing/ installed/update; single-flavour = one row, no dialog; 2+ flavours = N rows).
 - [x] T6 — Client: icons with cache + monogram fallback (C3) + widget tests.
 - [x] T7 — Client: inline progress + dismiss/background/re-attach on the Hub (C4) + widget tests (reuses BUGA-1/2/3 behaviours — do NOT duplicate them).
-- [ ] T8 — Client: global in-progress badge + auto-scroll (C4) + widget tests.
+- [x] T8 — Client: global in-progress badge + auto-scroll (C4) + widget tests.
 - [ ] T9 — Android background-continuation verification (C5) — a/b split: code-path widget/unit tests (a) + live-device Marionette leg (b, HUMAN class if budget-bound).
 - [ ] T10 — E2E on device: real repo with ≥2 flavours installs the CORRECT flavour binary (applicationId assert via `adb shell pm list packages`), web row deploys + opens. (HUMAN class allowed per convention.)
 <!-- TASKS_END -->

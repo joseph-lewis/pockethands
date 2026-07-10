@@ -18,7 +18,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/cache/app_database.dart' show BackgroundJob;
+import '../../core/cache/cache_scope.dart' show activeAccountIdProvider;
 import '../apk_install/apk_build_sheet.dart';
+import '../web_install/background_jobs_provider.dart';
 import '../web_install/web_build_sheet.dart';
 import 'install_hub_icon.dart';
 import 'install_manifest_service.dart';
@@ -49,11 +52,27 @@ class InstallHubScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef widgetRef) {
     final manifestAsync = widgetRef.watch(installManifestProvider(_args));
+    final accountId = widgetRef.watch(activeAccountIdProvider);
+    final jobsAsync = widgetRef.watch(
+      runningBackgroundJobsForRepoProvider(
+        (accountId: accountId, repoFullName: repoFullName),
+      ),
+    );
+    final runningJobs = jobsAsync.valueOrNull ?? const <BackgroundJob>[];
 
     return Scaffold(
       appBar: AppBar(
         title: Text(repoFullName),
         actions: <Widget>[
+          // T8/C4 — the GLOBAL in-progress badge: while any job runs for this
+          // repo, show it here too (the persistent app-bar indicator on
+          // ProjectDetailScreen already covers "from anywhere in the
+          // project" — this is the Hub's own copy, whose tap auto-scrolls to
+          // the running row instead of re-opening the sheet).
+          if (runningJobs.isNotEmpty)
+            _InstallHubGlobalBadge(
+              onTap: () => _InstallHubList.scrollToJob(runningJobs.first),
+            ),
           IconButton(
             key: const Key('install-hub-refresh'),
             icon: const Icon(Icons.refresh),
@@ -74,8 +93,46 @@ class InstallHubScreen extends ConsumerWidget {
             ref: ref,
             repoFullName: repoFullName,
             gitProvider: gitProvider,
+            runningJobs: runningJobs,
           );
         },
+      ),
+    );
+  }
+}
+
+/// The Hub's own animated badge (T8/C4), rendered in the app bar whenever a
+/// background job is running for this repo. Tapping it auto-scrolls to the
+/// running row via [_InstallHubList.scrollToJob].
+class _InstallHubGlobalBadge extends StatelessWidget {
+  const _InstallHubGlobalBadge({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return IconButton(
+      key: const Key('install-hub-global-badge'),
+      tooltip: 'Install in progress — tap to view',
+      onPressed: onTap,
+      icon: SizedBox(
+        width: 20,
+        height: 20,
+        child: Stack(
+          alignment: Alignment.center,
+          children: <Widget>[
+            CircularProgressIndicator(strokeWidth: 2, color: scheme.primary),
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: scheme.primary,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -98,18 +155,102 @@ class _InstallHubEmptyState extends StatelessWidget {
   }
 }
 
-class _InstallHubList extends StatelessWidget {
+class _InstallHubList extends StatefulWidget {
   const _InstallHubList({
     required this.manifest,
     required this.ref,
     required this.repoFullName,
     this.gitProvider = 'github',
+    this.runningJobs = const <BackgroundJob>[],
   });
 
   final InstallManifest manifest;
   final String ref;
   final String repoFullName;
   final String gitProvider;
+
+  /// Jobs currently running for this repo (T8/C4) — used to auto-scroll to
+  /// the matching row when the Hub is (re-)entered while a build/deploy is
+  /// in flight, and by the global badge's tap handler.
+  final List<BackgroundJob> runningJobs;
+
+  /// The currently-mounted list's state (set/cleared in initState/dispose),
+  /// so the app-bar badge (built by the sibling [InstallHubScreen]) can ask
+  /// the list to scroll without threading a controller through the tree.
+  static _InstallHubListState? _activeState;
+
+  /// Auto-scrolls the mounted Hub list to the row matching [job]'s
+  /// `moduleDir` (T8/C4 — tapping the global badge jumps to the running row).
+  static void scrollToJob(BackgroundJob job) {
+    _activeState?._scrollToModuleDir(job.moduleDir ?? '');
+  }
+
+  @override
+  State<_InstallHubList> createState() => _InstallHubListState();
+}
+
+class _InstallHubListState extends State<_InstallHubList> {
+  final Map<String, GlobalKey> _rowKeysByModuleDir = <String, GlobalKey>{};
+
+  InstallManifest get manifest => widget.manifest;
+  String get ref => widget.ref;
+  String get repoFullName => widget.repoFullName;
+  String get gitProvider => widget.gitProvider;
+
+  @override
+  void initState() {
+    super.initState();
+    _InstallHubList._activeState = this;
+    // T8/C4 — page re-entry auto-scroll: if a job is already running when the
+    // Hub mounts, jump to its row after the first frame lays out.
+    if (widget.runningJobs.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _scrollToModuleDir(widget.runningJobs.first.moduleDir ?? '');
+        }
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(_InstallHubList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _InstallHubList._activeState = this;
+  }
+
+  @override
+  void dispose() {
+    if (identical(_InstallHubList._activeState, this)) {
+      _InstallHubList._activeState = null;
+    }
+    super.dispose();
+  }
+
+  // Rows are keyed uniquely per (moduleDir, flavourKey) since a multi-flavour
+  // target renders several rows sharing one moduleDir; scroll-matching below
+  // falls back to the FIRST row whose moduleDir matches the running job.
+  GlobalKey _scrollAnchorFor(String moduleDir, String? flavourKey) =>
+      _rowKeysByModuleDir.putIfAbsent(
+        '$moduleDir::${flavourKey ?? ''}',
+        () => GlobalKey(),
+      );
+
+  void _scrollToModuleDir(String moduleDir) {
+    GlobalKey? match;
+    for (final entry in _rowKeysByModuleDir.entries) {
+      if (entry.key.startsWith('$moduleDir::')) {
+        match = entry.value;
+        break;
+      }
+    }
+    final rowContext = match?.currentContext;
+    if (rowContext == null) return;
+    Scrollable.ensureVisible(
+      rowContext,
+      duration: const Duration(milliseconds: 300),
+      alignment: 0.3,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -138,35 +279,41 @@ class _InstallHubList extends StatelessWidget {
       final flavourKey =
           target.flavours.isNotEmpty ? target.flavours.first.key : null;
       return <Widget>[
-        _InstallHubRow(
-          name: target.name,
-          description: target.description,
-          leading: InstallHubIcon(
-            repoFullName: repoFullName,
+        KeyedSubtree(
+          key: _scrollAnchorFor(target.moduleDir, flavourKey),
+          child: _InstallHubRow(
             name: target.name,
-            moduleDir: target.moduleDir,
-            flavourKey: flavourKey,
-            iconToken: target.iconToken,
+            description: target.description,
+            leading: InstallHubIcon(
+              repoFullName: repoFullName,
+              name: target.name,
+              moduleDir: target.moduleDir,
+              flavourKey: flavourKey,
+              iconToken: target.iconToken,
+            ),
+            rowKey: _rowKeyFor(target, flavourKey),
+            onTap: () => _openInstall(context, target, flavourKey),
           ),
-          rowKey: _rowKeyFor(target, flavourKey),
-          onTap: () => _openInstall(context, target, flavourKey),
         ),
       ];
     }
     return <Widget>[
       for (final flavour in target.flavours)
-        _InstallHubRow(
-          name: '${target.name} — ${flavour.label}',
-          description: target.description,
-          leading: InstallHubIcon(
-            repoFullName: repoFullName,
+        KeyedSubtree(
+          key: _scrollAnchorFor(target.moduleDir, flavour.key),
+          child: _InstallHubRow(
             name: '${target.name} — ${flavour.label}',
-            moduleDir: target.moduleDir,
-            flavourKey: flavour.key,
-            iconToken: target.iconToken,
+            description: target.description,
+            leading: InstallHubIcon(
+              repoFullName: repoFullName,
+              name: '${target.name} — ${flavour.label}',
+              moduleDir: target.moduleDir,
+              flavourKey: flavour.key,
+              iconToken: target.iconToken,
+            ),
+            rowKey: _rowKeyFor(target, flavour.key),
+            onTap: () => _openInstall(context, target, flavour.key),
           ),
-          rowKey: _rowKeyFor(target, flavour.key),
-          onTap: () => _openInstall(context, target, flavour.key),
         ),
     ];
   }

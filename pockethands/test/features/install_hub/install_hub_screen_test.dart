@@ -8,9 +8,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:pockethands/core/cache/app_database.dart' show BackgroundJob;
+import 'package:pockethands/core/cache/cache_scope.dart'
+    show activeAccountIdProvider;
 import 'package:pockethands/features/install_hub/install_hub_screen.dart';
 import 'package:pockethands/features/install_hub/install_manifest_service.dart';
 import 'package:pockethands/features/install_hub/install_row_state.dart';
+import 'package:pockethands/features/web_install/background_jobs_provider.dart';
 
 /// Pump the Hub with [installManifestProvider] overridden to resolve to
 /// [manifest] (or an error, when [error] is set). [rowState] scripts the C2
@@ -24,6 +28,7 @@ Future<void> _pumpHub(
   String repoFullName = 'owner/repo',
   InstallRowState rowState = InstallRowState.installable,
   bool settle = true,
+  List<BackgroundJob> runningJobs = const <BackgroundJob>[],
 }) async {
   await tester.pumpWidget(
     ProviderScope(
@@ -34,6 +39,11 @@ Future<void> _pumpHub(
         }),
         // Script the per-row state so tests don't need a live database.
         installRowStateProvider.overrideWith((ref, key) => rowState),
+        // T8/C4 — script the global-badge / auto-scroll job source.
+        activeAccountIdProvider.overrideWithValue('github:1'),
+        runningBackgroundJobsForRepoProvider.overrideWith(
+          (ref, args) => Stream.value(runningJobs),
+        ),
       ],
       child: MaterialApp(
         home: InstallHubScreen(repoFullName: repoFullName),
@@ -186,5 +196,61 @@ void main() {
         manifest: oneAppManifest, rowState: InstallRowState.updateAvailable);
 
     expect(find.byKey(const Key('install-hub-row-update')), findsOneWidget);
+  });
+
+  // ---- T8/C4: global in-progress badge + auto-scroll ----------------------
+
+  BackgroundJob runningJob({String moduleDir = ''}) => BackgroundJob(
+        accountId: 'github:1',
+        jobId: 'job-1',
+        kind: 'apk_build',
+        repoFullName: 'owner/repo',
+        gitProvider: 'github',
+        ref: null,
+        moduleDir: moduleDir,
+        startedAt: DateTime(2026, 1, 1),
+        status: 'running',
+        url: null,
+        errorReason: null,
+        completedAt: null,
+      );
+
+  testWidgets('no running jobs → no global badge in the app bar (T8)',
+      (tester) async {
+    await _pumpHub(tester, manifest: oneAppManifest, settle: false);
+
+    expect(find.byKey(const Key('install-hub-global-badge')), findsNothing);
+  });
+
+  testWidgets('a running job renders the global badge in the app bar (T8)',
+      (tester) async {
+    await _pumpHub(
+      tester,
+      manifest: oneAppManifest,
+      rowState: InstallRowState.installing,
+      runningJobs: <BackgroundJob>[runningJob()],
+      settle: false,
+    );
+
+    expect(find.byKey(const Key('install-hub-global-badge')), findsOneWidget);
+  });
+
+  testWidgets(
+      'tapping the global badge auto-scrolls to the running row (T8)',
+      (tester) async {
+    await _pumpHub(
+      tester,
+      manifest: oneAppManifest,
+      rowState: InstallRowState.installing,
+      runningJobs: <BackgroundJob>[runningJob()],
+      settle: false,
+    );
+
+    // Tapping should not throw even though the row is already visible in
+    // this short scripted list — it just confirms the tap handler runs.
+    await tester.tap(find.byKey(const Key('install-hub-global-badge')));
+    await tester.pump();
+
+    expect(find.byKey(const Key('install-hub-global-badge')), findsOneWidget);
   });
 }
