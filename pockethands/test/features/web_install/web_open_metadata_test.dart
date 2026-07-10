@@ -13,7 +13,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pockethands/features/apk_install/apk_detect_service.dart';
+import 'package:pockethands/features/apk_install/detect_cache_store.dart';
 import 'package:pockethands/features/apk_install/install_app_bar_action.dart';
+import 'package:pockethands/features/apk_install/installed_targets_providers.dart';
 import 'package:pockethands/features/web_install/web_detect_service.dart';
 import 'package:pockethands/features/web_install/web_sites_service.dart';
 
@@ -145,6 +147,19 @@ void main() {
           webDetectServiceProvider
               .overrideWithValue(_FakeWebDetect(_webInstallable)),
           webSitesProvider.overrideWith((ref) async => [_liveSite()]),
+          // The real drift-backed provider requires a signed-in account +
+          // live database; not available in this offline widget test. Force
+          // "no on-device row" so `webInstalledUrlProvider` falls through to
+          // the (overridden) server list above, per T-D6 A2 resolution order.
+          liveInstalledTargetProvider(_kAppName)
+              .overrideWith((ref) => Stream.value(null)),
+          // `webDetectProvider` reads through `detectCacheStoreProvider`
+          // (default impl hits real `SharedPreferences`, un-mocked in a bare
+          // widget test → the FutureProvider never resolves and the whole
+          // subtree stays stuck in its loading branch, hiding the Open menu).
+          // Swap in the in-memory fake so the cache path resolves instantly.
+          detectCacheStoreProvider
+              .overrideWithValue(InMemoryDetectCacheStore()),
         ],
         child: const MaterialApp(
           home: Scaffold(appBar: _TestAppBar(), body: SizedBox.shrink()),

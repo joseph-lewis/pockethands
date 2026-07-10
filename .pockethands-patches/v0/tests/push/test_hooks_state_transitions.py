@@ -87,6 +87,8 @@ class _RecordingDispatcher:
         kind: str,
         title: Optional[str] = None,
         body: Optional[str] = None,
+        turn_duration_seconds: Optional[float] = None,
+        **_extra: Any,
     ) -> int:
         self.calls.append(
             {
@@ -95,6 +97,7 @@ class _RecordingDispatcher:
                 'kind': kind,
                 'title': title,
                 'body': body,
+                'turn_duration_seconds': turn_duration_seconds,
             }
         )
         return 1
@@ -265,6 +268,51 @@ def test_dispatcher_unconfigured_no_calls_no_raise():
 
     # Should complete without raising even with watched-state transitions.
     asyncio.run(_drive_state_machine(session, _STATE_SEQUENCE))
+
+
+def test_turn_duration_seconds_measured_from_running_to_terminal():
+    """FOLLOW-UP(T8): a measured ``turn_duration_seconds`` reaches the
+    dispatcher on the terminal transition that follows a ``running`` one.
+
+    Drives ``idle → running`` (stamps the turn-start clock) then
+    ``running → finished`` (pops it and computes elapsed time). Asserts
+    the single dispatcher call for ``finished`` carries a non-negative
+    ``turn_duration_seconds`` float rather than ``None``.
+    """
+    dispatcher = _RecordingDispatcher()
+    hooks_module.set_dispatcher_for_test(dispatcher)
+    session = _FakeSession()
+
+    asyncio.run(
+        _drive_state_machine(
+            session,
+            (('idle', 'running'), ('running', 'finished')),
+        )
+    )
+
+    assert len(dispatcher.calls) == 1
+    duration = dispatcher.calls[0]['turn_duration_seconds']
+    assert duration is not None
+    assert isinstance(duration, float)
+    assert duration >= 0.0
+
+
+def test_turn_duration_seconds_none_when_running_never_observed():
+    """A terminal transition with no preceding observed ``running`` state
+    (e.g. process restart mid-turn) must pass ``turn_duration_seconds=None``
+    rather than a bogus/negative value — the dispatcher's min-duration gate
+    then no-ops, matching pre-wiring behaviour.
+    """
+    dispatcher = _RecordingDispatcher()
+    hooks_module.set_dispatcher_for_test(dispatcher)
+    session = _FakeSession()
+
+    # Only the terminal transition — no prior ``running`` stamp exists for
+    # this conversation_id.
+    asyncio.run(_drive_state_machine(session, (('idle', 'error'),)))
+
+    assert len(dispatcher.calls) == 1
+    assert dispatcher.calls[0]['turn_duration_seconds'] is None
 
 
 def test_dispatcher_failure_does_not_propagate_out_of_hook():

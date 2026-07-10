@@ -79,6 +79,15 @@ class ModelDiscoveryError extends ModelDiscoveryResult {
   final String message;
 }
 
+/// The provider rate-limited the discovery request (HTTP 429). Distinct
+/// from [ModelDiscoveryError] so the UI can show a "try again shortly"
+/// message instead of a generic server-error one (T11: useful 429s).
+/// UI auto-shows manual entry, same as other non-auth failures.
+class ModelDiscoveryRateLimited extends ModelDiscoveryResult {
+  const ModelDiscoveryRateLimited([this.message]);
+  final String? message;
+}
+
 class ModelDiscoveryService {
   ModelDiscoveryService({required Dio dio}) : _dio = dio;
 
@@ -215,6 +224,12 @@ class ModelDiscoveryService {
       );
     }
     if (code < 200 || code >= 300) {
+      if (code == 429) {
+        return const ModelDiscoveryRateLimited(
+          "You're being rate-limited (HTTP 429). Wait a moment and try "
+          'again, or type a model id manually below.',
+        );
+      }
       if (code >= 500) {
         return ModelDiscoveryError(
           'The provider returned a server error (HTTP $code). '

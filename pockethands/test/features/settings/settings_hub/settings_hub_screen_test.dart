@@ -156,6 +156,35 @@ void main() {
         expect(copied, 'https://docs.all-hands.dev/');
         expect(find.text('Docs link copied to clipboard'), findsOneWidget);
       });
+
+      testWidgets('tapping the Licenses row opens the LicensePage',
+          (tester) async {
+        await tester.pumpWidget(
+          const ProviderScope(
+            child: MaterialApp(home: SettingsHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.text('Open-source Licenses'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(
+          find.text('Attribution for OpenHands and bundled Dart packages'),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.text('Open-source Licenses'));
+        // LicensePage does async license-collection work before it can
+        // settle; pump a few frames instead of pumpAndSettle to avoid
+        // hanging on that background Future.
+        await tester.pumpAndSettle(const Duration(seconds: 2));
+
+        expect(find.byType(LicensePage), findsOneWidget);
+        expect(find.text('GoCode'), findsWidgets);
+      });
     });
 
     // T-NV-S3 — the orphaned Active Runs route (QA W3) is wired into the

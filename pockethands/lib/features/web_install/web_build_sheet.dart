@@ -88,8 +88,8 @@ class WebBuildSheet extends ConsumerStatefulWidget {
     return showModalBottomSheet<WebDeployOutcome>(
       context: context,
       isScrollControlled: true,
-      isDismissible: false,
-      enableDrag: false,
+      isDismissible: true,
+      enableDrag: true,
       builder: (_) => WebBuildSheet(
         repo: repo,
         gitProvider: gitProvider,
@@ -123,6 +123,14 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
   Timer? _ticker;
   Duration _elapsed = Duration.zero;
 
+  /// BUGA-2 — if the SSE stream produces zero events (stage change OR
+  /// heartbeat) for this long, the deploy is treated as dead server-side.
+  /// The operator-reported "7800s" hang had zero server progress and no way
+  /// out; this timer + the Cancel button below fix that.
+  static const Duration _stallWindow = Duration(seconds: 120);
+  Timer? _stallTimer;
+  StreamSubscription<WebDeployEvent>? _streamSub;
+
   @override
   void initState() {
     super.initState();
@@ -136,9 +144,11 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
       if (!mounted) return;
       setState(() => _elapsed = _stopwatch.elapsed);
     });
-    if (widget.resumeDeployId != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_run()));
-    }
+    // Kick the deploy on the first frame — for a fresh sheet this calls
+    // `startDeploy`, and when reopening a background job it resumes the
+    // existing `resumeDeployId`. Either way `_run()` arms the SSE stream +
+    // stall timer (BUGA-2) so the sheet is never stuck in `preparing`.
+    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_run()));
   }
 
   @override
@@ -148,6 +158,8 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
     _slugController.dispose();
     _ticker?.cancel();
     _stopwatch.stop();
+    _stallTimer?.cancel();
+    unawaited(_streamSub?.cancel());
     super.dispose();
   }
 
@@ -156,6 +168,24 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
     _ticker = null;
     _stopwatch.stop();
     _elapsed = _stopwatch.elapsed;
+  }
+
+  /// (Re)arms the stall timer — called once when streaming starts and again
+  /// on every SSE event (stage change or heartbeat) received in [_run]'s
+  /// listen loop. If [_stallWindow] elapses with no event, the deploy is
+  /// treated as dead and the sheet flips to the failure card.
+  void _resetStallTimer() {
+    _stallTimer?.cancel();
+    _stallTimer = Timer(_stallWindow, _onStall);
+  }
+
+  void _onStall() {
+    if (!mounted) return;
+    unawaited(_streamSub?.cancel());
+    _streamSub = null;
+    _fail(
+      'The deploy stopped responding — it may have failed on the server.',
+    );
   }
 
   void _onSlugChanged() {
@@ -226,25 +256,42 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
 
     // 2. tail the SSE stages ------------------------------------------------
     WebDeployResult? terminal;
-    try {
-      await for (final ev in buildService.streamDeploy(
-        baseUrl: baseUrl,
-        deployId: deployId,
-      )) {
-        if (ev.isHeartbeat) continue;
+    var stalled = false;
+    _resetStallTimer();
+    final completer = Completer<void>();
+    _streamSub = buildService
+        .streamDeploy(baseUrl: baseUrl, deployId: deployId)
+        .listen(
+      (ev) {
+        _resetStallTimer();
+        if (ev.isHeartbeat) return;
         if (ev.isTerminal) {
           terminal = WebDeployResult.fromJson(ev.data);
-          break;
+          if (!completer.isCompleted) completer.complete();
+          return;
         }
         _onStage(ev.stage);
-      }
-    } catch (e) {
-      terminal = await _safeResult(buildService, baseUrl, deployId);
-      if (terminal == null) return _fail('Lost the deploy connection.');
-    }
-    terminal ??= await _safeResult(buildService, baseUrl, deployId);
-    if (terminal == null) return _fail('The deploy ended unexpectedly.');
-    if (terminal.isError) return _failResult(terminal);
+      },
+      onError: (_) {
+        if (!completer.isCompleted) completer.complete();
+      },
+      onDone: () {
+        if (!completer.isCompleted) completer.complete();
+      },
+    );
+    await completer.future;
+    _stallTimer?.cancel();
+    unawaited(_streamSub?.cancel());
+    _streamSub = null;
+    // _onStall() already flipped the phase to failure — don't stomp it.
+    stalled = _phase == _Phase.failure;
+    if (stalled) return;
+
+    // `terminal` is captured by the stream closure above, so Dart can't
+    // type-promote it after a null check — copy into a fresh local first.
+    final result = terminal ?? await _safeResult(buildService, baseUrl, deployId);
+    if (result == null) return _fail('The deploy ended unexpectedly.');
+    if (result.isError) return _failResult(result);
 
     // 3. done — the site is live -------------------------------------------
     if (!mounted) return;
@@ -253,12 +300,12 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
       _completedStages.addAll(WebDeployStage.ordered);
       _currentStage = null;
       _phase = _Phase.success;
-      _result = terminal;
+      _result = result;
     });
     debugPrint(
-      '[web-install] ready repo=${widget.repo} slug=${terminal.slug} '
-      'url=${terminal.url} wall=${_elapsed.inMilliseconds}ms '
-      'serverStages=${terminal.timingsMs}',
+      '[web-install] ready repo=${widget.repo} slug=${result.slug} '
+      'url=${result.url} wall=${_elapsed.inMilliseconds}ms '
+      'serverStages=${result.timingsMs}',
     );
   }
 
@@ -319,45 +366,67 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
     return '${s.toStringAsFixed(1)}s';
   }
 
+  /// While a deploy is in flight ([_deployId] is set and we're still
+  /// preparing/building) a pop attempt (drag-dismiss or barrier-tap, since
+  /// the sheet is now dismissible per BUGA-1) must NOT just discard the job
+  /// server-side — it should behave exactly like "Run in background".
+  bool get _inFlight =>
+      _deployId != null &&
+      (_phase == _Phase.preparing || _phase == _Phase.building);
+
+  /// The route allows the pop unconditionally (matches `isDismissible: true,
+  /// enableDrag: true` above); by the time [onPopInvokedWithResult] fires the
+  /// pop has already happened, so we just register the background job (if a
+  /// deploy was in flight) without attempting a second `Navigator.pop`.
+  Future<void> _handlePopInvoked(bool didPop, WebDeployOutcome? result) async {
+    if (!didPop || !_inFlight) return;
+    await _registerBackgroundJobOnly();
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    _title,
-                    style: text.titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w700),
+    return PopScope<WebDeployOutcome>(
+      canPop: true,
+      onPopInvokedWithResult: _handlePopInvoked,
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _title,
+                      style: text.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
                   ),
-                ),
-                Text(
-                  _elapsedLabel,
-                  key: const ValueKey('web-build-timer'),
-                  style: text.titleMedium?.copyWith(
-                    color: scheme.primary,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                  Text(
+                    _elapsedLabel,
+                    key: const ValueKey('web-build-timer'),
+                    style: text.titleMedium?.copyWith(
+                      color: scheme.primary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              widget.repo,
-              style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-              overflow: TextOverflow.ellipsis,
-            ),
-            const SizedBox(height: 16),
-            _body(scheme, text),
-          ],
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                widget.repo,
+                style:
+                    text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 16),
+              _body(scheme, text),
+            ],
+          ),
         ),
       ),
     );
@@ -418,41 +487,74 @@ class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
         if (_deployId != null)
           Padding(
             padding: const EdgeInsets.only(top: 12),
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                key: const ValueKey('web-run-in-background-button'),
-                icon: const Icon(Icons.cloud_sync_outlined, size: 18),
-                label: const Text('Run in background'),
-                onPressed: _runInBackground,
-              ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  key: const ValueKey('web-cancel-button'),
+                  onPressed: _cancel,
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: 8),
+                TextButton.icon(
+                  key: const ValueKey('web-run-in-background-button'),
+                  icon: const Icon(Icons.cloud_sync_outlined, size: 18),
+                  label: const Text('Run in background'),
+                  onPressed: _runInBackground,
+                ),
+              ],
             ),
           ),
       ],
     );
   }
 
+  /// BUGA-2 — stop listening and close immediately with a cancelled outcome.
+  /// The server job may keep running; that's acceptable — we do NOT block the
+  /// close on a server ack (the whole point is to give the user a way out of
+  /// a wedged sheet).
+  void _cancel() {
+    _stallTimer?.cancel();
+    unawaited(_streamSub?.cancel());
+    _streamSub = null;
+    _stopTimer();
+    if (!mounted) return;
+    _close(WebDeployOutcome(
+      success: false,
+      message: 'Cancelled',
+      elapsed: _elapsed,
+    ));
+  }
+
   Future<void> _runInBackground() async {
-    final deployId = _deployId;
-    if (deployId == null) return;
-    final accountId = ref.read(activeAccountIdProvider);
-    if (accountId != null) {
-      await registerBackgroundJob(
-        ref,
-        accountId,
-        deployId,
-        'web_deploy',
-        widget.repo,
-        widget.gitProvider,
-        gitRef: widget.ref,
-        moduleDir: widget.moduleDir,
-      );
-    }
+    await _registerBackgroundJobOnly();
     if (!mounted) return;
     _close(const WebDeployOutcome(
       success: false,
       message: 'Running in background',
     ));
+  }
+
+  /// Persists the background-job row for the in-flight deploy without
+  /// touching navigation. Used both by the explicit "Run in background"
+  /// button (which then also closes the sheet itself) and by the
+  /// drag/barrier-dismiss [PopScope] handler (where the pop has already
+  /// happened by the time we get called).
+  Future<void> _registerBackgroundJobOnly() async {
+    final deployId = _deployId;
+    if (deployId == null) return;
+    final accountId = ref.read(activeAccountIdProvider);
+    if (accountId == null) return;
+    await registerBackgroundJob(
+      ref,
+      accountId,
+      deployId,
+      'web_deploy',
+      widget.repo,
+      widget.gitProvider,
+      gitRef: widget.ref,
+      moduleDir: widget.moduleDir,
+    );
   }
 
   Widget _stageIcon(String stage, ColorScheme scheme) {

@@ -312,10 +312,27 @@ class _ChatsAndSyncedIdeChats extends ConsumerWidget {
     final now = ref.watch(projectDetailNowProvider).call();
     final baseUrl = ref.watch(serverConfigProvider).baseUrl;
 
+    // D2.3 — when there are no app conversations for this project, we only
+    // want to show the "No chats yet" empty state once we also know the
+    // synced IDE chats section is empty (otherwise a project with ONLY
+    // synced IDE chats would show a misleading "No chats yet" message right
+    // above its synced chats list). Loading/error states are treated as
+    // "empty" so the placeholder still renders rather than staying blank.
+    final syncedChatsAsync = repoKey == null
+        ? const AsyncValue<List<IdeChatSummary>>.data(<IdeChatSummary>[])
+        : ref.watch(
+            projectSyncedIdeChatsProvider(
+              (baseUrl: baseUrl, repoKey: repoKey!),
+            ),
+          );
+    final syncedChatsEmpty = syncedChatsAsync.maybeWhen(
+      data: (chats) => chats.isEmpty,
+      orElse: () => true,
+    );
+
     // Build the app conversations list.
-    final appChatsList = items.isEmpty
-        ? const SizedBox.shrink()
-        : ListView.separated(
+    final appChatsList = items.isNotEmpty
+        ? ListView.separated(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             itemBuilder: (context, i) {
@@ -340,7 +357,8 @@ class _ChatsAndSyncedIdeChats extends ConsumerWidget {
             },
             separatorBuilder: (_, _) => const Divider(height: 1),
             itemCount: items.length,
-          );
+          )
+        : const SizedBox.shrink();
 
     // Build synced IDE chats section if repo_key is available.
     final syncedChatsSection = repoKey == null
@@ -349,6 +367,14 @@ class _ChatsAndSyncedIdeChats extends ConsumerWidget {
             baseUrl: baseUrl,
             repoKey: repoKey!,
           );
+
+    // D2.3 — only fall back to the "No chats yet" empty state once we know
+    // BOTH the app conversations list and the synced IDE chats list are
+    // empty; otherwise a project with only synced IDE chats would render a
+    // misleading empty-state message above its (non-empty) synced section.
+    if (items.isEmpty && syncedChatsEmpty) {
+      return const _ChatsEmpty();
+    }
 
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),

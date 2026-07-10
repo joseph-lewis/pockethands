@@ -89,11 +89,29 @@ _pr_opener: PullRequestOpener = unconfigured_pr_opener
 _repo_creator: RepoCreator = unconfigured_repo_creator
 
 
+def _default_git_runner_factory(work_dir: str) -> object:
+    """Default factory: local-subprocess ``make_git_runner``. Resolved LAZILY
+    from this module's namespace so a test monkeypatch on
+    ``git_ops.make_git_runner`` still reaches the endpoints."""
+    return make_git_runner(work_dir)
+
+#: (work_dir) -> GitRunner. Defaults to local-subprocess ``make_git_runner``
+#: (unit tests + any host where work_dir is directly visible). The live WSL
+#: deploy injects a DOCKER-EXEC factory (git runs inside the per-user sandbox
+#: container at ``/workspace``) via configure_git_ops(git_runner_factory=...).
+_git_runner_factory: Callable[[str], object] = _default_git_runner_factory
+
+#: When True, ``_resolve_work_dir`` skips the host-side ``Path.is_dir`` check —
+#: set by the docker-exec deploy where ``work_dir`` is an in-container path.
+_work_dir_is_in_sandbox: bool = False
+
 def configure_git_ops(
     *,
     work_dir_resolver: WorkDirResolver,
     pr_opener: Optional[PullRequestOpener] = None,
     repo_creator: Optional[RepoCreator] = None,
+    git_runner_factory: Optional[Callable[[str], object]] = None,
+    work_dir_is_in_sandbox: bool = False,
 ) -> None:
     """Install the process-wide work-dir resolver (and optional PR opener /
     repo creator).
@@ -106,11 +124,15 @@ def configure_git_ops(
     OAuth token, server-side). Tests inject fakes via the same call.
     """
     global _work_dir_resolver, _pr_opener, _repo_creator
+    global _git_runner_factory, _work_dir_is_in_sandbox
     _work_dir_resolver = work_dir_resolver
     if pr_opener is not None:
         _pr_opener = pr_opener
     if repo_creator is not None:
         _repo_creator = repo_creator
+    if git_runner_factory is not None:
+        _git_runner_factory = git_runner_factory
+    _work_dir_is_in_sandbox = work_dir_is_in_sandbox
 
 
 def _resolve_work_dir(user_id: str, conversation_id: str) -> str:
@@ -128,7 +150,7 @@ def _resolve_work_dir(user_id: str, conversation_id: str) -> str:
         raise HTTPException(
             404, {'reason': 'no_sandbox', 'detail': f'no sandbox for conversation_id={cid!r}'}
         )
-    if not work_dir or not Path(work_dir).is_dir():
+    if not work_dir or (not _work_dir_is_in_sandbox and not Path(work_dir).is_dir()):
         raise HTTPException(
             404, {'reason': 'no_sandbox', 'detail': f'no sandbox for conversation_id={cid!r}'}
         )
@@ -212,7 +234,7 @@ async def git_local_init(request: Request, body: LocalInitBody):
     user_id = await _require_user_id(request)
     work_dir = _resolve_work_dir(user_id, body.conversation_id)
     try:
-        return do_local_init(make_git_runner(work_dir))
+        return do_local_init(_git_runner_factory(work_dir))
     except GitOpError as exc:
         return _error_response(exc)
 
@@ -232,7 +254,7 @@ async def git_local_status(
     user_id = await _require_user_id(request)
     work_dir = _resolve_work_dir(user_id, conversation_id)
     try:
-        return do_local_status(make_git_runner(work_dir))
+        return do_local_status(_git_runner_factory(work_dir))
     except GitOpError as exc:
         return _error_response(exc)
 
@@ -256,7 +278,7 @@ async def git_create_remote(request: Request, body: CreateRemoteBody):
     work_dir = _resolve_work_dir(user_id, body.conversation_id)
     try:
         return do_create_remote(
-            make_git_runner(work_dir),
+            _git_runner_factory(work_dir),
             body.name,
             body.provider,
             create_repo=_repo_creator,
@@ -272,7 +294,7 @@ async def git_pull(request: Request, body: PullBody):
     user_id = await _require_user_id(request)
     work_dir = _resolve_work_dir(user_id, body.conversation_id)
     try:
-        return do_pull(make_git_runner(work_dir))
+        return do_pull(_git_runner_factory(work_dir))
     except GitOpError as exc:
         return _error_response(exc)
 
@@ -283,7 +305,7 @@ async def git_push(request: Request, body: PushBody):
     user_id = await _require_user_id(request)
     work_dir = _resolve_work_dir(user_id, body.conversation_id)
     try:
-        return do_push(make_git_runner(work_dir), body.branch)
+        return do_push(_git_runner_factory(work_dir), body.branch)
     except GitOpError as exc:
         return _error_response(exc)
 
@@ -299,7 +321,7 @@ async def git_diff(
     user_id = await _require_user_id(request)
     work_dir = _resolve_work_dir(user_id, conversation_id)
     try:
-        return do_diff(make_git_runner(work_dir), source_branch, target_branch)
+        return do_diff(_git_runner_factory(work_dir), source_branch, target_branch)
     except GitOpError as exc:
         return _error_response(exc)
 
@@ -310,7 +332,7 @@ async def git_merge(request: Request, body: MergeBody):
     user_id = await _require_user_id(request)
     work_dir = _resolve_work_dir(user_id, body.conversation_id)
     try:
-        return do_merge(make_git_runner(work_dir), body.source_branch, body.target_branch)
+        return do_merge(_git_runner_factory(work_dir), body.source_branch, body.target_branch)
     except GitOpError as exc:
         return _error_response(exc)
 
@@ -322,7 +344,7 @@ async def git_pull_request(request: Request, body: PullRequestBody):
     work_dir = _resolve_work_dir(user_id, body.conversation_id)
     try:
         return do_pull_request(
-            make_git_runner(work_dir),
+            _git_runner_factory(work_dir),
             body.source_branch,
             body.target_branch,
             title=body.title,
@@ -343,7 +365,7 @@ async def git_branches_search(
     user_id = await _require_user_id(request)
     work_dir = _resolve_work_dir(user_id, conversation_id)
     try:
-        return do_branches_search(make_git_runner(work_dir), query)
+        return do_branches_search(_git_runner_factory(work_dir), query)
     except GitOpError as exc:
         return _error_response(exc)
 

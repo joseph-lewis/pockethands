@@ -143,6 +143,15 @@ class SandboxWarmupController extends StateNotifier<SandboxWarmupState> {
   bool _abandoned = false;
   bool _started = false;
 
+  /// The pending retry-backoff timer (set in [_handleFailure] between a
+  /// transient failure and the next [_attempt]). Held as a field so
+  /// [dispose] can cancel it — otherwise the delayed retry outlives the
+  /// widget tree and trips flutter_test's "A Timer is still pending even
+  /// after the widget tree was disposed" invariant (seen in
+  /// `project_detail_screen_test.dart`'s FAB-path test, where the fake
+  /// adapter's empty stream closes → transient retry → 2s timer leaks).
+  Timer? _retryTimer;
+
   /// Timing span for the whole warmup (POST → READY/failed). Opened in
   /// [warmUp], closed on the first terminal transition. Null until warmup
   /// starts (and after it ends) so we never double-close.
@@ -294,9 +303,17 @@ class SandboxWarmupController extends StateNotifier<SandboxWarmupState> {
       latestMessage: 'Still warming up — retrying…',
     );
     final delay = _backoff[(attempt - 1).clamp(0, _backoff.length - 1)];
-    await Future<void>.delayed(delay);
-    if (_abandoned) return;
-    await _attempt(request, attempt: attempt + 1);
+    // Use a cancelable Timer (not `await Future.delayed`) so [dispose] can
+    // cancel the pending retry. A bare `Future.delayed` cannot be cancelled,
+    // so if the screen tears down during the backoff window the delayed
+    // retry survives the widget tree and trips flutter_test's
+    // "!timersPending" invariant.
+    _retryTimer?.cancel();
+    _retryTimer = Timer(delay, () {
+      _retryTimer = null;
+      if (_abandoned) return;
+      unawaited(_attempt(request, attempt: attempt + 1));
+    });
   }
 
   /// Manual retry after a terminal failure (the warming pill's "Retry").
@@ -332,6 +349,8 @@ class SandboxWarmupController extends StateNotifier<SandboxWarmupState> {
       _warmupSpan!.stop(phase: 'disposed');
       _warmupSpan = null;
     }
+    _retryTimer?.cancel();
+    _retryTimer = null;
     _cancelCurrent?.call();
     unawaited(_sub?.cancel());
     super.dispose();

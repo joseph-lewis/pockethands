@@ -274,7 +274,7 @@ void main() {
       // Send disabled with nothing staged.
       final sendBtnFinder =
           find.byKey(const ValueKey('composer-send-button'));
-      expect(tester.widget<IconButton>(sendBtnFinder).onPressed, isNull);
+      expect(tester.widget<InkResponse>(sendBtnFinder).onTap, isNull);
 
       // Open + → tap clipboard row.
       await tester.tap(find.byKey(const ValueKey('composer-attach-button')));
@@ -290,7 +290,7 @@ void main() {
       expect(find.byKey(const ValueKey('composer-attachment-0')),
           findsOneWidget);
       // Send is now enabled (attachment-only is a valid send).
-      expect(tester.widget<IconButton>(sendBtnFinder).onPressed, isNotNull);
+      expect(tester.widget<InkResponse>(sendBtnFinder).onTap, isNotNull);
     });
 
     testWidgets(
@@ -330,9 +330,9 @@ void main() {
         findsOneWidget,
       );
       // Send remains disabled.
-      final sendBtn = tester.widget<IconButton>(
+      final sendBtn = tester.widget<InkResponse>(
           find.byKey(const ValueKey('composer-send-button')));
-      expect(sendBtn.onPressed, isNull);
+      expect(sendBtn.onTap, isNull);
     });
 
     testWidgets(

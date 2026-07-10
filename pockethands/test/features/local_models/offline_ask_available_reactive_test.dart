@@ -54,7 +54,7 @@ void main() {
     expect(await container.read(offlineAskAvailableProvider.future), isFalse);
 
     // Listen so the stream stays subscribed and re-emits on the next change.
-    final sub = container.listen(offlineAskAvailableProvider, (_, __) {});
+    final sub = container.listen(offlineAskAvailableProvider, (_, _) {});
     addTearDown(sub.close);
 
     // Download completes → a row appears.
@@ -70,7 +70,7 @@ void main() {
     await db.localModelsDao.upsert(row('mdl'));
     expect(await container.read(offlineAskAvailableProvider.future), isTrue);
 
-    final sub = container.listen(offlineAskAvailableProvider, (_, __) {});
+    final sub = container.listen(offlineAskAvailableProvider, (_, _) {});
     addTearDown(sub.close);
 
     await db.localModelsDao.remove('mdl');

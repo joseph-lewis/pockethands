@@ -44,18 +44,25 @@ Wire-up sketch::
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import threading
 import time
+from datetime import datetime, time as dt_time, timezone
 from typing import Any, Awaitable, Callable, Iterable, Mapping, Optional
+
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:  # pragma: no cover - Python <3.9 has no stdlib zoneinfo
+    ZoneInfo = None  # type: ignore[assignment,misc]
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from .config import PushConfig
 from .fcm_client import FCMClient, FCMSendError
-from .models import DeviceToken
+from .models import DeviceToken, NotifySettings
 
 
 logger = logging.getLogger(__name__)
@@ -197,6 +204,57 @@ def _is_push_worthy(kind: str) -> bool:
     :meth:`PushDispatcher.send_for_event`, which checks this before any fan-out.
     """
     return kind in PUSH_WORTHY_KINDS
+
+# Critical / error-class kinds that BYPASS quiet hours (BUGB-1). A blocked push,
+# a crashed loop, a halted loop, or an explicit awaiting-input prompt is always
+# worth surfacing even inside the user's quiet window — silencing these would
+# hide the exact moments the user needs to act. Every OTHER push-worthy kind
+# (routine completions, waiting-stall) is "non-critical" and IS suppressed
+# during quiet hours. Kept next to ``PUSH_WORTHY_KINDS`` so the taxonomy stays
+# single-sourced.
+CRITICAL_KINDS: frozenset[str] = frozenset(
+    {
+        "error",
+        "awaiting_input",
+        "ralph_halted",
+        "loop_halted",
+        "git_conflict",
+    }
+)
+
+def _is_critical(kind: str) -> bool:
+    """Return True iff ``kind`` must bypass quiet hours (BUGB-1)."""
+    return kind in CRITICAL_KINDS
+
+def _in_quiet_window(now_local: dt_time, start: dt_time, end: dt_time) -> bool:
+    """Return True iff wall-clock ``now_local`` falls inside [start, end).
+
+    Handles windows that cross midnight (e.g. 22:00→07:00): when ``start`` is
+    later than ``end`` the window wraps, so "inside" means ``>= start`` OR
+    ``< end``. A degenerate ``start == end`` window is treated as empty (never
+    inside) — quiet hours must span a real interval to suppress anything.
+    """
+    if start == end:
+        return False
+    if start < end:
+        return start <= now_local < end
+    # Crosses midnight.
+    return now_local >= start or now_local < end
+
+def _parse_hhmm(raw: Any) -> Optional[dt_time]:
+    """Parse an ``"HH:MM"`` 24-hour string into a ``time`` (None if malformed)."""
+    if not isinstance(raw, str):
+        return None
+    parts = raw.split(":")
+    if len(parts) != 2:
+        return None
+    try:
+        hh, mm = int(parts[0]), int(parts[1])
+    except ValueError:
+        return None
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        return None
+    return dt_time(hour=hh, minute=mm)
 
 # Topic naming convention shared with the client subscription code
 # (``FirebasePushNotificationService.subscribeToConversation``).
@@ -784,6 +842,7 @@ class PushDispatcher:
         dedup_window_s: Optional[float] = None,
         source_preference: Iterable[str] = DEFAULT_SOURCE_PREFERENCE,
         monotonic: Optional[Callable[[], float]] = None,
+        now: Optional[Callable[[], datetime]] = None,
     ) -> None:
         if max_attempts < 1:
             raise ValueError("max_attempts must be >= 1")
@@ -819,6 +878,9 @@ class PushDispatcher:
         # are suppressed (the user sees it live). Keys are GC'd on expiry.
         self._presence: dict[str, _ForegroundPresence] = {}
         self._presence_ttl_s = _env_presence_ttl_s()
+        # Quiet-hours clock (BUGB-1). Tests inject a fixed callable; production
+        # uses real wall-clock UTC (converted to the user's tz at check time).
+        self._now = now or (lambda: datetime.now(timezone.utc))
 
     @property
     def fcm_enabled(self) -> bool:
@@ -833,6 +895,7 @@ class PushDispatcher:
         title: Optional[str] = None,
         body: Optional[str] = None,
         data_extra: Optional[Mapping[str, str]] = None,
+        turn_duration_seconds: Optional[float] = None,
     ) -> int:
         """Single shared gate for BOTH /notify/send and /ralph/notify (T-S6 / INV-4).
 
@@ -948,6 +1011,66 @@ class PushDispatcher:
             )
             return 0
 
+        # Quiet hours (BUGB-1 / PRD §7): non-critical kinds are suppressed while
+        # the user's configured quiet window is active. Critical/error-class
+        # kinds (CRITICAL_KINDS) always bypass this — see its docstring. A
+        # missing/malformed settings row fails OPEN (dispatch normally); the
+        # helper below never raises.
+        if not _is_critical(kind):
+            try:
+                should_suppress_quiet = await self._quiet_hours_should_suppress(
+                    user_id=user_id
+                )
+            except Exception:
+                logger.exception(
+                    "push: quiet-hours lookup failed (fail-open: allowing push) "
+                    "kind=%s user=%s",
+                    kind,
+                    user_id,
+                )
+                should_suppress_quiet = False
+            if should_suppress_quiet:
+                logger.info(
+                    "push suppressed: quiet hours (kind=%s user=%s)",
+                    kind,
+                    user_id,
+                )
+                return 0
+
+        # Minimum-duration gate (T8 / PRD §7): non-critical kinds whose turn ran
+        # for LESS than the user's configured ``min_duration_seconds`` are
+        # suppressed — this is the "don't buzz me for a 2-second turn" toggle.
+        # Critical/error-class kinds (CRITICAL_KINDS) always bypass it (same
+        # bypass contract as quiet hours). The check only fires when the caller
+        # actually supplied a measured ``turn_duration_seconds`` — callers that
+        # don't measure elapsed time (topic-only / legacy paths) pass ``None``
+        # and behave exactly as before (no regression). A missing/malformed
+        # settings row or a ``min_duration_seconds`` of 0 (the default) fails
+        # OPEN (dispatch normally); the helper below never raises.
+        if not _is_critical(kind) and turn_duration_seconds is not None:
+            try:
+                should_suppress_dur = await self._min_duration_should_suppress(
+                    user_id=user_id,
+                    turn_duration_seconds=turn_duration_seconds,
+                )
+            except Exception:
+                logger.exception(
+                    "push: min-duration lookup failed (fail-open: allowing push) "
+                    "kind=%s user=%s",
+                    kind,
+                    user_id,
+                )
+                should_suppress_dur = False
+            if should_suppress_dur:
+                logger.info(
+                    "push suppressed: below min_duration_seconds "
+                    "(kind=%s user=%s turn_duration=%.3fs)",
+                    kind,
+                    user_id,
+                    turn_duration_seconds,
+                )
+                return 0
+
         successes = 0
 
         topic_message = build_payload(
@@ -985,6 +1108,7 @@ class PushDispatcher:
         title: Optional[str] = None,
         body: Optional[str] = None,
         data_extra: Optional[Mapping[str, str]] = None,
+        turn_duration_seconds: Optional[float] = None,
     ) -> int:
         """Fan out one push event to a user's topic + every registered device.
 
@@ -1011,6 +1135,7 @@ class PushDispatcher:
             title=title,
             body=body,
             data_extra=data_extra,
+            turn_duration_seconds=turn_duration_seconds,
         )
 
     def _dedup_should_suppress(
@@ -1160,6 +1285,97 @@ class PushDispatcher:
             return list(rows)
 
         return await asyncio.to_thread(_query)
+
+    async def _quiet_hours_should_suppress(self, *, user_id: str) -> bool:
+        """Return True iff ``user_id``'s quiet-hours window is active right now (BUGB-1).
+
+        Reads the GLOBAL ``notify_settings`` row (repo overrides don't carry
+        quiet_hours in the §3.4 schema — it's a global-only field) and checks
+        the ``quiet_hours`` block: ``{enabled, start "HH:MM", end "HH:MM", tz}``.
+        Fails OPEN (returns False ⇒ dispatch proceeds) whenever:
+        - no session_factory is wired (tests / topic-only dispatchers),
+        - no row exists for the user,
+        - the block is disabled, missing, or malformed (bad HH:MM, unknown tz),
+        so a corrupt/absent settings row can never silently swallow real pushes.
+        """
+        if self._session_factory is None:
+            return False
+        session_factory = self._session_factory
+
+        def _query() -> Optional[str]:
+            with session_factory() as session:
+                row = session.get(NotifySettings, user_id)
+                return row.settings_json if row is not None else None
+
+        raw = await asyncio.to_thread(_query)
+        if not raw:
+            return False
+        try:
+            blob = json.loads(raw)
+        except (TypeError, ValueError):
+            return False
+        if not isinstance(blob, dict):
+            return False
+        quiet = blob.get("quiet_hours")
+        if not isinstance(quiet, dict):
+            return False
+        if quiet.get("enabled") is not True:
+            return False
+        start = _parse_hhmm(quiet.get("start"))
+        end = _parse_hhmm(quiet.get("end"))
+        if start is None or end is None:
+            return False
+        tz_name = quiet.get("tz")
+        tzinfo = None
+        if isinstance(tz_name, str) and tz_name and ZoneInfo is not None:
+            try:
+                tzinfo = ZoneInfo(tz_name)
+            except Exception:
+                tzinfo = None
+        now_utc = self._now()
+        now_local = now_utc.astimezone(tzinfo) if tzinfo is not None else now_utc
+        return _in_quiet_window(now_local.time(), start, end)
+
+    async def _min_duration_should_suppress(
+        self, *, user_id: str, turn_duration_seconds: float
+    ) -> bool:
+        """Return True iff this turn ran SHORTER than the user's minimum (T8).
+
+        Reads the GLOBAL ``notify_settings`` row and its ``min_duration_seconds``
+        field (int seconds, default 0). Suppression fires only when the setting
+        is a positive number AND the measured ``turn_duration_seconds`` is
+        strictly below it — a turn that meets or exceeds the threshold is
+        delivered. Fails OPEN (returns False ⇒ dispatch proceeds) whenever:
+        - no session_factory is wired (tests / topic-only dispatchers),
+        - no row exists for the user,
+        - the field is missing, 0/negative, or malformed (non-numeric),
+        so a corrupt/absent settings row can never silently swallow real pushes.
+        """
+        if self._session_factory is None:
+            return False
+        session_factory = self._session_factory
+
+        def _query() -> Optional[str]:
+            with session_factory() as session:
+                row = session.get(NotifySettings, user_id)
+                return row.settings_json if row is not None else None
+
+        raw = await asyncio.to_thread(_query)
+        if not raw:
+            return False
+        try:
+            blob = json.loads(raw)
+        except (TypeError, ValueError):
+            return False
+        if not isinstance(blob, dict):
+            return False
+        raw_min = blob.get("min_duration_seconds")
+        if isinstance(raw_min, bool) or not isinstance(raw_min, (int, float)):
+            return False
+        min_duration = float(raw_min)
+        if min_duration <= 0:
+            return False
+        return turn_duration_seconds < min_duration
 
     def _delay_for(self, retry_index: int) -> float:
         """Look up the sleep duration before the (retry_index+1)-th retry.

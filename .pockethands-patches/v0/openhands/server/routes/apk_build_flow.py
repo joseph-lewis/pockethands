@@ -97,6 +97,16 @@ def make_command_runner(*, timeout_sec: int = 1800) -> CommandRunner:
     """
 
     def _run(argv: Sequence[str], cwd: Optional[str] = None) -> CommandResult:
+        # A bad/expired token or an interactive git prompt (username/password,
+        # host-key confirmation) has no tty to answer on a server, so git would
+        # otherwise BLOCK indefinitely even though we pass a `timeout_sec` to
+        # subprocess.run — some prompts read from a pty-less stdin that never
+        # raises TimeoutExpired cleanly on all platforms. Force git to fail fast
+        # instead of prompting (`GIT_TERMINAL_PROMPT=0`), and explicitly close
+        # stdin so nothing can wait on input. This is additive to every
+        # subprocess this runner launches (docker build too — harmless there).
+        env = dict(os.environ)
+        env['GIT_TERMINAL_PROMPT'] = '0'
         try:
             proc = subprocess.run(  # noqa: S603 — fixed argv, no shell, trusted tools
                 list(argv),
@@ -105,6 +115,8 @@ def make_command_runner(*, timeout_sec: int = 1800) -> CommandRunner:
                 text=True,
                 check=False,
                 timeout=timeout_sec,
+                env=env,
+                stdin=subprocess.DEVNULL,
             )
         except subprocess.TimeoutExpired as exc:
             return CommandResult(code=124, stdout='', stderr=f'timeout: {exc}')
@@ -197,6 +209,12 @@ class BuildJob:
     ref: Optional[str] = None
     fcm_token: Optional[str] = None
     repo_id: Optional[str] = None
+    #: Flavour/product-flavour key (e.g. "staging"), or None for a single-flavour
+    #: repo (PRD S3). Drives `--flavor`/`assemble<Flavour>Release` + the apk
+    #: locator's flavour-specific output path.
+    flavour: Optional[str] = None
+    #: Optional Dart entrypoint override (flutter `-t lib/main_<f>.dart`).
+    entrypoint: Optional[str] = None
     status: str = BuildStatus.QUEUED
     # Result fields (populated on success).
     kind: Optional[str] = None
@@ -223,6 +241,7 @@ class BuildJob:
             'repo': self.repo,
             'gitProvider': self.git_provider,
             'ref': self.ref,
+            'flavour': self.flavour,
             'timingsMs': dict(self.timings_ms),
             'timings': dict(self.timings_ms),
         }
@@ -690,13 +709,15 @@ def _log_tail(text: str, *, lines: int = 60) -> str:
 # --------------------------------------------------------------------------
 
 #: Locate the produced release apk. Default greps the checkout; injected in tests.
-ApkLocator = Callable[[Path, str, str], Optional[Path]]
+ApkLocator = Callable[[Path, str, str, Optional[str]], Optional[Path]]
 
 #: Probe an apk's badging (packageId / versionName / versionCode). Injected.
 BadgingProbe = Callable[[Path], dict[str, Any]]
 
 
-def default_apk_locator(checkout: Path, kind: str, module_dir: str) -> Optional[Path]:
+def default_apk_locator(
+    checkout: Path, kind: str, module_dir: str, flavour: Optional[str] = None,
+) -> Optional[Path]:
     """Find the release APK a build produced (the conventional output paths).
 
     Native Gradle repos whose ``release`` build type declares no
@@ -708,9 +729,23 @@ def default_apk_locator(checkout: Path, kind: str, module_dir: str) -> Optional[
     place with the GoCode installer keystore, yielding a valid installable APK.
     Signed paths are preferred over unsigned when both exist.
     (Found by the APK real-E2E native-path build of android/sunflower, T-E3.)
+
+    When ``flavour`` is set (PRD S3), a flutter build emits
+    ``app-<flavour>-release.apk`` under the same flutter-apk dir, and a Gradle
+    productFlavor build emits under ``app/build/outputs/apk/<flavour>/release/``.
+    Flavour-specific candidates are checked FIRST (a flavoured build's default
+    unflavoured path may not exist at all, or may be stale from a prior build).
     """
     base = checkout / module_dir if module_dir else checkout
-    candidates = [
+    candidates: list[Path] = []
+    if flavour:
+        candidates += [
+            base / f'build/app/outputs/flutter-apk/app-{flavour}-release.apk',
+            base / f'app/build/outputs/apk/{flavour}/release/app-{flavour}-release.apk',
+            base / f'app/build/outputs/apk/{flavour}/release/app-{flavour}-release-unsigned.apk',
+            base / f'build/outputs/apk/{flavour}/release/app-{flavour}-release.apk',
+        ]
+    candidates += [
         base / 'build/app/outputs/flutter-apk/app-release.apk',  # flutter
         base / 'app/build/outputs/apk/release/app-release.apk',  # gradle app/
         base / 'build/outputs/apk/release/app-release.apk',
@@ -750,8 +785,10 @@ class BuildDeps:
     run: CommandRunner
     #: clone(repo, provider, ref, dest) → CommandResult. Carries the user's token.
     clone: Callable[[str, str, Optional[str], Path], CommandResult]
-    #: build(kind, checkout, module_dir) → CommandResult (runs the builder container).
-    build: Callable[[str, Path, str], CommandResult]
+    #: build(kind, checkout, module_dir, flavour, entrypoint) → CommandResult
+    #: (runs the builder container; flavour/entrypoint drive `--flavor`/`-t` or
+    #: `assemble<Flavour>Release` per PRD S3, both None for single-flavour).
+    build: Callable[[str, Path, str, Optional[str], Optional[str]], CommandResult]
     #: sign(apk, keystore) → CommandResult (apksigner; no-op if already signed).
     sign: Callable[[Path, Path], CommandResult]
     locate_apk: ApkLocator = default_apk_locator
@@ -818,7 +855,9 @@ def run_build_job(
 
         # 4. build RELEASE apk in the SDK builder container ---------------
         t = _enter(BuildStatus.BUILDING)
-        res = deps.build(job.kind, checkout, job.module_dir)
+        res = deps.build(
+            job.kind, checkout, job.module_dir, job.flavour, job.entrypoint,
+        )
         if res.code != 0:
             # Capture the REAL build tail so the phone + the "Send to AI" self
             # -heal see WHY it failed (PRD §3.6/T-IA7 require a "log tail"). It is
@@ -837,7 +876,7 @@ def run_build_job(
         _stage(BuildStatus.BUILDING, t)
 
         # 5. locate + sign + sha256 --------------------------------------
-        apk = deps.locate_apk(checkout, job.kind, job.module_dir)
+        apk = deps.locate_apk(checkout, job.kind, job.module_dir, job.flavour)
         if apk is None or not apk.is_file():
             raise BuildError(
                 'apk_not_found', 'build reported success but no .apk was produced',

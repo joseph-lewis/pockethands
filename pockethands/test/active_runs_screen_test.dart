@@ -610,7 +610,14 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('No messages yet'), findsOneWidget);
-      expect(find.text('Chat conv-1'), findsOneWidget);
+      // We're on the ChatScreen for conv-1. The AppBar title resolves via
+      // conversationTitleProvider (search-match by id → the row's real
+      // server `title`), so it reads "Refactor login" — the seeded title —
+      // NOT the old "Chat <id>" clip that this assertion used before the
+      // 2-line-title AppBar refactor (commit 3240e218). Assert on the
+      // ChatScreen widget itself to prove navigation, independent of the
+      // async title resolution.
+      expect(find.byType(ChatScreen), findsOneWidget);
     });
   });
 

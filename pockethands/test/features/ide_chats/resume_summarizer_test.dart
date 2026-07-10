@@ -3,8 +3,6 @@
 // path, the unavailable-engine degrade, the timeout degrade, and the
 // empty-input degrade are all deterministic (no native binding).
 
-import 'dart:async';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pockethands/features/ide_chats/ide_chats_service.dart'
     show IdeChatMessage;

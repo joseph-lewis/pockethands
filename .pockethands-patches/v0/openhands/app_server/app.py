@@ -428,6 +428,171 @@ app.include_router(presence_router)
 from openhands.server.routes.git_ops import git_ops_router
 app.include_router(git_ops_router)
 
+# Wire the configure_git_ops seam (the missing leg — without it every /git/*
+# call 503s 'git ops is not configured'). Oracle-approved topology (iter-101
+# question, Option 2): the sandbox working copy lives INSIDE the per-user
+# docker sandbox container at /workspace (a docker volume, not a host path),
+# so git must run via DOCKER EXEC in that container — not as a subprocess of
+# this API-server process. Per-user isolation: the container is located by the
+# caller's conversation_id AND ownership is verified against the container's
+# OH_CREATED_BY_USER_ID_0 env (same marker valid_sandbox trusts), so user A can
+# never drive git in user B's sandbox.
+from openhands.server.routes.git_ops import configure_git_ops as _configure_git_ops
+from openhands.server.routes.git_ops_flow import GitResult as _PhGitResult
+
+_PH_GIT_SANDBOX_PREFIX = 'oh-agent-server-'  # matches DockerSandboxService
+
+def _ph_git_find_container(user_id: str, conversation_id: str):
+    """conversation_id → running sandbox container owned by user_id, or None."""
+    try:
+        from openhands.app_server.sandbox.docker_sandbox_spec_service import (
+            get_docker_client,
+        )
+        client = get_docker_client()
+    except Exception:  # noqa: BLE001 — docker unreachable → unresolved (503)
+        logger.exception('git_ops: docker client unavailable')
+        return None
+    cid = conversation_id.replace('-', '')
+    for name in (
+        f'{_PH_GIT_SANDBOX_PREFIX}{cid}',
+        f'{_PH_GIT_SANDBOX_PREFIX}{conversation_id}',
+    ):
+        try:
+            container = client.containers.get(name)
+        except Exception:  # noqa: BLE001 — NotFound → try next candidate
+            continue
+        # Ownership check — env marker set at sandbox creation.
+        try:
+            env_list = container.attrs['Config']['Env'] or []
+        except Exception:  # noqa: BLE001
+            env_list = []
+        owner = None
+        for entry in env_list:
+            if entry.startswith('OH_CREATED_BY_USER_ID_0='):
+                owner = entry.split('=', 1)[1]
+                break
+        if owner is not None and owner != user_id:
+            logger.warning(
+                'git_ops: sandbox %s owner mismatch (caller=%s)', name, user_id
+            )
+            return None
+        if container.status != 'running':
+            try:
+                if container.status == 'paused':
+                    container.unpause()
+                else:
+                    return None
+            except Exception:  # noqa: BLE001
+                return None
+        return container
+    return None
+
+def _ph_git_work_dir_resolver(user_id: str, conversation_id: str):
+    """Return the IN-SANDBOX work dir ('/workspace/<repo>') or None (→ 503).
+
+    The path is inside the container, so host-side is_dir checks are disabled
+    via work_dir_is_in_sandbox=True; the docker-exec runner surfaces a missing
+    repo as GitResult(code=128) which the flow maps to a structured error.
+    """
+    container = _ph_git_find_container(user_id, conversation_id)
+    if container is None:
+        return None
+    # The working copy is the single project checkout under /workspace.
+    try:
+        code, out = container.exec_run(
+            ['sh', '-c',
+             'find /workspace -mindepth 2 -maxdepth 4 -name .git -type d '
+             '2>/dev/null | head -1 | xargs -r dirname'],
+        )
+        candidate = (out or b'').decode(errors='replace').strip()
+        if code == 0 and candidate.startswith('/workspace'):
+            return candidate
+    except Exception:  # noqa: BLE001
+        logger.exception('git_ops: work-dir probe failed for %s', conversation_id)
+    return '/workspace'
+
+class _PhDockerGitRunner:
+    """GitRunner that execs `git <args>` inside the sandbox container.
+
+    NEVER raises — spawn/exec failures map to code=127 (mirrors
+    make_git_runner's contract) so the flow degrades to structured errors.
+    """
+
+    def __init__(self, container, work_dir: str):
+        self._container = container
+        self._work_dir = work_dir
+
+    def __call__(self, args):
+        try:
+            code, output = self._container.exec_run(
+                ['git', *args], workdir=self._work_dir, demux=True
+            )
+            stdout_b, stderr_b = output if isinstance(output, tuple) else (output, b'')
+            return _PhGitResult(
+                code=code if code is not None else 127,
+                stdout=(stdout_b or b'').decode(errors='replace'),
+                stderr=(stderr_b or b'').decode(errors='replace'),
+            )
+        except Exception as exc:  # noqa: BLE001 — degrade, never bubble
+            return _PhGitResult(code=127, stdout='', stderr=str(exc))
+
+# The factory only receives work_dir, but the runner needs the container. The
+# resolver runs FIRST in every endpoint (same request), so we thread the last
+# resolved container through a request-scoped stash keyed by work_dir. Endpoints
+# resolve then immediately build the runner in the same coroutine, and each
+# resolve overwrites its own conversation's entry, so the map stays tiny.
+_ph_git_container_stash: dict = {}
+
+def _ph_git_stashing_resolver(user_id: str, conversation_id: str):
+    container = _ph_git_find_container(user_id, conversation_id)
+    if container is None:
+        return None
+    work_dir = _ph_git_work_dir_resolver(user_id, conversation_id)
+    if work_dir is None:
+        return None
+    _ph_git_container_stash[work_dir] = container
+    return work_dir
+
+def _ph_git_runner_factory(work_dir: str):
+    container = _ph_git_container_stash.get(work_dir)
+    if container is None:
+        # No container stashed for this work_dir → degrade to structured error.
+        return lambda args: _PhGitResult(
+            code=127, stdout='', stderr='sandbox container not resolved'
+        )
+    return _PhDockerGitRunner(container, work_dir)
+
+_configure_git_ops(
+    work_dir_resolver=_ph_git_stashing_resolver,
+    git_runner_factory=_ph_git_runner_factory,
+    work_dir_is_in_sandbox=True,
+)
+
+# PocketHands Ralph API — server-side Autopilot loop control (PRD §5.2,
+# T-RP-J6). Mounts /api/v1/ralph/* (start/status/progress/stream/stop/answer/
+# synthesize/prd/queue/*/review) on the LIVE app_server (mirrors the
+# git_ops_router precedent directly above). The router is a thin adapter that
+# delegates to a single in-process RalphSupervisor (per its own module
+# docstring: "one server process owns it, hence the in-process call rather
+# than the Unix socket — the socket is for out-of-process clients").
+# Oracle-approved 2026-07-10 (Q-20260710T085105Z, scope_fence_override_granted):
+# this router was authored but never include_router'd, so every /api/v1/ralph/*
+# call 405'd through the SPA catch-all — same bug class as the
+# gitlab_oauth_router fix below. Construct the supervisor with its module
+# defaults (mirrors pockethands/systemd/ralph_supervisor_launcher.py's
+# construction) and wire it via the configure_supervisor seam (mirrors
+# configure_git_ops above).
+from openhands.server.routes.ralph import ralph_router, configure_supervisor
+app.include_router(ralph_router)
+
+from openhands.server.services.ralph_supervisor import (
+    RalphSupervisor as _RalphSupervisor,
+)
+
+_ralph_supervisor = _RalphSupervisor()
+_ralph_supervisor.refresh()
+configure_supervisor(_ralph_supervisor)
+
 # PocketHands GoCode "Install" button — the server-side APK build farm (Build &
 # Install APK PRD §2, T-IA2). Mounts POST /api/v1/apk/build (JWT-scoped,
 # extra="forbid") → {buildId}; SSE GET /apk/build/:id/stream; GET

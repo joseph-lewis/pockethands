@@ -227,6 +227,34 @@ void main() {
     });
 
     testWidgets(
+        'tapping Push on a repo with an existing remote calls the push API '
+        'and surfaces the success snackbar (E2a — code-path coverage for '
+        '"POST /git/push pushes a commit", PRD §11.3/§11.7)', (tester) async {
+      final controller = StreamController<bool>.broadcast();
+      addTearDown(controller.close);
+      final api = _FakeGitOpsApi();
+
+      await tester.pumpWidget(_scope(
+        api: api,
+        loopActive: controller.stream,
+        settings: const GitPublishSettings(), // _repo => has a remote identity
+      ));
+      await tester.pump(); // resolve repo-identity future
+      await tester.pumpAndSettle(); // let the bar's AnimatedSize expand fully
+
+      expect(find.byKey(kGitBarPushKey), findsOneWidget);
+      await tester.tap(find.byKey(kGitBarPushKey));
+      await tester.pumpAndSettle();
+
+      // The remote-repo branch of `_push()` runs (no name dialog / create-
+      // remote detour) and hits GitOpsApi.push exactly once.
+      expect(find.byKey(kPushRepoNameDialogKey), findsNothing);
+      expect(api.createRemoteCalls, 0);
+      expect(api.pushCalls, 1);
+      expect(find.text('Pushed main to origin.'), findsOneWidget);
+    });
+
+    testWidgets(
         'local-first with no files/remote yet: both Pull and Push are hidden',
         (tester) async {
       final controller = StreamController<bool>.broadcast();

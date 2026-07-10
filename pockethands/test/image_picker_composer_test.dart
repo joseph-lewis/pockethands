@@ -439,7 +439,7 @@ void main() {
       final sendBtnFinder =
           find.byKey(const ValueKey('composer-send-button'));
       expect(sendBtnFinder, findsOneWidget);
-      expect(tester.widget<IconButton>(sendBtnFinder).onPressed, isNull);
+      expect(tester.widget<InkResponse>(sendBtnFinder).onTap, isNull);
 
       // Open sheet + tap gallery.
       await tester.tap(find.byKey(const ValueKey('composer-attach-button')));
@@ -455,7 +455,7 @@ void main() {
           findsOneWidget);
 
       // Send is now enabled (attachment-only is a valid send).
-      expect(tester.widget<IconButton>(sendBtnFinder).onPressed, isNotNull);
+      expect(tester.widget<InkResponse>(sendBtnFinder).onTap, isNotNull);
     });
 
     testWidgets('tapping × removes the preview and disables send again',
@@ -493,9 +493,9 @@ void main() {
       expect(find.byKey(const ValueKey('composer-attachment-row')),
           findsNothing);
 
-      final sendBtn = tester.widget<IconButton>(
+      final sendBtn = tester.widget<InkResponse>(
           find.byKey(const ValueKey('composer-send-button')));
-      expect(sendBtn.onPressed, isNull);
+      expect(sendBtn.onTap, isNull);
     });
 
     testWidgets(

@@ -39,24 +39,32 @@ const Key kSendButtonAutopilotLongPressKey =
 const Key kAutopilotOverflowItemKey =
     ValueKey('composer-autopilot-overflow-item');
 
-/// Wraps the composer send button [child] so a LONG-PRESS fires the always-on
-/// manual Autopilot override (PRD §3.5). A normal tap still falls through to the
-/// child's own `onTap` (the classifier-routed send) — tap and long-press are
-/// distinct gestures, so the arena routes each correctly. The long-press
-/// bypasses the classifier and starts the loop directly via [onRunAutopilot].
+/// The composer send button: a normal TAP sends ([onSend], the classifier-routed
+/// send), a LONG-PRESS fires the always-on manual Autopilot override (PRD §3.5,
+/// [onRunAutopilot], which bypasses the classifier and starts the loop directly).
 ///
-/// When [onRunAutopilot] is null the long-press is inert (e.g. the composer is
-/// empty, or a send is already in flight), matching the send button's own
-/// disabled state.
+/// IMPORTANT — why this widget renders the button itself instead of wrapping an
+/// [IconButton] in an outer [GestureDetector]: an [IconButton]'s internal
+/// [InkResponse] registers its OWN tap recognizer, which WINS the gesture arena
+/// over an ancestor detector. In practice that meant a long-press over the icon
+/// was swallowed by the button's ink recognizer and [onLongPress] never fired on
+/// device (the D4 hold-to-Autopilot bug). By owning BOTH `onTap` and
+/// `onLongPress` on a SINGLE [InkResponse], the two gestures share one arena
+/// member and resolve deterministically — a quick tap sends, a hold starts the
+/// loop — with the material ink ripple preserved.
+///
+/// When [onSend] is null the button is disabled (empty composer / send already
+/// in flight). When [onRunAutopilot] is null the long-press is inert, matching
+/// the send button's own disabled state.
 class SendButtonAutopilotLongPress extends StatelessWidget {
   const SendButtonAutopilotLongPress({
     super.key = kSendButtonAutopilotLongPressKey,
-    required this.child,
+    required this.onSend,
     required this.onRunAutopilot,
   });
 
-  /// The send button (or its placeholder) whose tap is left untouched.
-  final Widget child;
+  /// Normal tap — the classifier-routed send. Null disables the button.
+  final VoidCallback? onSend;
 
   /// Long-pressed the send button — start the autonomous loop directly,
   /// bypassing the classifier. Null disables the long-press.
@@ -64,12 +72,28 @@ class SendButtonAutopilotLongPress extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      // HitTestBehavior.opaque so the gesture is recognised across the full
-      // send-button footprint, not only over the icon's painted pixels.
-      behavior: HitTestBehavior.opaque,
-      onLongPress: onRunAutopilot,
-      child: child,
+    final scheme = Theme.of(context).colorScheme;
+    final enabled = onSend != null;
+    return Tooltip(
+      message: 'Send (hold to run on Autopilot)',
+      child: InkResponse(
+        // Same key the send button always carried so widget/E2E tooling that
+        // targets `composer-send-button` keeps working.
+        key: const ValueKey('composer-send-button'),
+        radius: 24,
+        onTap: onSend,
+        // onTap AND onLongPress on the SAME InkResponse share one arena member,
+        // so the long-press is never stolen by a separate tap recognizer.
+        onLongPress: onRunAutopilot,
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Icon(
+            Icons.send,
+            color:
+                enabled ? scheme.primary : scheme.onSurface.withValues(alpha: 0.38),
+          ),
+        ),
+      ),
     );
   }
 }

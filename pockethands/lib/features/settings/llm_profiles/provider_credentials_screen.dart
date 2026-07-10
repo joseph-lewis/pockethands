@@ -210,6 +210,8 @@ class _ProviderCredentialsScreenState
         );
       case ModelDiscoveryUnsupported(:final message):
         _enterManual(message);
+      case ModelDiscoveryRateLimited(:final message):
+        _enterManual(message);
       case ModelDiscoveryError(:final message):
         _enterManual(message);
     }
@@ -312,6 +314,11 @@ class _ProviderCredentialsScreenState
           _busy = false;
           _error = message ??
               'That key was rejected. Double-check you copied the whole key.';
+        });
+      case ModelDiscoveryRateLimited(:final message):
+        setState(() {
+          _busy = false;
+          _error = message ?? "You're being rate-limited. Try again shortly.";
         });
       case ModelDiscoveryError(:final message):
         setState(() {

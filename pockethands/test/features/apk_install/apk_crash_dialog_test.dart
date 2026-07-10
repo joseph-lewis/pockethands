@@ -14,9 +14,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pockethands/features/apk_install/apk_crash.dart';
 import 'package:pockethands/features/apk_install/apk_crash_dialog.dart';
 import 'package:pockethands/features/apk_install/apk_crash_watcher.dart';
+import 'package:pockethands/features/apk_install/apk_build_service.dart';
 import 'package:pockethands/features/apk_install/apk_detect_service.dart';
 import 'package:pockethands/features/apk_install/apk_installer.dart';
 import 'package:pockethands/features/apk_install/install_app_bar_action.dart';
+import 'package:pockethands/features/web_install/web_detect_service.dart';
 
 ApkCrashReport _detected({
   String packageId = 'com.example.app',
@@ -197,7 +199,16 @@ void main() {
         overrides: [
           apkDetectServiceProvider
               .overrideWithValue(_FakeDetectService(detect)),
+          apkDetectProvider(
+            const ApkDetectQuery(repo: 'me/app', gitProvider: 'github'),
+          ).overrideWith((ref) async => detect),
+          webDetectProvider(
+            const WebDetectQuery(repo: 'me/app', gitProvider: 'github'),
+          ).overrideWith(
+            (ref) async => const WebDetectResult.notInstallable('android only'),
+          ),
           apkInstallerProvider.overrideWithValue(_FakeInstaller()),
+          apkInstalledProvider(pkg).overrideWith((ref) async => true),
           apkCrashChannelProvider.overrideWithValue(_FakeCrashChannel()),
         ],
       );

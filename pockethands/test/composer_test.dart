@@ -439,10 +439,10 @@ void main() {
 
       expect(find.byKey(const ValueKey('composer-text-field')),
           findsOneWidget);
-      final sendBtn = tester.widget<IconButton>(
+      final sendBtn = tester.widget<InkResponse>(
         find.byKey(const ValueKey('composer-send-button')),
       );
-      expect(sendBtn.onPressed, isNull,
+      expect(sendBtn.onTap, isNull,
           reason: 'send must be disabled with empty text');
     });
 
@@ -467,10 +467,10 @@ void main() {
       );
       await tester.pump();
 
-      final sendBtn = tester.widget<IconButton>(
+      final sendBtn = tester.widget<InkResponse>(
         find.byKey(const ValueKey('composer-send-button')),
       );
-      expect(sendBtn.onPressed, isNotNull);
+      expect(sendBtn.onTap, isNotNull);
 
       await tester.tap(find.byKey(const ValueKey('composer-send-button')));
       await tester.pumpAndSettle();

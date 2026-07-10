@@ -22,11 +22,7 @@ void main() {
       var tapped = 0;
       await tester.pumpWidget(_wrap(SendButtonAutopilotLongPress(
         onRunAutopilot: () => ran++,
-        child: IconButton(
-          key: const ValueKey('composer-send-button'),
-          icon: const Icon(Icons.send),
-          onPressed: () => tapped++,
-        ),
+        onSend: () => tapped++,
       )));
 
       await tester.longPress(find.byKey(kSendButtonAutopilotLongPressKey));
@@ -43,11 +39,7 @@ void main() {
       var tapped = 0;
       await tester.pumpWidget(_wrap(SendButtonAutopilotLongPress(
         onRunAutopilot: () => ran++,
-        child: IconButton(
-          key: const ValueKey('composer-send-button'),
-          icon: const Icon(Icons.send),
-          onPressed: () => tapped++,
-        ),
+        onSend: () => tapped++,
       )));
 
       await tester.tap(find.byKey(const ValueKey('composer-send-button')));
@@ -61,11 +53,7 @@ void main() {
         (tester) async {
       await tester.pumpWidget(_wrap(const SendButtonAutopilotLongPress(
         onRunAutopilot: null,
-        child: IconButton(
-          key: ValueKey('composer-send-button'),
-          icon: Icon(Icons.send),
-          onPressed: null,
-        ),
+        onSend: null,
       )));
 
       // No callback wired → long-press is a no-op (no exception thrown).

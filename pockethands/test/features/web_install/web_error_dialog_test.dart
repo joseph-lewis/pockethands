@@ -50,7 +50,9 @@ void main() {
 
     test('needs_container_mode is an operator concern, not AI-fixable', () {
       expect(
-        isWebErrorAiFixable(_failure(classified: {'kind': 'needs_container_mode'})),
+        isWebErrorAiFixable(
+          _failure(classified: {'kind': 'needs_container_mode'}),
+        ),
         isFalse,
       );
     });
@@ -60,45 +62,49 @@ void main() {
       expect(isWebErrorAiFixable(_failure()), isFalse);
       expect(isWebErrorAiFixable(_failure(classified: {'kind': ''})), isFalse);
       expect(
-        isWebErrorAiFixable(const WebDeployResult(
-          deployId: 'ok',
-          status: WebDeployStage.ready,
-          classified: {'kind': 'build_error'},
-        )),
+        isWebErrorAiFixable(
+          const WebDeployResult(
+            deployId: 'ok',
+            status: WebDeployStage.ready,
+            classified: {'kind': 'build_error'},
+          ),
+        ),
         isFalse,
       );
     });
   });
 
   group('buildWebErrorSeed', () {
-    test('carries repo, ref, module, stage, kind, hint, file:line, log tail',
-        () {
-      final seed = buildWebErrorSeed(
-        repo: 'me/site',
-        gitProvider: 'gitlab',
-        ref: 'feature/x',
-        moduleDir: 'apps/web',
-        result: _failure(
-          stage: 'building',
-          classified: {
-            'kind': 'build_error',
-            'hint': 'Add a build script to package.json',
-            'file': 'package.json',
-            'line': '7',
-          },
-          logTail: 'npm ERR! missing script: build',
-        ),
-      );
-      expect(seed, contains('me/site (gitlab)'));
-      expect(seed, contains('feature/x'));
-      expect(seed, contains('apps/web'));
-      expect(seed, contains('Failed stage: building'));
-      expect(seed, contains('build_error'));
-      expect(seed, contains('Add a build script to package.json'));
-      expect(seed, contains('package.json:7'));
-      expect(seed, contains('npm ERR! missing script: build'));
-      expect(seed.toLowerCase(), contains('install again'));
-    });
+    test(
+      'carries repo, ref, module, stage, kind, hint, file:line, log tail',
+      () {
+        final seed = buildWebErrorSeed(
+          repo: 'me/site',
+          gitProvider: 'gitlab',
+          ref: 'feature/x',
+          moduleDir: 'apps/web',
+          result: _failure(
+            stage: 'building',
+            classified: {
+              'kind': 'build_error',
+              'hint': 'Add a build script to package.json',
+              'file': 'package.json',
+              'line': '7',
+            },
+            logTail: 'npm ERR! missing script: build',
+          ),
+        );
+        expect(seed, contains('me/site (gitlab)'));
+        expect(seed, contains('feature/x'));
+        expect(seed, contains('apps/web'));
+        expect(seed, contains('Failed stage: building'));
+        expect(seed, contains('build_error'));
+        expect(seed, contains('Add a build script to package.json'));
+        expect(seed, contains('package.json:7'));
+        expect(seed, contains('npm ERR! missing script: build'));
+        expect(seed.toLowerCase(), contains('install again'));
+      },
+    );
 
     test('falls back gracefully with no ref / module / classification', () {
       final seed = buildWebErrorSeed(
@@ -116,16 +122,55 @@ void main() {
       final seed = buildWebErrorSeed(
         repo: 'me/site',
         gitProvider: 'github',
-        result: _failure(
-          classified: {'kind': 'build_error'},
-          logTail: huge,
-        ),
+        result: _failure(classified: {'kind': 'build_error'}, logTail: huge),
       );
       expect(seed, contains('Build log (tail):'));
       final xs = 'x'.allMatches(seed).length;
       expect(xs, lessThan(kWebErrorSeedMaxLogChars + 100));
       expect(xs, greaterThan(kWebErrorSeedMaxLogChars - 100));
     });
+  });
+
+  group('web error Send to AI handoff', () {
+    test(
+      'feeds the forced failure seed into a repo-scoped ChatScreen handoff',
+      () {
+        final result = _failure(
+          stage: 'building',
+          classified: {
+            'kind': 'build_error',
+            'hint': 'Add a build script to package.json',
+          },
+          logTail: 'npm ERR! missing script: build',
+        );
+        final seed = buildWebErrorSeed(
+          repo: 'me/site',
+          gitProvider: 'github',
+          ref: 'main',
+          moduleDir: 'apps/web',
+          result: result,
+        );
+        final handoff = buildWebErrorHandoff(
+          repo: 'me/site',
+          gitProvider: 'github',
+          gitRef: 'main',
+          seed: seed,
+        );
+
+        expect(handoff.repository, 'me/site');
+        expect(handoff.gitProvider, 'github');
+        expect(handoff.selectedBranch, 'main');
+        expect(handoff.localTitleHint, 'Fix deploy error');
+        expect(handoff.initialMessage, seed);
+        expect(handoff.initialMessage, contains('Failed stage: building'));
+        expect(handoff.initialMessage, contains('build_error'));
+        expect(handoff.initialMessage, contains('Add a build script'));
+        expect(
+          handoff.initialMessage,
+          contains('npm ERR! missing script: build'),
+        );
+      },
+    );
   });
 
   group('WebBuildErrorDialog', () {
@@ -173,8 +218,14 @@ void main() {
       expect(find.text('Web build failed'), findsOneWidget);
       expect(find.textContaining('fix the script'), findsOneWidget);
       expect(find.textContaining('build_error'), findsOneWidget);
-      expect(find.byKey(const ValueKey('web-send-to-ai-button')), findsOneWidget);
-      expect(find.byKey(const ValueKey('web-error-close-button')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('web-send-to-ai-button')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('web-error-close-button')),
+        findsOneWidget,
+      );
     });
 
     testWidgets('Send to AI resolves true', (tester) async {

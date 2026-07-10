@@ -545,15 +545,17 @@ void main() {
       await tester.tap(find.text('Autopilot models'));
       await tester.pumpAndSettle();
 
-      // Now the autopilot rows + the disabled Worker placeholder are visible.
+      // Now the autopilot rows are visible, including the Worker row (T20:
+      // no longer a "coming soon" placeholder — it's a real, persisted
+      // override slot rendered as a normal enabled model tile).
       expect(
         find.byKey(
             const ValueKey('project-settings-llm.default_autopilot_profile')),
         findsOneWidget,
       );
       final worker = tester.widget<ListTile>(find.byKey(const ValueKey(
-          'project-settings-llm.autopilot_worker_profile-disabled')));
-      expect(worker.enabled, false);
+          'project-settings-llm.autopilot_worker_profile')));
+      expect(worker.enabled, true);
     });
   });
 

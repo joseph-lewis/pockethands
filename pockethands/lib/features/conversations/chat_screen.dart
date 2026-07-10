@@ -799,7 +799,18 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
     // hasn't run `dispose()` yet, so `_disposed` is still false. Dropping the
     // batch here is safe — a re-listen repaints from the merged event list on
     // the next poll; a dispose makes the batch moot anyway.
-    if (_disposed || _paused) return;
+    //
+    // T33 FOLLOW-UP: the iter-044 flutter-run.log still showed the
+    // `_lifecycleState != _ElementLifecycle.defunct` assertion firing at the
+    // `state = copyWith(...)` write inside this method's EventsOk case even
+    // though `5d34b96d` already added the `_disposed`/`_paused` guard above.
+    // The residual window is StateNotifier's OWN teardown: after Riverpod
+    // begins disposing the provider, `mounted` flips to false a beat before our
+    // `dispose()` sets `_disposed`, so a late poll batch resolving in that gap
+    // still calls `state=` and notifies a now-defunct Consumer Element. Guard
+    // on the notifier's own `mounted` flag too — it is the authoritative
+    // "can I write state without asserting?" signal for a StateNotifier.
+    if (_disposed || _paused || !mounted) return;
     switch (result) {
       case EventsUnauthorized():
         state = state.copyWith(
@@ -937,6 +948,18 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
     }
     return merged;
   }
+
+  /// Testing seam for [_mergeEvents] — the dedup-by-id transcript merge that
+  /// backs J1 "resume a server chat" (history + pagination correct, no
+  /// jump/duplication). Older paged-in rows and cache-hydrated rows both flow
+  /// through this merge, so exercising it here proves the no-duplicate /
+  /// order-preserving invariant without a live server.
+  @visibleForTesting
+  static List<ConversationEvent> mergeEventsForTest(
+    List<ConversationEvent> existing,
+    List<ConversationEvent> incoming,
+  ) =>
+      _mergeEvents(existing, incoming);
 
   void _scheduleNext() {
     if (_disposed || _paused) return;
@@ -4514,12 +4537,7 @@ class _ComposerState extends ConsumerState<Composer> {
                           onRunAutopilot: state.canSend
                               ? () => unawaited(_startAutopilot())
                               : null,
-                          child: IconButton(
-                            key: const ValueKey('composer-send-button'),
-                            tooltip: 'Send (hold to run on Autopilot)',
-                            icon: const Icon(Icons.send),
-                            onPressed: state.canSend ? _send : null,
-                          ),
+                          onSend: state.canSend ? _send : null,
                         ),
                 ),
               ],

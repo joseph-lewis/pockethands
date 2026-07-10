@@ -182,6 +182,20 @@ void main() {
       expect(result, isA<ModelDiscoveryUnsupported>());
     });
 
+    test('429 → ModelDiscoveryRateLimited with a useful message', () async {
+      final adapter = _FakeAdapter()..statusCode = 429;
+      final result = await _service(adapter).discover(
+        provider: LlmProvider.openai,
+        baseUrl: 'https://api.openai.com/v1',
+        apiKey: 'k',
+      );
+      expect(result, isA<ModelDiscoveryRateLimited>());
+      expect(
+        (result as ModelDiscoveryRateLimited).message,
+        contains('rate-limited'),
+      );
+    });
+
     test('receive-timeout → ModelDiscoveryError with a useful message',
         () async {
       final adapter = _FakeAdapter()

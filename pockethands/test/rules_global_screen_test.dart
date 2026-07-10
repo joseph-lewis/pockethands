@@ -17,6 +17,7 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +28,8 @@ import 'package:pockethands/core/api/api_client.dart';
 import 'package:pockethands/core/auth/account.dart';
 import 'package:pockethands/core/auth/account_store.dart';
 import 'package:pockethands/core/auth/github_oauth_service.dart';
+import 'package:pockethands/core/cache/app_database.dart';
+import 'package:pockethands/core/cache/cache_scope.dart';
 import 'package:pockethands/features/settings/rules/rules_global_screen.dart';
 import 'package:pockethands/features/settings/rules/user_skills_service.dart';
 
@@ -138,12 +141,20 @@ Future<void> _seedActiveAccount(InMemoryAccountStore store) async {
 ProviderScope _harness({
   required AccountStore store,
   required _FakeAdapter adapter,
+  required AppDatabase db,
 }) {
   return ProviderScope(
     overrides: [
       accountStoreProvider.overrideWithValue(store),
       apiClientProvider.overrideWithValue(_StubApiClient()),
       authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+      appDatabaseProvider.overrideWithValue(db),
+      // Force the null-scope no-op branch of SettingsCacheRepository so
+      // readBlob/writeBlob short-circuit (see settings_cache_repository.dart:
+      // `if (scope == null) return`) and never spawn the `.timeout()` Timer
+      // against the in-memory drift DAO. That trailing Timer was what wedged
+      // pumpAndSettle on the save->refresh->writeBlob chain (iter-519/520).
+      cacheScopeProvider.overrideWithValue(null),
       githubOAuthServiceProvider
           .overrideWithValue(_StubGitHubOAuthService()),
       goRouterProvider.overrideWith((ref) {
@@ -164,6 +175,26 @@ ProviderScope _harness({
 }
 
 void main() {
+  // In-memory DB for the RulesGlobalScreen widget tests below — the screen's
+  // controller (RulesListController.refresh) writes through
+  // [SettingsCacheRepository.writeBlob] on every successful GET/PUT, which
+  // hits the real [appDatabaseProvider] unless overridden. Without an
+  // override the write races an unresolvable `.timeout()` Timer against
+  // `NativeDatabase` being unavailable in the widget-test environment,
+  // leaving a "Timer is still pending" assertion when the tree disposes.
+  // Wiring a real in-memory drift DB (same pattern as
+  // rules_list_controller_test.dart) lets the write complete for real and
+  // drain its timer before pumpAndSettle returns.
+  late AppDatabase db;
+
+  setUp(() {
+    db = AppDatabase(NativeDatabase.memory());
+  });
+
+  tearDown(() async {
+    await db.close();
+  });
+
   group('UserSkillsService.isValidName', () {
     test('accepts alphanumerics, underscores and hyphens', () {
       expect(UserSkillsService.isValidName('flutter-style'), isTrue);
@@ -342,7 +373,7 @@ void main() {
           'content': 'always on',
         },
       ]);
-      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpWidget(_harness(store: store, adapter: adapter, db: db));
       await tester.pumpAndSettle();
 
       expect(find.text('flutter-style'), findsOneWidget);
@@ -359,7 +390,7 @@ void main() {
       await _seedActiveAccount(store);
       final adapter = _FakeAdapter();
       adapter.on('/api/v1/user-skills', 200, const <Object>[]);
-      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpWidget(_harness(store: store, adapter: adapter, db: db));
       await tester.pumpAndSettle();
 
       expect(find.text('No global rules yet'), findsOneWidget);
@@ -374,7 +405,7 @@ void main() {
       await _seedActiveAccount(store);
       final adapter = _FakeAdapter();
       adapter.on('/api/v1/user-skills', 401, const {});
-      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpWidget(_harness(store: store, adapter: adapter, db: db));
       await tester.pumpAndSettle();
 
       expect(find.text('Sign-in required'), findsOneWidget);
@@ -394,7 +425,7 @@ void main() {
           method: 'GET');
       adapter.on('/api/v1/user-skills/my-rule', 200, const {},
           method: 'PUT');
-      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpWidget(_harness(store: store, adapter: adapter, db: db));
       await tester.pumpAndSettle();
 
       await tester
@@ -419,8 +450,25 @@ void main() {
       );
       expect(enabledSave.onPressed, isNotNull);
 
+      // Tapping Save pops the editor route with an _EditorResult; the
+      // caller then awaits saveSkill() -> service.save (PUT) -> refresh
+      // (GET) -> SettingsCacheRepository.writeBlob into the in-memory
+      // drift DB. That write completes on a real Timer, so an unbounded
+      // `pumpAndSettle()` here can wedge waiting on the route-pop
+      // transition racing the async cache write. Drive frames with a
+      // bounded pump loop instead: pump a fixed number of short frames
+      // (draining the pop transition + async microtasks/timers) until the
+      // PUT lands, then stop. This is deterministic and never hangs.
       await tester.tap(find.byKey(const ValueKey('rule-editor-save')));
-      await tester.pumpAndSettle();
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        if (adapter.requests.any((r) => r.method == 'PUT')) break;
+      }
+      // Let any trailing refresh GET + writeBlob timer drain so no
+      // pending-Timer assertion fires on tree disposal.
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
 
       // Capture the PUT body by index — the controller fires a
       // refresh GET on save, so `lastJsonBody()` would point at the
@@ -443,7 +491,7 @@ void main() {
       final adapter = _FakeAdapter();
       adapter.on('/api/v1/user-skills', 200, const <Object>[],
           method: 'GET');
-      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpWidget(_harness(store: store, adapter: adapter, db: db));
       await tester.pumpAndSettle();
 
       await tester

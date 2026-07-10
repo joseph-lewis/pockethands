@@ -516,7 +516,13 @@ def maybe_auto_push(
                 sha = git(["rev-parse", "--short", "HEAD"]).stdout.strip() or sha
 
         # ── Step 8: fast-forward push. NEVER --force. ──
-        pushed = git(["push", remote, branch])
+        # Push HEAD (where the commit actually landed) to the TARGET ref, so a
+        # configured `default_branch`/per-repo `branch` that differs from the
+        # checked-out branch is advanced instead of pushing a stale local ref
+        # (git would report "Everything up-to-date"). Mirrors `push.ts` intent
+        # and fixes the T4 default-branch-targeting defect. `HEAD:<branch>`
+        # works identically when the two already match.
+        pushed = git(["push", remote, f"HEAD:{branch}"])
         if pushed.code != 0:
             body = (
                 "auto-push rejected (remote moved); pull + retry"
