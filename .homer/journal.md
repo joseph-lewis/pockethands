@@ -481,3 +481,12 @@ Commit: (guardrails-only commit follows)
 - Still open: the FULL OFF→ON two-turn commit proof across completed agent turns (does not fit 16-round budget alongside setup). Left T4-autopush-live-settings-progress.md + a tight next-iter recipe + a guardrail lesson so the next iter skips recon and does ONLY the two turns.
 - Baseline main HEAD 11f4c816… (recorded for the OFF-leg unchanged check).
 - Gates: doc/screenshot-only diff (0 dart) — flutter analyze/test unaffected; not run per hazard rules.
+
+### iter-061 @ 2026-07-10 18:36
+- Task picked: T5 — Autopilot end-to-end (REOPENED; device was offline at iter-055's user_blocking question, now confirmed back online).
+- Result: failed (box NOT checked — round budget exhausted before starting Autopilot launch)
+- Notes: Confirmed `RF8R11D6J9T` back in `adb devices` output. Reused the still-alive `flutter run` process from iter-059/060 (VM service `ws://127.0.0.1:55833/KuIpK_er048=/ws`), connected Marionette successfully, confirmed live app state (gocode-test chat screen, git-publishing settings screen visible from iter-060's session, composer reachable). Did not reach the actual Autopilot-launch step (long-press composer / Autopilot affordance) before round budget ran out — spent rounds on reconnect + recon + reviewing prior T5 REPORT.md sections (iter-020/021 produced-branch evidence + failed in-app read-back attempt) to avoid re-deriving ground already covered. Recorded a guardrail lesson with the exact reused-VM-URI + next-step (composer-autopilot-long-press key was visible in this iter's interactive-elements dump) so the next iter acts immediately.
+- Tests: not run (no Dart/app code changed this iter)
+- Lint: not run (no Dart/app code changed this iter)
+- Files changed: .homer/guardrails.md only (lesson append)
+- Commit: (see below)
