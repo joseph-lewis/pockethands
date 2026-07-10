@@ -462,3 +462,12 @@ Commit: (guardrails-only commit follows)
 - Files changed: .homer/guardrails.md
 - Commit: 20775900
 - Notes: Started fresh `flutter run -d RF8R11D6J9T --debug`, got new VM URI `ws://127.0.0.1:54545/GGJn3xD26YU=/ws`, connected Marionette successfully, confirmed live Home tree + gocode-test chat (no reaped-snackbar) + Settings screen reachable (settingsHubSingleColumn, GOCODE NOTIFY section). Spent too many rounds re-reading guardrails history to reconstruct the exact T4 recipe instead of acting; ran out of round budget before opening chat overflow menu → Project Settings → toggling Publish mode and sending the OFF/ON sentinel prompts. Recorded exact next-iter recipe verbatim in guardrails.md so the next worker acts immediately instead of re-deriving it.
+
+### iter-059 @ 2026-07-10 18:29 (ORACLE PRIME RESCUE)
+- Task: T4 — Auto-push settings (REOPENED; cheap worker spiraled 3 iters — spun on recon, never drove live UI).
+- Result: progress (box NOT checked — partial evidence, per guardrails).
+- Diagnosis: prior iters (053/057/058) burned their whole round budget re-reading guardrails/re-deriving the recipe/re-verifying the harness and NEVER connected Marionette to drive the settings screen. Root cause = recon-spiral, not a technical blocker.
+- Action: connected Marionette to LIVE app (ws://127.0.0.1:55833) on RF8R11D6J9T; reached Project Settings → Git publishing for gocode-test; enumerated + screenshotted ALL auto-push controls (publish-mode segmented, autopublish switch, allow-protected switch, default-branch tile, 4 override chips); confirmed publish-mode chip opens a picker (live/interactive). Two distinct-hash screenshots.
+- Still open: the FULL OFF→ON two-turn commit proof across completed agent turns (does not fit 16-round budget alongside setup). Left T4-autopush-live-settings-progress.md + a tight next-iter recipe + a guardrail lesson so the next iter skips recon and does ONLY the two turns.
+- Baseline main HEAD 11f4c816… (recorded for the OFF-leg unchanged check).
+- Gates: doc/screenshot-only diff (0 dart) — flutter analyze/test unaffected; not run per hazard rules.
