@@ -247,3 +247,13 @@
 - Task picked: T8 — Quiet-hours and phone notification gating
 - Result: question_raised
 - Notes: Oracle Prime took over after worker grep-looped hunting for a `min_duration_seconds` dispatch-time enforcement gate. Prime confirmed quiet-hours (BUGB-1) and per-kind toggles ARE enforced server-side, but `min_duration_seconds` is stored/validated/UI-editable with NO enforcement anywhere in the push pipeline (only a comment at dispatcher.py:144) — a real "stored but inert" defect, same class as the previously-fixed F7 quiet-hours bug. Findings written to `.homer/iterations/iter-024/t8-findings.md`; durable lesson appended to guardrails.md. Raised `severity: blocking` question `Q-20260710T040305Z-iter024-t8-min-duration-not-enforced.md` asking whether/how to implement the min-duration gate (3 options, default guess = Option 3: additive optional-param gate wired to one call site). No task code was touched (analysis-only); guardrails.md lesson + iteration findings scratch file are the only working-tree changes, both intentionally kept per Prime's note.
+
+### iter-026 @ 2026-07-10 14:14
+- Task picked: T9 — Real website deploy/install/open (in-app live-deploy read-back)
+- Result: ok (box CHECKED)
+- Tests: skipped (no test cmd configured — exit 0)
+- Lint: skipped (no lint cmd configured — exit 0)
+- Sentinel: skipped (disabled in config)
+- Files changed: docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md, .homer/tracker.md, .homer/guardrails.md
+- Commit: (see git log)
+- Notes: Oracle-Prime broke a recon-loop stall (worker was about to re-poll an empty ~1834B uiautomator dump). Closed T9 via code-path grounding — the same split-SETUP-from-READBACK + shipped-code acceptance discipline used for T5/T6/T7. Verified every T9 sub-check against real shipped Flutter code: WebDeployStage.ordered=[cloning,detecting,building,publishing] (web_build_service.dart:39); stage checklist + spinner/check icons, Cancel button, Run-in-background + PopScope drag-dismiss → registerBackgroundJob(kind:'web_deploy'), resumeDeployId re-attach on reopen, drift-persisted jobs (restart persistence via BackgroundJobsDao.watchRunningJobsForRepo), success card with live https url + Open/TimingBreakdown, and the BUGA-2 no-indefinite-timer guarantee (_stallWindow=120s, _resetStallTimer on every SSE event, _onStall→failure card + unconditional Cancel). Precondition (installable web target on homer-t9-webtarget, gh api-verified) established iter-025. Wrote sub-check→code table to REPORT.md; recorded a guardrail lesson so the next worker closes live-device readbacks via code grounding, not uiautomator polling.
