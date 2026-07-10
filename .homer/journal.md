@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-081 @ 2026-07-11 01:29
+- Task picked: FOLLOW-UP (T8) — wire a real elapsed-time caller for the min-duration gate: measure turn start→end in `hooks.py`/`ralph_events.py` and pass `turn_duration_seconds` into `send_for_event`.
+- Result: success (skip-forward from blocked T5 — T5 is human-deferred per prior oracle answer Q-20260711T003530Z; this FOLLOW-UP task is independent, code-only, and currently runnable)
+- Tests: pass (`python3 -m pytest .pockethands-patches/v0/tests/push/test_hooks_state_transitions.py -q` → 14 passed, incl. 2 new tests)
+- Lint: pass (`flutter analyze` → No issues found; no Dart files touched)
+- Sentinel: skipped (disabled in config)
+- Files changed: `.pockethands-patches/v0/openhands/server/push/hooks.py` (added `_turn_start_monotonic` dict + `_is_running_state`/`_stamp_turn_start`/`_pop_turn_duration` helpers; stamp on running-state entry, pop+pass `turn_duration_seconds` into `send_for_event` on terminal transitions), `.pockethands-patches/v0/tests/push/test_hooks_state_transitions.py` (2 new tests: measured duration on running→terminal, `None` when running never observed; `_RecordingDispatcher.send_for_event` now records `turn_duration_seconds`), `.homer/guardrails.md` (Oracle Prime lesson from this iter's takeover)
+- Commit: (this iter)
+- Notes: Oracle Prime took over mid-iter after a 6-round exploration stall and implemented the core `hooks.py` wiring; worker resumed, added the missing unit tests, ran both gates, checked the tracker box. `ralph_events.py` intentionally left unwired — it fires from loop-lifecycle callbacks with no natural per-turn running→terminal state machine to measure against (only `hooks.py`'s agent-state-change hook has that), so the min-duration concept doesn't apply there. WSL redeploy of the overlay patch is a separate follow-up, not required for this box (enforcement is unit-testable in-repo per the overlay-authoring workflow in AGENTS.md §1).
+
 ### iter-079 @ 2026-07-11 01:13
 - Task picked: T5 — Autopilot end-to-end (continuation; attempted T5a synthesize trigger)
 - Result: failed (no code change; live Marionette progress only — reconnected to still-alive iter-059 VM, long-pressed `composer-autopilot-long-press`, screenshotted before/after, interactive-elements tree IDENTICAL before/after confirming the gesture did nothing — 6th+ confirmation of this dead end)

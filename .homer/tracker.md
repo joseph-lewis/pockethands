@@ -41,6 +41,6 @@ The loop will:
 2. Commit a "homer: all tasks complete" message.
 3. Write a summary to `.homer/SUMMARY.md` with stats.
 4. Exit cleanly. The driver sees zero unchecked tasks and stops spawning iters.
-- [ ] FOLLOW-UP (T8): wire a real elapsed-time caller for the new min-duration gate — measure turn start→end in `hooks.py`/`ralph_events.py` and pass `turn_duration_seconds` into `send_for_event`. Enforcement gate + unit tests already shipped in `dispatcher.py` (iter-029); this is the mechanical wiring so real short turns are actually suppressed.
+- [x] FOLLOW-UP (T8): wire a real elapsed-time caller for the new min-duration gate — measure turn start→end in `hooks.py`/`ralph_events.py` and pass `turn_duration_seconds` into `send_for_event`. Enforcement gate + unit tests already shipped in `dispatcher.py` (iter-029); this is the mechanical wiring so real short turns are actually suppressed.
 - [ ] FOLLOW-UP (T8): on-device notification-tray/log verification of quiet-hours + min-duration suppression on a physical phone (requires hardware; documented human follow-up per T8 task line).
 - [ ] FOLLOW-UP (T10): drive the real physical-device APK build/install/launch leg on `RF8R11D6J9T` via live Marionette once `runner.mcp.enabled=true` and the WSL server overlays serving the APK-build SSE stream are deployed. Manual sign-off script already exists at `docs/test-reports/2026-07-10-install-hub-T10-human-e2e-script.md`.

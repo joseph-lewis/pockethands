@@ -57,6 +57,62 @@ _DEBOUNCE_MINE_WINDOW_SEC = 5.0
 _debounce_session_end_mines: dict[tuple[str, str], float] = {}
 
 
+# Per-conversation turn-start timestamps (monotonic seconds). We stamp this
+# when the agent enters a ``running`` state and read+clear it when the agent
+# reaches a watched terminal/awaiting state, so we can pass a measured
+# ``turn_duration_seconds`` into ``send_for_event`` (FOLLOW-UP T8). This lets
+# the dispatcher's min-duration gate actually suppress genuinely-short turns.
+# Keyed by conversation_id; monotonic clock so it's immune to wall-clock jumps.
+_turn_start_monotonic: dict[str, float] = {}
+
+# States that mark the START of a measurable turn (agent actively working).
+_RUNNING_STATE_ALIASES: frozenset[str] = frozenset(
+    {"running", "in_progress", "executing", "working"}
+)
+
+
+def _is_running_state(state: Any) -> bool:
+    """Return True iff ``state`` denotes the agent actively working a turn.
+
+    Used to stamp the turn-start monotonic clock so a later terminal state can
+    compute an elapsed ``turn_duration_seconds``. Defensive: never raises.
+    """
+    text = _state_to_string(state)
+    if text is None:
+        return False
+    if "." in text:
+        text = text.rsplit(".", 1)[-1]
+    text = text.replace("-", "_")
+    return text in _RUNNING_STATE_ALIASES
+
+
+def _stamp_turn_start(conversation_id: Optional[str]) -> None:
+    """Record the monotonic turn-start time for ``conversation_id``."""
+    if not conversation_id:
+        return
+    _turn_start_monotonic[conversation_id] = time.monotonic()
+
+
+def _pop_turn_duration(conversation_id: Optional[str]) -> Optional[float]:
+    """Pop and return the elapsed turn duration (seconds), or ``None``.
+
+    ``None`` when no start was stamped (e.g. the process only saw the terminal
+    transition) — in that case the dispatcher's min-duration gate is a no-op,
+    matching the pre-wiring behaviour. Clears the entry so the next turn on the
+    same conversation starts fresh.
+    """
+    if not conversation_id:
+        return None
+    start = _turn_start_monotonic.pop(conversation_id, None)
+    if start is None:
+        return None
+    elapsed = time.monotonic() - start
+    # Guard against a negative/absurd value from a monotonic-clock edge case.
+    if elapsed < 0:
+        return None
+    return elapsed
+
+
 # --------------------------------------------------------------------------
 # State-name normalisation
 # --------------------------------------------------------------------------
@@ -203,6 +259,14 @@ async def on_agent_state_change(
         (e.g. suppressing rapid re-fires on the same kind) can hook in
         without changing the public signature.
     """
+    # Stamp the turn-start clock the moment the agent begins working so a later
+    # terminal transition can compute a measured ``turn_duration_seconds``
+    # (FOLLOW-UP T8). This must run BEFORE the ``kind is None`` early return
+    # because ``running`` is exactly one of the non-watched states that returns
+    # early below.
+    if _is_running_state(new_state):
+        _stamp_turn_start(_extract_conversation_id(session))
+
     kind = _canonical_kind(new_state)
     if kind is None:
         # Routine transition like running/idle/paused — no push, no log
@@ -242,6 +306,14 @@ async def on_agent_state_change(
     if _is_autopilot_session(session):
         data_extra["autopilot"] = "true"
 
+    # Measure how long the agent's turn actually ran (running → this terminal
+    # state) so the dispatcher's min-duration gate can suppress genuinely-short
+    # turns (FOLLOW-UP T8). ``None`` when we never saw the running transition
+    # (e.g. process restart mid-turn) — the gate then no-ops, preserving the
+    # pre-wiring behaviour. Error-class kinds bypass the gate inside the
+    # dispatcher regardless, so a fast failure still notifies.
+    turn_duration_seconds = _pop_turn_duration(conversation_id)
+
     try:
         await _dispatcher.send_for_event(
             user_id=user_id,
@@ -250,6 +322,7 @@ async def on_agent_state_change(
             title=title,
             body=body,
             data_extra=data_extra,
+            turn_duration_seconds=turn_duration_seconds,
         )
     except Exception:  # noqa: BLE001 — last-line defence per PRD §5.6/§5.7
         # The dispatcher itself swallows FCM-level failures; anything that
