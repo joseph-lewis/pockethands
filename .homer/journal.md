@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-115 @ 2026-07-11 07:13
+- Task picked: T17 — Home/Projects lifecycle and search (first loop-verifiable parent after User-blocking wall; same as iter-113/114 diagnosis).
+- Result: question_raised (handback — no new question created)
+- Tests: skipped
+- Lint: skipped
+- Sentinel: skipped
+- Files changed: none (working tree was already clean)
+- Commit: none
+- Notes: `.homer/questions/pending/Q-20260711T070500Z.md` (T17→T17a/T17b split proposal, severity blocking) is still UNANSWERED — `ls .homer/questions/answered/` has no matching file. Per iter-108/110/113 guardrail lessons, the correct action when an unanswered pending question exists is to exit HOMER_QUESTION immediately without recon or a competing question. Did exactly that. Working tree was already clean (no revert needed).
+
 ### iter-113 @ 2026-07-11 07:03
 - Task picked: T17 — Home/Projects lifecycle and search (first loop-verifiable parent after User-blocking wall).
 - Result: question_raised
