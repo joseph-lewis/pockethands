@@ -895,6 +895,7 @@ class PushDispatcher:
         title: Optional[str] = None,
         body: Optional[str] = None,
         data_extra: Optional[Mapping[str, str]] = None,
+        turn_duration_seconds: Optional[float] = None,
     ) -> int:
         """Single shared gate for BOTH /notify/send and /ralph/notify (T-S6 / INV-4).
 
@@ -1036,6 +1037,40 @@ class PushDispatcher:
                 )
                 return 0
 
+        # Minimum-duration gate (T8 / PRD §7): non-critical kinds whose turn ran
+        # for LESS than the user's configured ``min_duration_seconds`` are
+        # suppressed — this is the "don't buzz me for a 2-second turn" toggle.
+        # Critical/error-class kinds (CRITICAL_KINDS) always bypass it (same
+        # bypass contract as quiet hours). The check only fires when the caller
+        # actually supplied a measured ``turn_duration_seconds`` — callers that
+        # don't measure elapsed time (topic-only / legacy paths) pass ``None``
+        # and behave exactly as before (no regression). A missing/malformed
+        # settings row or a ``min_duration_seconds`` of 0 (the default) fails
+        # OPEN (dispatch normally); the helper below never raises.
+        if not _is_critical(kind) and turn_duration_seconds is not None:
+            try:
+                should_suppress_dur = await self._min_duration_should_suppress(
+                    user_id=user_id,
+                    turn_duration_seconds=turn_duration_seconds,
+                )
+            except Exception:
+                logger.exception(
+                    "push: min-duration lookup failed (fail-open: allowing push) "
+                    "kind=%s user=%s",
+                    kind,
+                    user_id,
+                )
+                should_suppress_dur = False
+            if should_suppress_dur:
+                logger.info(
+                    "push suppressed: below min_duration_seconds "
+                    "(kind=%s user=%s turn_duration=%.3fs)",
+                    kind,
+                    user_id,
+                    turn_duration_seconds,
+                )
+                return 0
+
         successes = 0
 
         topic_message = build_payload(
@@ -1073,6 +1108,7 @@ class PushDispatcher:
         title: Optional[str] = None,
         body: Optional[str] = None,
         data_extra: Optional[Mapping[str, str]] = None,
+        turn_duration_seconds: Optional[float] = None,
     ) -> int:
         """Fan out one push event to a user's topic + every registered device.
 
@@ -1099,6 +1135,7 @@ class PushDispatcher:
             title=title,
             body=body,
             data_extra=data_extra,
+            turn_duration_seconds=turn_duration_seconds,
         )
 
     def _dedup_should_suppress(
@@ -1298,6 +1335,47 @@ class PushDispatcher:
         now_utc = self._now()
         now_local = now_utc.astimezone(tzinfo) if tzinfo is not None else now_utc
         return _in_quiet_window(now_local.time(), start, end)
+
+    async def _min_duration_should_suppress(
+        self, *, user_id: str, turn_duration_seconds: float
+    ) -> bool:
+        """Return True iff this turn ran SHORTER than the user's minimum (T8).
+
+        Reads the GLOBAL ``notify_settings`` row and its ``min_duration_seconds``
+        field (int seconds, default 0). Suppression fires only when the setting
+        is a positive number AND the measured ``turn_duration_seconds`` is
+        strictly below it — a turn that meets or exceeds the threshold is
+        delivered. Fails OPEN (returns False ⇒ dispatch proceeds) whenever:
+        - no session_factory is wired (tests / topic-only dispatchers),
+        - no row exists for the user,
+        - the field is missing, 0/negative, or malformed (non-numeric),
+        so a corrupt/absent settings row can never silently swallow real pushes.
+        """
+        if self._session_factory is None:
+            return False
+        session_factory = self._session_factory
+
+        def _query() -> Optional[str]:
+            with session_factory() as session:
+                row = session.get(NotifySettings, user_id)
+                return row.settings_json if row is not None else None
+
+        raw = await asyncio.to_thread(_query)
+        if not raw:
+            return False
+        try:
+            blob = json.loads(raw)
+        except (TypeError, ValueError):
+            return False
+        if not isinstance(blob, dict):
+            return False
+        raw_min = blob.get("min_duration_seconds")
+        if isinstance(raw_min, bool) or not isinstance(raw_min, (int, float)):
+            return False
+        min_duration = float(raw_min)
+        if min_duration <= 0:
+            return False
+        return turn_duration_seconds < min_duration
 
     def _delay_for(self, retry_index: int) -> float:
         """Look up the sleep duration before the (retry_index+1)-th retry.
