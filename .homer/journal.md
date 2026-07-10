@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-017 @ 2026-07-10 13:29
+- Task picked: T4 — Auto-push settings (sub-check: protected-branch toggle interaction with auto-push)
+- Result: partial (box NOT checked — T4 still has open sub-checks: default-branch targeting, per-project override vs global, push-on-every-prompt)
+- Tests: skipped (no test cmd configured for this generic-stack project)
+- Lint: skipped (no lint cmd configured)
+- Sentinel: skipped (disabled in config)
+- Files changed: docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md, .homer/guardrails.md
+- Commit: d3d19cc0
+- Notes: Worker stalled 6+ rounds re-reading sandbox_push.py/notify_settings_schema.py without changing a file (same recon-loop class as iters 13/15). Oracle Prime took over: wrote `.homer/iterations/iter-017/t4_protected_branch_check.py` importing the REAL production `maybe_auto_push`/`make_git_runner` (not a simulation) and drove it against a real throwaway git repo on `main` (a `PROTECTED_BRANCHES` member) — guard OFF (default) returned `protected-branch-skipped` with NO commit made; guard ON (`allow_protected=True`) returned `pushed` with the exact §2.3 deterministic message. Remote-verified the allowed case via `gh clone`/`gh api`: pushed branch `homer-t4-protected-allowed` (HEAD `bb946093`, message byte-for-byte, author Ralph Autopilot) and confirmed protected `main` (tip `11f4c816`) was untouched by the blocked case. Wrote the evidence table to REPORT.md and a durable guardrails lesson naming the next open sub-check (default-branch targeting). Worker resumed, ran the no-op gates (both pass), self-reviewed the diff (scoped to REPORT.md + guardrails.md only — the probe script lives under gitignored `.homer/`), staged with `git add -f` for the already-tracked guardrails.md, and committed.
+
 ### iter-015 @ 2026-07-10 13:17
 - Task picked: T4 — Auto-push settings (partial: commit-message-mode Plain/deterministic sub-check — verified this pass)
 - Result: partial (box NOT checked — T4 still has open sub-checks: AI/Auto commit-message modes, default-branch targeting, per-project override, protected-branch interaction, push-on-every-prompt)
