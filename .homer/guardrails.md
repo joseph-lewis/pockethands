@@ -483,3 +483,26 @@ Diagnosed (Oracle Prime, iter-064): the RUNNING container `openhands-app` is ima
 - **This is a transitive blocker for T5–T9, T16** (every "through-GoCode Autopilot" task): the app physically cannot reach the Ralph API.
 - **DO NOT** just widen the allow-list on the WSL box by hand — AGENTS.md rule #3 forbids opening `OPENHANDS_ALLOWED_GITHUB_LOGINS` past `joseph-lewis` until the multi-user gate is green, and the real fix is likely code (match on the OAuth *login* claim, or add the numeric `github:<id>` to `RALPH_ALLOWED_GITHUB_LOGINS`). This needs an Oracle decision.
 - **NEXT ITER — do this FIRST, do NOT re-drive the UI:** raise a `severity: blocking` question (oracle-resolvable) describing this 403 identity-mismatch, quoting `permissions.py` (sanitise+match) and `github_oauth_user_auth.py:28` (sub = `github:<numeric_id>`), and asking whether to (a) add the phone's numeric `github:<id>` to `RALPH_ALLOWED_GITHUB_LOGINS` env on WSL, or (b) patch `permissions.py`/router to gate on the `login` claim instead of the sanitised numeric sub. Include the numeric id (get it from `docker logs` JWT decode or the OAuth callback log) as context. This unblocks T5–T16. Do NOT tag `user_blocking` (the oracle CAN decide the fix approach); do NOT keep tapping the phone (the API is 403, the UI will just show empty Active Runs).
+
+### 2026-07-10 LESSON (auto-applied from oracle answer; ORACLE-LESSON Q-20260710T092455Z.md)
+
+_Auto-recorded by Homer from `Q-20260710T092455Z.md` so the next iter does not re-spiral on this blocker._
+
+1. On WSL, set the Ralph allow-list to the post-sanitisation numeric form and restart the container, e.g.: `docker exec` / compose env update so `openhands-app` sees `RALPH_ALLOWED_GITHUB_LOGINS=github-42229769`, then `docker restart openhands-app` (or `docker compose up -d` if env is baked into compose).
+2. Tail `docker logs -f openhands-app` and re-issue the phone's `GET /api/v1/ralph/active` — confirm it now returns 200 (not 403) for `user=github:42229769`.
+3. Once the 403s clear, run T5 end-to-end from the physical device `RF8R11D6J9T` against `gocode-test`: launch Autopilot, verify Active Runs, Stream, Progress, pause/needs-you, Worker/Oracle/Prime role labels, queue, completion, produced branch, and Review & Merge, and confirm the configured role models appear in logs.
+4. If 403s persist after the env change + restart, STOP and raise a new question with the fresh `docker logs` line showing the exact `user=` value and the allow-list value the gate actually loaded (env may be baked into the image rather than read at runtime — that would change the fix).
+
+### 2026-07-10 LESSON — openhands-app-run.sh is DEAD CODE; the real docker-run command is a systemd DROP-IN
+
+**Root cause found (iter-069 Oracle Prime, round 9):** setting `RALPH_ALLOWED_GITHUB_LOGINS=github-42229769` in `/home/claude/openhands-app.env` and restarting `systemctl --user restart openhands-app` did NOT propagate into the running container (`docker exec openhands-app env | grep RALPH` stayed empty) even after `daemon-reload`. Why: the systemd unit `/home/claude/.config/systemd/user/openhands-app.service` has `ExecStart=/home/claude/bin/openhands-app-run.sh` at line 48 (which DOES source the env file and DOES pass `-e RALPH_ALLOWED_GITHUB_LOGINS=...`) — **but that line is overridden**. A drop-in at `/home/claude/.config/systemd/user/openhands-app.service.d/v22-env-passthrough.conf` does `ExecStart=` (reset) + `ExecStart=/usr/bin/docker run ...` (full inline redefinition) which is what systemd ACTUALLY executes (drop-ins win). That inline docker-run command had its own `-e VAR=${VAR}` list, and `RALPH_ALLOWED_GITHUB_LOGINS` was never added to it when the var was introduced — so `run.sh`'s copy of the flag was never live.
+
+**Fix applied:** edited the DROP-IN file (not run.sh, not the main unit), inserting a new line right after the `-e OPENHANDS_ALLOWED_GITHUB_LOGINS=${OPENHANDS_ALLOWED_GITHUB_LOGINS} \` line:
+```
+  -e RALPH_ALLOWED_GITHUB_LOGINS=${RALPH_ALLOWED_GITHUB_LOGINS} \
+```
+in `/home/claude/.config/systemd/user/openhands-app.service.d/v22-env-passthrough.conf`, then `systemctl --user daemon-reload && systemctl --user restart openhands-app`. Verified: `docker exec openhands-app env | grep RALPH` now shows `RALPH_ALLOWED_GITHUB_LOGINS=github-42229769`.
+
+**Takeaway for future WSL env-var changes to openhands-app:** ANY new `-e VAR=${VAR}` needed by the container MUST be added to the drop-in file `openhands-app.service.d/v22-env-passthrough.conf`'s inline `docker run` command — editing `/home/claude/bin/openhands-app-run.sh` or the main `.service` file's `ExecStart=` alone has NO EFFECT (they're shadowed). Always verify with `docker exec openhands-app env | grep <VAR>` after any restart, not just `systemctl is-active`.
+
+**Next step for T5 (worker, next iter):** the env fix is live and verified. Re-run T5 through the live phone/Marionette against `gocode-test`: launch Autopilot, verify Active Runs, Stream, Progress, pause/needs-you, Worker/Oracle/Prime role labels, queue, completion, produced branch, and Review & Merge, and confirm the configured role models appear in logs. If 403s persist, capture the exact `docker logs openhands-app` line showing `user=` and raise a fresh question — don't repeat this env-var investigation, it's already fixed and documented above.
