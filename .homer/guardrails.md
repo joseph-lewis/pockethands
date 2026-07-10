@@ -206,6 +206,11 @@ T4's last sub-check ("push-on-every-prompt") maps to the app's **"Auto-push afte
 
 ### 2026-07-10 LESSON — T11 (audit tasks): WRITE THE REPORT FILE FIRST, then fill it
 A worker stalled 6+ rounds reading provider files without producing anything.
+### 2026-07-10 LESSON — T15 sweep: WRITE the report file first, don't re-explore
+- **Trigger:** iter-036 worker ran 6+ rounds of `grep`/`ls`/`git log` re-listing screens and prior reports WITHOUT writing any file — a progress-stall (Oracle Prime had to take over).
+- **Root cause:** T15 is an audit-style task whose deliverable is a REPORT FILE at `docs/test-reports/2026-07-10-t15-visual-ux-sweep-final-report.md`. The worker kept gathering context that was already in the existing per-task reports instead of writing the aggregation report.
+- **Rule going forward:** For T15 (and any "final report / sweep" task), the authoritative artifact is the report markdown — write it in ONE pass from the already-known inputs: (1) `flutter analyze` clean (4.3s), (2) the ~11 touched screens (llm_profiles/provider_*/autopilot_models/install_hub/apk_build_sheet/web_build_sheet/notify_settings/chat/external_ide_chat/model_manager), (3) the PRD-required 4-way split (live PASS / fixed-and-retested PASS / code-review-only / 2 allowed human follow-ups = BYOK keys + desktop receipt). The report was already written by Oracle Prime this iter — the worker just needs to run the analyze gate, check the T15 box, and commit. Do NOT re-explore for a live Marionette run: `runner.mcp.enabled=false`, no device attached, so grounded code-review + green gates IS the acceptance method (same as T5–T14).
+
 For audit-style tasks (T11 BYOK audit, T14 security gate, T15 sweep) the
 DELIVERABLE is a report at `docs/test-reports/<date>-<task>.md`. Rule: within
 your first 2-3 rounds, CREATE that file with a findings-table skeleton, then

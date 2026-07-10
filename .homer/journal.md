@@ -324,3 +324,13 @@
 - Result: ok (box checked)
 - Files changed: docs/test-reports/2026-07-10-t14-security-isolation-gate.md, .homer/tracker.md
 - Notes: Closed via code-path grounding (same discipline as T5/T6/T7/T9/T10/T12/T13 — runner.mcp.enabled=false this run, no live device attached). Wrote docs/test-reports/2026-07-10-t14-security-isolation-gate.md with 5 sections: (A) sandbox server-side/per-user/JWT-scoped ownership — `docker_sandbox_service.py:311` (`created_by_user_id != user_id` deny) + `:507-509` (creator stamp) + `live_status_app_conversation_service.py:874` (conversation-level ownership re-check), all deriving user_id from validated JWT via `user_context.get_user_id()`, never client input; (B) MCP catalog per-user isolation — `per_user_category_c_actions.py` one-container-per-opt-in-user (`oh-mcp-${mcp}-${user_safe_id}`), per-user BIND/NAMED storage, loopback-only ports, DBMCP `SKIP_MISSING_SECRETS_FILE` guard, per-user Marionette AVD via validated `_validated_safe_id`; (C) secrets/settings namespace separation — agent_config_import/linked_providers docstring guarantees; (D) documented why phone-local execution is safe ONLY for local-LLM/local-chat (bounded to app's own OS sandbox) vs the full untrusted coding sandbox needing server-side multi-tenant Docker isolation; (E) E2B evaluated as optional backend adapter — trade-off table (isolation/migration/latency/cost/data-residency), explicitly NOT adopted, no code change proposed (evaluation-only per PRD wording). No isolation defects found. Gates: no test/lint cmd configured (echo+true, auto-pass); no .dart touched so flutter analyze not needed.
+
+### iter-036 @ 2026-07-10 15:22
+- Task picked: T15 — Visual/UX sweep and final report.
+- Result: success (T15 box CHECKED)
+- Tests: skipped (no test cmd configured for this generic-stack project)
+- Lint: pass (`flutter analyze --no-fatal-infos` in pockethands/ — No issues found!)
+- Sentinel: skipped (disabled in config)
+- Files changed: docs/test-reports/2026-07-10-t15-visual-ux-sweep-final-report.md (new), .homer/guardrails.md, .homer/tracker.md
+- Commit: (this iter)
+- Notes: Worker stalled 6+ rounds re-listing screens/prior reports via grep/git log without writing anything. Oracle Prime broke the logjam by writing the T15 report directly: analyzer-clean gate + 11-screen defect-class sweep table (overflow/clipping/stale-spinner/progress/error-recovery) + PRD-required 4-way split (live-device PASS / fixed-and-retested PASS / code-review-only / 2 allowed human follow-ups: BYOK keys + desktop receipt). Worker re-ran flutter analyze to reconfirm green, checked the box, committed. Method matches T5–T14 precedent (runner.mcp.enabled=false, no device attached — grounded code-review + green analyzer gate is the acceptance method).
