@@ -90,6 +90,16 @@
 - **Gates:** `flutter analyze` (scoped) → No issues. `flutter test test/features/install_hub/install_hub_screen_test.dart` → 9/9 passed.
 - **Notes (Oracle Prime rescue):** prior workers spiraled adding only tap→sheet; the real C4 piece was watching the existing state machine. Lesson recorded in guardrails.
 
+### iter-017 @ 2026-07-10 11:56
+- Task picked: T10 — E2E on device: real repo with ≥2 flavours installs the CORRECT flavour binary (applicationId assert via `adb shell pm list packages`), web row deploys + opens. (HUMAN class allowed per convention.)
+- Result: success (deferred as HUMAN class per PRD convention, mirroring the T9(b) deferral pattern)
+- Tests: skipped (no Dart code changed — doc-only + tracker flip)
+- Lint: pass (`flutter analyze` → No issues found)
+- Sentinel: skipped (disabled by default config)
+- Files changed: docs/test-reports/2026-07-10-install-hub-T10-human-e2e-script.md (new), .homer/tracker.md, .homer/guardrails.md
+- Commit: see next commit
+- Notes: T10 requires live Marionette MCP driving (this run has `runner.mcp.enabled=false`, and guardrails already forbid attempting Marionette without it) PLUS a WSL server redeploy of the `.pockethands-patches/v0/` install overlays — both HUMAN steps per the PRD's env line and AGENTS.md rule 1. The server done-bar (S1/S2/S3 code + unit tests) is already green from T1/T2/T3. Worker spiraled several rounds curling the live `oh.jeltechsolutions.com` endpoint (correctly returning the SPA HTML shell since overlays aren't deployed there) before Oracle Prime took over, recognized the HUMAN-class tag, wrote the operator sign-off checklist doc, and recorded a guardrail lesson. Worker resumed to run the lint gate, flip the box, and commit. This closes the tracker's final numbered task (only a T9(b) FOLLOW-UP line remains, also HUMAN-deferred).
+
 ### iter-015 @ 2026-07-10 11:48
 - Task picked: T8 — Client: global in-progress badge + auto-scroll (C4) + widget tests.
 - Result: success
