@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-068 @ 2026-07-10 19:20
+- Task picked: T5 — Autopilot end-to-end (REOPENED)
+- Result: question_raised
+- Tests: skipped (no code change)
+- Lint: skipped (no code change)
+- Sentinel: skipped
+- Files changed: .homer/guardrails.md only (durable lesson)
+- Commit: none
+- Notes: Connected Marionette to the live phone app (fresh flutter-run VM URI from iter-059's log, port 55833), reached the Autopilot launch overflow item, but found every `/api/v1/ralph/*` call from the phone returns 403 Forbidden (confirmed live in WSL `docker logs openhands-app`). Root cause: `require_ralph_permission` in `permissions.py` sanitises `get_user_id()`'s return (`github:<numeric_id>` per `github_oauth_user_auth.py`) to `github-<numeric_id>`, but the allow-list env (`OPENHANDS_ALLOWED_GITHUB_LOGINS=joseph-lewis`) holds a GitHub *login*, not a numeric id — so the sanitised identity `github-42229769` (verified `joseph-lewis`'s numeric id via GitHub API) never matches `joseph-lewis`. This blocks ALL through-GoCode Autopilot tasks (T5-T9, T16), not just T5. Oracle Prime took over mid-iter to confirm the diagnosis and record a guardrail lesson pointing at the exact files/lines. Raised `severity: blocking` question Q-20260710T092455Z.md proposing 3 options (env-only allow-list fix, code fix to match on login claim, or documented dual-format allow-list) with a default guess (env-only fix, smallest/most reversible). Did not touch server code or WSL config — worker has no authority to edit config/allow-lists directly.
+
 ### iter-064 @ 2026-07-10 19:58
 - Task picked: T5 — Autopilot end-to-end (REOPENED, blocked on prior 405 fix not yet deployed to WSL)
 - Result: failed
