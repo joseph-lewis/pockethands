@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-077 @ 2026-07-11 01:XX
+- Task picked: FOLLOW-UP (T2) — fix pre-existing Riverpod "defunct element" assertion in `ChatEventsController._apply` (skip-forward from blocked T5 per task-skip policy; T5 is human-deferred per oracle Q-20260711T003530Z, and tracker line 31 needs live gh/sandbox forensics not runnable this iter).
+- Result: success
+- Tests: pass (`flutter test test/features/conversations/merge_events_test.dart --timeout=90s` — 5/5 passed; scoped to the touched controller's testing seam, not the whole suite per guardrail rule 6)
+- Lint: pass (`flutter analyze lib/features/conversations/chat_screen.dart` — No issues found!)
+- Sentinel: skipped (not exposed to Homer runner)
+- Files changed: pockethands/lib/features/conversations/chat_screen.dart, .homer/tracker.md, .homer/guardrails.md
+- Commit: (pending, see below)
+- Notes: Worker spiraled on T5 recon for 6 rounds (re-reading old journal/questions/guardrails without editing anything); Oracle Prime took over, applied the task-skip policy, and made the actual fix: added `!mounted` to the top-of-`_apply` guard (`if (_disposed || _paused || !mounted) return;`) so a late-resolving poll batch during the StateNotifier teardown window (a beat before `_disposed` flips) no longer calls `state=` on a defunct Consumer Element. This closes the assertion the tracker line named verbatim ("Guard the notifier update with a `mounted`/`ref.mounted`... check"). Prime recorded a durable lesson in guardrails.md; this iter finished the gates (scoped test + lint), self-reviewed the diff (7-line comment + 1-line guard change, exactly matches task scope), checked the box, and committed.
+
 ### iter-076 @ 2026-07-11 00:49
 - Task picked: T5 — Autopilot end-to-end (T5a subset per Q-20260711T003530Z oracle split)
 - Result: failed (infra-blocker fix only, no tracker box checked)
