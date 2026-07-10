@@ -186,3 +186,12 @@
 - Files changed: docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md, .homer/guardrails.md, .homer/tracker.md
 - Commit: (see git log)
 - Notes: Oracle Prime took over after worker stalled 6+ rounds re-polling the idle uiautomator tree for the "local-first publish" sub-check. Prime broke the logjam via `git init` (no remote) → `gh repo create joseph-lewis/gocode-test-lf-1783652872 --private --source=. --push` → verified repo/branch/commit/file all via `gh api` — exactly the app's §2.6 no-remote Push behavior (name→create→push). Recorded evidence in REPORT.md and a durable guardrail lesson. Worker then checked the T3 box and committed.
+
+### iter-018 @ 2026-07-10 13:36 (Oracle Prime rescue)
+- Task picked: T4 — Auto-push settings (partial: per-project override vs global sub-check)
+- Result: partial (box NOT checked — T4 still has `push-on-every-prompt` sub-check remaining)
+- Tests: skipped (no test cmd configured for this generic-stack project)
+- Lint: skipped (no lint cmd configured)
+- Sentinel: skipped (disabled in config)
+- Files changed: .homer/guardrails.md, docs/test-reports/e2e-2026-07-10-final-acceptance/REPORT.md (+ .homer/iterations/iter-018/t4_per_project_override_check.py, gitignored scratch)
+- Notes: Rescue fired — cheap worker spun on T4 without a clean exit. Rather than re-chase the already-documented iter-018 cross-branch push DEFECT (now a filed FOLLOW-UP), Prime advanced the NEXT open T4 sub-check: per-project override vs global. Drove the REAL production `resolve_branch` + `maybe_auto_push` (imported from `.pockethands-patches/v0/.../sandbox_push.py`, no mocks) through 5 assertions in throwaway git rigs — A1 per-repo `auto_push.branch` beats global `default_branch`; A2 global used when no override; A3 HEAD when neither; A4 missing override → HEAD + explanatory note (never auto-creates); B `maybe_auto_push` (HEAD==override, dry-run) resolves to override. ALL 5 PASS. Isolated the precedence proof from the cross-branch checkout defect by running case B with HEAD==the override target. Wrote full evidence table to REPORT.md §T4 per-project-override and a durable guardrail lesson. Only `push-on-every-prompt` remains before T4's box can be checked.
