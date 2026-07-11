@@ -82,6 +82,15 @@ At the start of every iteration:
    `error`, `failed`, `unavailable`, `coming soon`, `retry`, and equivalent
    placeholder/failure language. Persist unexpected visible states in
    `errors.jsonl` and apply the same blocking fix-and-retest contract.
+9. **No advertised placeholders or silent no-ops.** Inventory every
+   production-reachable control, route, platform intent, feature flag, and
+   capability fallback. No enabled or apparently enabled surface may say
+   `coming soon`, `not available yet`, `next update`, `placeholder`, or
+   equivalent; report fabricated success; silently discard input; or invoke a
+   null/stub backend. Implement and live-test the promised behavior. If a
+   capability is genuinely unsupported on a platform/build, hide or clearly
+   disable it before interaction with accurate, actionable copy. Prove test-only
+   defensive fallbacks unreachable in every production route/build.
 
 Long operations must be represented as resumable phases such as
 `triggered → server_running → app_backgrounded → resumed → completed →
@@ -265,8 +274,76 @@ persisting the checkpoint; later iterations continue observation.
   cloud→local→cloud switching on `RF8R11D6J9T`. Capture before/after screenshots
   and timestamped warmup/profile/lane transitions.
 
+- [ ] **R16 — Complete MCP authoring, import, testing, and observability.**
+  Remove unfinished MCP UX in `mcp_global_screen.dart`, `mcp_service.dart`,
+  `mcp_admin_screen.dart`, and server overlays. Implement authenticated per-user
+  persistence for Remote URL/SHTTP/SSE entries; secret-safe headers;
+  Cursor/Claude/OpenHands JSON parsing, normalization, security classification,
+  preview, conflict handling, and import; and a real isolated connection probe
+  that performs initialization plus `tools/list` with bounded resources,
+  cancellation, cleanup, redaction, SSRF defenses, and cross-user isolation.
+  Never display `OK` before a real handshake. Implement and route the
+  reconciler-log viewer. Replace tests expecting no POST or “next update” copy.
+  Live-test good, missing-executable, malformed, bad-key, refused, timeout,
+  protocol-mismatch, duplicate-import, restart, and two-user cases.
+
+- [ ] **R17 — Complete native share intake without silent data loss.** GoCode
+  is an Android share target while `SystemShareIntakeService` returns no initial
+  images and emits no warm shares. Implement cold/warm single/multiple image
+  intake, content-URI copying, MIME/byte/size validation, deduplication,
+  cancellation cleanup, account switching, process death, and
+  conversation/new-project routing. Add the iOS Share Extension or do not
+  advertise unsupported iOS share targets. Give explicit unsupported-media
+  feedback. Physically share from Photos/Files into GoCode on `RF8R11D6J9T`,
+  preview/send it, and prove no duplicate, stale, or cross-account payload.
+
+- [ ] **R18 — Close local/offline edit and synchronization shims.** Replace
+  null production checkout/commit/push/PR/handoff providers in
+  `edit_repo_providers.dart`, `local_sync_providers.dart`, and every reachable
+  entry point with account-scoped on-device Git plus owner-scoped server GitOps.
+  Support private checkout, offline edit/stage/commit/history, reconnect push,
+  PR creation, protected branches, non-fast-forward/conflict recovery,
+  idempotent persisted outbox, cancellation, restart, and account fencing.
+  Credentials remain server-side; reject path/symlink escapes and stale-account
+  jobs. Live-test offline edit→commit→reconnect→push/PR against `gocode-test`;
+  mocked provider overrides cannot complete this task.
+
+- [ ] **R19 — Production platform capability closure.** Verify every shipped
+  Android/iOS/web flavor selects real implementations for local inference,
+  voice recording/transcription, Firebase push, permissions, and lifecycle.
+  Supported Android local models must execute natively; unsupported builds hide
+  choices before selection. Native voice must record non-empty audio, upload,
+  and insert a transcript; web implements MediaRecorder or hides the mic.
+  Mobile release builds register/refresh/unregister push tokens, manage
+  subscriptions, deliver and route taps, and deep-link permanent denial to OS
+  settings. Retire legacy Ralph APNs if Firebase is canonical, otherwise fully
+  implement and real-iPhone-test it. No capability may degrade to an apparently
+  functional stub.
+
+- [ ] **R20 — Complete diagnostic and legacy navigation gaps.** Make every
+  production Autopilot dashboard caller provide working Stream, Progress, and
+  Queue navigation; replace nullable “not wired up yet” fallbacks and test
+  chat/dashboard/deep-link/push entry paths. Reject reserved Knowledge Health
+  modes at deployment or implement a fixed-destination authenticated,
+  privacy-preserving probe—never a user-triggered placeholder 503. Retain
+  build-identity-scoped R8/Flutter/native symbols and implement owner-isolated
+  crash symbolication with redaction and retention. Reconcile stale structured
+  question/local-inference deferred comments only after live proof.
+
+- [ ] **R21 — Exhaustive placeholder/no-op release audit.** Mechanically scan
+  production Dart, native manifests/extensions, server overlays, route builders,
+  providers, and tests for user-reachable `coming soon`, `not implemented`,
+  `not available yet`, `next update`, `placeholder`, `stub`, null providers,
+  unconditional success, disabled default modes, empty production streams, and
+  TODO-backed actions. Record trigger, production reachability, implementation,
+  evidence, and disposition in `PLACEHOLDER_AND_NOOP_AUDIT.md`. Drive every
+  reachable surface on physical devices/web, capturing transient SnackBars with
+  before/after UI trees and screenshots. Completion requires zero unexplained
+  production hits, fabricated successes, silent input loss, and enabled dead
+  controls.
+
 - [ ] **R15 — Independent final verification.** Run full Flutter analysis/tests,
-  overlay tests, review every artifact against R1–R14, and issue
+  overlay tests, review every artifact against R1–R21, and issue
   `VERDICT: SATISFIED` only when all boxes except a genuinely unavailable
   credential/second-account task have passed with live evidence. Any unmet
   requirement stays unchecked and reopens concrete work.
