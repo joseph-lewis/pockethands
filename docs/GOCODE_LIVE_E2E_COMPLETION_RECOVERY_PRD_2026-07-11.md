@@ -154,6 +154,23 @@ persisting the checkpoint; later iterations continue observation.
   jump-to-latest/unread state, pagination stability, reconnect, cancel, error,
   and consecutive sends.
 
+- [ ] **R14b — Local-model warmup race and model-badge state.** Reproduce the
+  2026-07-11 live-device state where a chat visibly selected the downloaded
+  `Gemma 3 270M` local model (green availability dot) but continued showing
+  “Warming up your sandbox…” for more than one hour. Trace startup ordering
+  across persisted-model hydration, `_maybeWarmExistingChat`,
+  `applyProfileSelection`, and `SandboxWarmupController`; ensure a local lane
+  never starts or retains a cloud sandbox warmup, and that an asynchronous local
+  rebind atomically cancels/hides any already-started warmup. Add a bounded
+  watchdog so any real cloud warmup transitions to ready or an actionable
+  retry/error state within the configured timeout—never an indefinite spinner.
+  Audit the model chip colours and semantics: green means downloaded/available;
+  pink/red must only communicate a clearly labelled warning/error, not normal
+  local selection. Live-test cold open, persisted-local reopen, rapid model
+  switching, failed local load, offline open, stale warmup restoration, and
+  cloud→local→cloud switching on `RF8R11D6J9T`. Capture before/after screenshots
+  and timestamped warmup/profile/lane transitions.
+
 - [ ] **R15 — Independent final verification.** Run full Flutter analysis/tests,
   overlay tests, review every artifact against R1–R14, and issue
   `VERDICT: SATISFIED` only when all boxes except a genuinely unavailable
