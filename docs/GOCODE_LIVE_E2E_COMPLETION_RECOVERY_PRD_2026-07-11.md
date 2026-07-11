@@ -1,0 +1,169 @@
+---
+tags: [project-doc, openhandapp, homer, e2e, physical-device, recovery]
+date: 2026-07-11
+status: in-progress
+---
+# GoCode Live E2E Completion Recovery PRD
+
+## Purpose
+
+Complete the live-device scenarios that the prior loop falsely closed through
+`PRIME-EXHAUSTED` or “human” relabelling. Run from merged `main`, using physical
+device `RF8R11D6J9T` and disposable GitHub repository
+`joseph-lewis/gocode-test`. Test through the real GoCode UI, fix every discovered
+product or harness defect, redeploy/reinstall as needed, and repeat until live
+evidence passes.
+
+## Non-negotiable completion contract
+
+- A checked box means the named scenario passed on the physical phone. Code
+  audit, widget tests, scripts for a future human, `PRIME-EXHAUSTED`, or task
+  relabelling do not satisfy a live task.
+- Never split a required live scenario into an `[x]` audit half plus a deferred
+  live half. Supporting tests are welcome, but the parent remains unchecked.
+- Never check a task merely to move the loop forward.
+- Genuine human blockers are only unavailable secrets/private provider keys,
+  inaccessible 2FA/CAPTCHA, a second identity not already provided, payment,
+  legal approval, or physically disconnected hardware after automated recovery.
+- A locked screen, dead VM URI, stopped `flutter run`, stale Marionette process,
+  WSL quoting error, missing Docker overlay, or operation longer than one
+  iteration is an engineering/harness problem to recover from—not a human task.
+- Every task needs distinct screenshots, timestamped logs, external effect
+  verification, and a report section. Screenshots alone cannot prove streaming;
+  use timestamped event/frame evidence where needed.
+
+## Persistent live-device harness
+
+Before feature work, create a run-owned harness under
+`.homer/e2e-runtime/` (ignored runtime state):
+
+- `device.json`: serial, app package, current PID, wake/stay-awake state.
+- `flutter.json`: managed `flutter run` PID, current VM-service URI, log path,
+  startup timestamp, restart count, and health probe result.
+- `scenario.json`: current task, phase, conversation/project/repo/job/loop IDs,
+  started/updated timestamps, next action, and artifact paths.
+- `events.jsonl`: append-only phase transitions and recovery actions.
+
+At the start of every iteration:
+
+1. Verify `RF8R11D6J9T` through ADB; wake/unlock with permitted ADB input and set
+   `svc power stayon usb`.
+2. Verify GoCode PID and the managed `flutter run` process.
+3. Probe the recorded VM URI. If stale/dead, terminate only the run-owned stale
+   process, launch `flutter run -d RF8R11D6J9T --debug` in the background,
+   discover the new URI from logs, update state atomically, and reconnect
+   Marionette.
+4. Restore the scenario checkpoint and continue its next phase. Never restart a
+   long server job merely because the iteration changed.
+5. Use ADB/UIAutomator only as a fallback or for Android system surfaces;
+   Marionette is primary for Flutter UI.
+
+Long operations must be represented as resumable phases such as
+`triggered → server_running → app_backgrounded → resumed → completed →
+effect_verified`. One iteration may start a job and exit successfully after
+persisting the checkpoint; later iterations continue observation.
+
+## Tasks
+
+- [ ] **R1 — Build and prove the persistent live-device harness.** Implement the
+  runtime/checkpoint helper, recover from a deliberately stale VM URI and a
+  stopped `flutter run`, reconnect Marionette automatically, foreground GoCode,
+  and demonstrate that a scenario resumes in the next iteration without losing
+  IDs or artifacts.
+
+- [ ] **R2 — Autopilot complete journey.** Fix remaining server packaging
+  problems (`templates/config.json.tmpl`, `wt_ensure`, or successors), deploy the
+  Mac overlay through the documented WSL path, launch Autopilot from GoCode,
+  observe Active Runs/Stream/Progress and Worker/Oracle/Prime labels, exercise
+  pause/needs-you/resume, wait across iterations until completion, verify the
+  produced GitHub branch and model-consumption logs, then Review & Merge through
+  GoCode and verify `gocode-test` remotely.
+
+- [ ] **R3 — Complete Git lifecycle and publishing settings.** Through GoCode,
+  verify fetch/pull, edit/commit/push, remote change then pull, safe merge,
+  deliberate non-fast-forward/conflict and recovery, protected-branch UX without
+  changing production policy, local-first publish, auto-push OFF/ON,
+  AI/Auto/Plain commit messages, default branch, per-project override, and
+  push-on-every-prompt. Verify exact remote refs, SHAs, authors, and messages.
+
+- [ ] **R4 — Repair and prove local GGUF/offline operation.** Reproduce and
+  symbolicate the `fcllama` SIGSEGV. Test GGUF compatibility and available ABI
+  variants; patch/replace the binding or choose a verified compatible free model
+  without weakening the feature. Complete online and fully offline local turns,
+  persistence/reopen, offline Ask/Continue decision UX, no-model UX, and network
+  recovery on the phone.
+
+- [ ] **R5 — Live notification gating.** Set quiet hours around current device
+  time through GoCode, trigger real test/agent events, prove suppression in
+  notification logs/tray, move outside the window and prove delivery, and verify
+  event-kind plus minimum-duration toggles. Desktop receipt alone may remain an
+  explicit external-device caveat.
+
+- [ ] **R6 — Website background deploy/open/redeploy.** Generate or use an
+  installable `gocode-test` web target, deploy from Install Hub, background and
+  force-stop/reopen GoCode during safe phases, prove persistent progress,
+  cancellation/retry, completion, HTTPS Open, update/redeploy, distinct variant
+  state, and no indefinite timer. Fix and live-retest defects.
+
+- [ ] **R7 — Physical APK build/install/flavors.** Deploy required APK-build
+  overlays, create/use a safe Android fixture in `gocode-test`, build through
+  Install Hub across iterations, background/reopen, install on
+  `RF8R11D6J9T`, launch it, verify package/name/icon/flavor, and exercise
+  failure/retry plus crash reporting.
+
+- [ ] **R8 — BYOK live matrix.** Test every already-configured free/BYOK profile
+  without exposing keys: refresh models, send a real turn, verify persistence
+  and useful 401/403/404/429 UX. If a provider has no configured key, record only
+  that specific provider as requiring a key; do not defer the configured matrix.
+
+- [ ] **R9 — Sandbox startup measurements and optimization.** Capture five cold
+  and five same-repo resume runs with all required phase timings, calculate
+  p50/p95, fix the largest avoidable delays, then repeat five plus five and
+  compare against ≤15s cold and ≤8s resume targets.
+
+- [ ] **R10 — Uninterrupted New Project golden journey.** New Project → natural
+  language website prompt → real files → new uniquely named GitHub repo → Home
+  and search → Install Hub deploy → open HTTPS site → request visible revision →
+  push/redeploy → verify update. Persist checkpoints but preserve one logical
+  journey and correlation chain across iterations.
+
+- [ ] **R11 — Full Android and app interaction sweep.** Live-test Home/Projects,
+  navigation/back stack, keyboard/focus, rotation, large text, semantics/tap
+  targets, contrast, auth/session recovery, permissions grant/deny/permanent
+  deny, share intent, notification/chat/project deep links, background,
+  force-stop, restart, empty/error/offline states, and visual UX. Fix and repeat.
+
+- [ ] **R12 — Failure matrix and single-user security/privacy.** Inject bounded
+  offline/DNS/401/403/404/409/422/429/500, restart, SSE interruption, Git
+  conflict, timeout, clone/build failure, and process-death cases. Verify stable
+  correlation IDs, useful phase logs, idempotent retries, and no secrets or
+  cross-user identifiers in UI/logs/artifacts.
+
+- [ ] **R13 — Dual-account isolation.** Use a second already-accessible test
+  identity if one is available without requesting payment or inaccessible 2FA;
+  prove users cannot see each other’s conversations, repos, secrets, settings,
+  MCP configuration, jobs, or notifications. If no second identity is available,
+  leave this task unchecked with the exact account prerequisite; do not mark the
+  whole PRD complete.
+
+- [ ] **R14 — True streaming, pending indicator, and follow-mode scrolling.**
+  Complete T22 end to end: correlation logging across provider→server→SSE→Flutter
+  →render, repeated ≥1,000-word and tool turns, locate/fix buffering, inline
+  pending/thinking state with no overlap, same-bubble incremental growth,
+  auto-follow while near bottom, no yank while the user reads history,
+  jump-to-latest/unread state, pagination stability, reconnect, cancel, error,
+  and consecutive sends.
+
+- [ ] **R15 — Independent final verification.** Run full Flutter analysis/tests,
+  overlay tests, review every artifact against R1–R14, and issue
+  `VERDICT: SATISFIED` only when all boxes except a genuinely unavailable
+  credential/second-account task have passed with live evidence. Any unmet
+  requirement stays unchecked and reopens concrete work.
+
+## Output
+
+Append results incrementally to
+`docs/test-reports/e2e-2026-07-11-completion-recovery/REPORT.md`, with artifacts
+under its `screenshots/` and `logs/` directories. Include a final matrix:
+live-pass, fixed-and-live-retested, unavailable credential/account prerequisite,
+and failed/unresolved. Never call a deferred or unresolved row complete.
