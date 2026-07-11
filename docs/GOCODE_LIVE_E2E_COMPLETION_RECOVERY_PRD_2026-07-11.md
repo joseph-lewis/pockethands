@@ -43,6 +43,10 @@ Before feature work, create a run-owned harness under
 - `scenario.json`: current task, phase, conversation/project/repo/job/loop IDs,
   started/updated timestamps, next action, and artifact paths.
 - `events.jsonl`: append-only phase transitions and recovery actions.
+- `errors.jsonl`: append-only, deduplicated transient-error records containing
+  timestamp, scenario/phase, source (`flutter_run`, logcat, Marionette, server,
+  or visible UI), normalized stack/error signature, first/last occurrence,
+  occurrence count, nearby correlation IDs, and artifact paths.
 
 At the start of every iteration:
 
@@ -57,6 +61,19 @@ At the start of every iteration:
    long server job merely because the iteration changed.
 5. Use ADB/UIAutomator only as a fallback or for Android system surfaces;
    Marionette is primary for Flutter UI.
+6. Keep continuous run-owned watchers on the managed Flutter log and filtered
+   package logcat for the entire scenario—not only when the worker happens to
+   inspect the screen. Match unhandled exceptions, Flutter framework assertions,
+   fatal signals, ANRs, crashes, red error surfaces, HTTP failures, warmup/job
+   failures, and repeated warnings tied to GoCode. On first occurrence, capture
+   the current screen/widget tree, ±100 log lines, process/route/scenario state,
+   and append a deduplicated `errors.jsonl` record. Watchers must survive fresh
+   Homer iterations and record errors that appear for only a few seconds.
+7. At each phase boundary and before checking any task, drain `errors.jsonl`.
+   Every new app-related signature becomes a concrete blocking defect:
+   reproduce → diagnose → focused fix → rebuild/redeploy → repeat the live phase.
+   A scenario cannot pass while it has an unresolved error signature, even if
+   the UI recovered or the error disappeared before the next screenshot.
 
 Long operations must be represented as resumable phases such as
 `triggered → server_running → app_backgrounded → resumed → completed →
@@ -69,7 +86,22 @@ persisting the checkpoint; later iterations continue observation.
   runtime/checkpoint helper, recover from a deliberately stale VM URI and a
   stopped `flutter run`, reconnect Marionette automatically, foreground GoCode,
   and demonstrate that a scenario resumes in the next iteration without losing
-  IDs or artifacts.
+  IDs or artifacts. Also prove continuous error capture by injecting a harmless
+  short-lived test error/banner and showing that the watcher preserves its
+  screenshot, logs, signature, count, and scenario context after it disappears.
+
+- [ ] **R1b — Fix disposed chat-event updates observed live.** Reproduce the
+  repeating physical-device exception
+  `ChatEventsController._pollOnce → _apply → state= → Element.markNeedsBuild`
+  with Flutter assertion `_lifecycleState != _ElementLifecycle.defunct`
+  (`chat_screen.dart` around line 880 in the 2026-07-11 build). Audit controller
+  disposal, polling cancellation, provider auto-dispose/keepalive behavior, and
+  all asynchronous state writes—not just one assignment. Stop timers/requests
+  on disposal and guard every completion path so no provider/listener updates a
+  defunct element. Add a regression test that disposes/navigates/model-switches
+  while a poll and stream update are in flight, then live-retest the original
+  warmup/local-model flow. Require zero occurrences in both managed Flutter logs
+  and package logcat over a sustained scenario; UI recovery alone is not a pass.
 
 - [ ] **R2 — Autopilot complete journey.** Fix remaining server packaging
   problems (`templates/config.json.tmpl`, `wt_ensure`, or successors), deploy the
