@@ -74,6 +74,14 @@ At the start of every iteration:
    reproduce → diagnose → focused fix → rebuild/redeploy → repeat the live phase.
    A scenario cannot pass while it has an unresolved error signature, even if
    the UI recovered or the error disappeared before the next screenshot.
+8. Logs are necessary but not sufficient: SnackBars, toasts, banners, dialogs,
+   and short-lived inline errors are not guaranteed to be emitted to Flutter or
+   Android logs. Capture a widget-tree/UIAutomator snapshot and screenshot
+   immediately before and after every consequential tap, then sample again
+   after transient UI animation settles. OCR/search those artifacts for
+   `error`, `failed`, `unavailable`, `coming soon`, `retry`, and equivalent
+   placeholder/failure language. Persist unexpected visible states in
+   `errors.jsonl` and apply the same blocking fix-and-retest contract.
 
 Long operations must be represented as resumable phases such as
 `triggered → server_running → app_backgrounded → resumed → completed →
@@ -124,6 +132,30 @@ persisting the checkpoint; later iterations continue observation.
   without weakening the feature. Complete online and fully offline local turns,
   persistence/reopen, offline Ask/Continue decision UX, no-model UX, and network
   recovery on the phone.
+
+- [ ] **R4b — Ship real on-device project download; remove the placeholder.**
+  Reproduce the physical-device Project Offline toggle that currently displays
+  `Offline download is coming soon.`. This is not acceptable degradation:
+  `offlineFileSourceProvider` is still a null T-L7c2 shim and
+  `OfflineProjectController.canDownload` therefore deliberately returns false.
+  Implement the production, authenticated, account- and repository-scoped file
+  source using the supported server/sandbox Git or repository-content path
+  (add the required Mac-authored backend overlay/API only if no safe existing
+  path exists). Materialize a complete bounded repository snapshot under
+  app-controlled device storage, preserving paths and executable/text bytes
+  safely while rejecting traversal/symlink escapes. Provide real progress,
+  byte/file totals, cancellation, resumable/retry behavior, refresh/update,
+  storage-capacity checks, atomic completion, integrity verification, and
+  cleanup/LRU eviction without cross-account leakage. Wire the Project toggle
+  to start this download and expose useful progress/error/retry state; remove
+  the `coming soon` branch and replace its test with production-source,
+  download, failure, cancellation, persistence, isolation, and eviction tests.
+  On `RF8R11D6J9T`, download `gocode-test` through GoCode, force-stop/reopen,
+  enable airplane mode, browse/read the downloaded project and complete an
+  Offline Ask with the downloaded local model, then reconnect and refresh.
+  Verify files physically exist in the app sandbox and no network request is
+  required during the offline read/Ask. Capture transient UI states and
+  timestamped client/server logs. Do not check this task based on mocks alone.
 
 - [ ] **R5 — Live notification gating.** Set quiet hours around current device
   time through GoCode, trigger real test/agent events, prove suppression in
