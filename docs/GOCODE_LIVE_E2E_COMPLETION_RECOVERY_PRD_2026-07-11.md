@@ -119,6 +119,36 @@ persisting the checkpoint; later iterations continue observation.
   produced GitHub branch and model-consumption logs, then Review & Merge through
   GoCode and verify `gocode-test` remotely.
 
+- [ ] **R2b — Remove phone-side PRD attachment requirement from legacy
+  Autopilot commands.** Reproduce the transient `Attach a PRD markdown file to
+  start an Autopilot loop.` SnackBar emitted by the legacy `/ralph` start path.
+  A phone user must never need to create, locate, or attach `prd.md`. Unify
+  `/ralph`, `/autopilot`, the composer overflow action, send-button long press,
+  auto-routing, and suggestion-chip acceptance behind the same synthesis flow:
+  accept the user's natural-language objective, ask bounded clarifying questions
+  when materially ambiguous, internally generate and persist the checkbox PRD,
+  preview it only on demand, then start the loop. Preserve explicit markdown
+  attachment only as an optional advanced import/queue action—not a prerequisite.
+  Remove or rewrite `SlashCommandNeedsPrd` for start, update help/copy/tests, and
+  live-prove terse, detailed, ambiguous, and explicit `/ralph` requests on
+  `RF8R11D6J9T` without opening a file picker or showing attachment guidance.
+
+- [ ] **R2c — Live question/answer mobile UX and continuation.** Through a real
+  GoCode Autopilot synthesis and a separate in-loop escalation, force the model
+  to ask questions before proceeding. On `RF8R11D6J9T`, test one question,
+  multiple questions, single-select, multi-select, always-available Other/free
+  text, keyboard open/close, validation, submit loading, duplicate-tap
+  prevention, retry after network loss/5xx, stale 403/404 rounds, app
+  background/reopen, and rotation/font scaling. Verify questions are readable,
+  scrollable, reachable above the composer/keyboard, visually associated with
+  the requesting model/Autopilot run, and accessible by semantics/focus order.
+  Submit answers through the UI, prove the exact round ID/payload server-side,
+  show an unambiguous sent state and transcript echo, and verify synthesis or the
+  paused loop automatically continues using those answers. Capture every
+  transient state with screenshots/UI trees and client/server correlation logs.
+  Existing widget and mocked HTTP tests are useful regression coverage but are
+  not completion evidence for this task.
+
 - [ ] **R3 — Complete Git lifecycle and publishing settings.** Through GoCode,
   verify fetch/pull, edit/commit/push, remote change then pull, safe merge,
   deliberate non-fast-forward/conflict and recovery, protected-branch UX without
