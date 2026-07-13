@@ -121,12 +121,144 @@ persisting the checkpoint; later iterations continue observation.
   and package logcat over a sustained scenario; UI recovery alone is not a pass.
 
 - [ ] **R2 — Autopilot complete journey.** Fix remaining server packaging
-  problems (`templates/config.json.tmpl`, `wt_ensure`, or successors), deploy the
-  Mac overlay through the documented WSL path, launch Autopilot from GoCode,
-  observe Active Runs/Stream/Progress and Worker/Oracle/Prime labels, exercise
-  pause/needs-you/resume, wait across iterations until completion, verify the
-  produced GitHub branch and model-consumption logs, then Review & Merge through
-  GoCode and verify `gocode-test` remotely.
+  as bounded checkpoints below; this umbrella remains unchecked until R2.1–R2.6
+  all pass with one correlation chain.
+
+- [ ] **R2.1 — Repair and deploy Autopilot packaging.** Fix
+  `templates/config.json.tmpl`, `wt_ensure`, and successors in Mac-authored
+  overlays, deploy through the runbook, and prove a clean fresh container has
+  every required file/helper before touching the phone.
+- [ ] **R2.2 — Synthesize and start through GoCode.** On the phone, submit a
+  natural-language objective, prove classifier/synthesis/PRD persistence and
+  loop start, and capture correlated client/server/watcher evidence with no
+  warmup, attachment, 4xx, or 5xx failure.
+- [ ] **R2.2q — Cursor-style queued prompts and truthful chat working state.**
+  Treat the 2026-07-11 physical-device screenshot with two faded user prompts,
+  no queue banner/actions, and no `Working on it…` placeholder as a failing
+  baseline—not as successful queue testing. First correlate the UI, client
+  journal, `/send-message`, `/pending-messages`, event stream, and server agent
+  state to determine for each prompt whether it was actively accepted, queued,
+  cancelled, failed, or stranded as an optimistic-only row. Fix the complete
+  lifecycle rather than only restyling it. Preserve and compare against
+  `docs/test-reports/e2e-2026-07-11-chat-queue-failing-baseline.png`:
+
+  - Model exactly one active turn plus an ordered, server-authoritative queue.
+    A rapid second/subsequent send must enqueue atomically even while the first
+    POST or state poll is in flight; never route from a stale `AgentStatus`, lose
+    a prompt, send two prompts concurrently, or leave duplicate/faded bubbles.
+    Persist queue identity, order, text, state, idempotency key, timestamps, and
+    conversation/account scope across navigation, keyboard close, background,
+    force-stop/reopen, reconnect, server restart, and task-id→conversation-id
+    handoff.
+  - Match Cursor's useful controls: a compact `N queued` banner immediately
+    above the composer; expand to view full prompts and queue positions; edit,
+    remove, and drag-reorder any not-yet-dispatched prompt at any time; confirm
+    server success or visibly roll back/retry. Provide a distinct explicit
+    `Stop current response` action for the active turn—deleting a queued prompt
+    must never cancel the active turn, and stopping the active turn must not
+    silently discard the remaining queue. Do not use a racy clear-all/re-add
+    sequence or a local-only delete that the server may later deliver.
+  - Render every send state truthfully. The user prompt appears immediately at
+    normal readable opacity with an accessible `Sending`, `Queued #N`,
+    `Running`, `Failed`, or `Cancelled` state. Put the assistant
+    `Working on it…` typing placeholder in the transcript directly beneath the
+    active user prompt—where the answer will appear—not permanently above the
+    composer. On first assistant delta, replace that exact placeholder in place
+    with the same incrementally growing assistant bubble. Show a compact
+    thinking/tool-paused state only while genuinely awaiting output, and never
+    overlap it with an already-streaming/completed reply or show it for queued
+    prompts that have not started.
+  - Define question precedence. If the active model asks one or multiple
+    questions, keep later ordinary prompts safely queued, surface the question
+    card and pending-question affordance, accept/retry the answer exactly once,
+    and resume the same turn before draining later prompts unless the user
+    explicitly reorders/removes them. Editing/removing queued prompts while a
+    question is open must remain safe.
+  - Add structured lifecycle logging for
+    `intent_created → post_started → accepted|queued(position,id) →
+    dispatched → first_delta → streaming → awaiting_question|tool_wait →
+    completed|cancelled|failed → reconciled`, carrying redacted
+    conversation/message/queue/request/correlation IDs and queue revision.
+    Reconcile by stable IDs, not message text, including identical prompts.
+  - Add unit/widget/server tests plus a real `RF8R11D6J9T` E2E burst matrix:
+    2, 5, and 10 rapid prompts; identical texts; edit/delete/reorder before
+    dispatch; stop active while queued items remain; model question mid-queue;
+    offline/reconnect; app background/kill/reopen; server restart; send and
+    queue 401/409/429/500/timeouts; streaming/tool turns; and active completion
+    racing a queue mutation. Verify remote file/commit effects occur once and
+    in displayed order. Capture screenshots/UI trees and correlated client and
+    server logs for active, queued-expanded, edited, removed, question,
+    streaming, cancelled, failed/retry, and recovered states.
+- [ ] **R2.2b — Background launch and chat-owned Autopilot progress UX.**
+  This is a final evidence gate, not one atomic iteration. It remains unchecked
+  until R2.2b.1–R2.2b.6 all pass for one correlated run and the checkpoint
+  artifacts contain no unresolved watcher signature. A child may be checked
+  once its named live checkpoint passes; a later product fix must retest only
+  affected children plus this parent audit, not erase unrelated banked proof.
+- [ ] **R2.2b.1 — Launch transition and chat-local thinking.** Reproduce the
+  baseline, launch from one entry point, and prove synthesis/startup shows the
+  existing inline pending/thinking/working animation only in the originating
+  chat. Replace it promptly with a concise Autopilot-started transcript event
+  when the loop starts. Capture UI trees, screenshots, IDs, and timestamped
+  client/server logs through `requested → synthesized → starting → running`.
+- [ ] **R2.2b.2 — No global launch UI leakage.** Prove the persistent Home
+  SnackBar `Plan ready — building it autonomously now.` with `View PRD` is gone.
+  Home, Projects, Settings, unrelated chats, and every bottom tab must contain
+  no global banner/SnackBar while the loop continues. Use
+  `docs/test-reports/e2e-2026-07-11-autopilot-background-progress/home-global-plan-ready-regression.png`
+  as the failing baseline.
+- [ ] **R2.2b.3 — Collapsed and expanded chat progress.** In the originating
+  chat, prove `AutopilotRoofBanner` is the single live progress surface under
+  the app bar: collapsed by default with status, mini progress, current
+  task/iteration, and expand affordance; expanded with checklist,
+  Stream/Progress, Worker/Oracle/Prime, runtime/ETA/tokens, pending questions,
+  Stop, View PRD, and Open full report. Do not duplicate it in a composer strip.
+- [ ] **R2.2b.4 — Background, reopen, and deep-link continuity.** While the
+  correlated loop stays server-side, complete R2.2b.4a–R2.2b.4d against one
+  persisted correlation chain. This is a parent evidence gate; do not repeat a
+  passed child merely because a later child needs a product fix.
+- [ ] **R2.2b.4a — Establish one observable continuity baseline.** Start or
+  recover exactly one real running Autopilot loop, record its conversation,
+  project, loop, task, iteration, and progress IDs, and persist the correlation
+  plus initial screenshot/UI tree/client+server logs before any lifecycle action.
+  A sandbox warmup or chat whose loop is not observable is not a baseline.
+- [ ] **R2.2b.4b — Tab, background, and lock continuity.** Against the R2.2b.4a
+  baseline, navigate every bottom tab, background/foreground, and lock/unlock.
+  Prove the same IDs remain, progress resumes, no launch UI leaks globally, and
+  the server-side loop was neither duplicated nor restarted.
+- [ ] **R2.2b.4c — Force-stop and reopen continuity.** Force-stop and reopen
+  GoCode while the same baseline loop remains server-side. Prove the same
+  conversation/project/loop IDs and current progress recover without replaying
+  launch UI or starting a replacement loop.
+- [ ] **R2.2b.4d — Conversation deep-link continuity.** On a build containing
+  the host-scoped Android intent filters and app-level deep-link listener,
+  invoke `oh://conversations/<baseline-conversation-id>`. Prove Android resolves
+  it to GoCode MainActivity (not the OAuth CallbackActivity), the matching chat
+  opens, OAuth callback hosts still resolve to flutter_web_auth_2, and the same
+  loop/progress IDs remain visible. Preserve `adb am start -W` output,
+  screenshot/UI tree, and correlated logs.
+- [ ] **R2.2b.5 — Needs-you and terminal summary.** Exercise a pending question,
+  then terminal completion. Remove working animation; retain a compact chat
+  summary with result, tasks, branch/commits, failures/caveats; and expose Review
+  & Merge/Open report from the completed banner or summary.
+- [ ] **R2.2b.6 — Entry-point and evidence audit.** Live-test long-press,
+  overflow, `/autopilot`, auto-route, and suggestion-chip entry points on
+  `RF8R11D6J9T`. At least one full path must carry one correlation chain through
+  R2.2b.1–R2.2b.5; the remaining entry points may stop after proving equivalent
+  launch routing. Audit distinct screenshots/UI trees, watcher errors, and
+  timestamped logs before checking the R2.2b parent.
+- [ ] **R2.3 — Observe active execution.** Verify Active Runs, live Stream,
+  Progress, and Worker/Oracle/Prime labels across at least two iterations while
+  preserving loop/conversation/project IDs.
+- [ ] **R2.4 — Pause, question, answer, and resume.** Exercise user pause,
+  needs-you clarification, phone answer submission, automatic continuation, app
+  background/reopen, and server restart without losing the run.
+- [ ] **R2.5 — Complete and verify Git artifact.** Wait to terminal completion
+  and verify the produced `gocode-test` branch, commits, model-consumption logs,
+  remote refs, and no unresolved watcher signature.
+- [ ] **R2.6 — Review and merge through GoCode.** Open Review & Merge on the
+  phone, inspect diff/checks, merge safely, and verify the remote default branch
+  and final mobile state.
 
 - [ ] **R2b — Remove phone-side PRD attachment requirement from legacy
   Autopilot commands.** Reproduce the transient `Attach a PRD markdown file to
