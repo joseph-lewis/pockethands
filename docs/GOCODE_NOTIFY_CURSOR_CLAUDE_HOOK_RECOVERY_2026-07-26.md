@@ -3,7 +3,7 @@ tags: [project-doc, pockethands, gocode-notify, cursor, claude-code, ide-hooks, 
 date: 2026-07-26
 status: complete
 ---
-# GoCode Notify 0.6.5 — Cursor and Claude Hook Recovery
+# GoCode Notify 0.6.5–0.6.6 — Cursor and Claude Hook Recovery
 
 ## Summary
 
@@ -12,6 +12,8 @@ but local Cursor and Claude notifications had regressed. Version 0.6.5 repairs
 Cursor's invalid hook schema, restores standalone Claude completion/question
 hooks without duplicate Cursor pushes, tightens `doctor`, and guarantees a
 completion fallback when auto-push is enabled but performs no notifying action.
+Version 0.6.6 follows with a narrow Claude notification-classification fix:
+only notification types that require human input produce “Agent needs you.”
 
 ## Root Causes
 
@@ -31,6 +33,10 @@ completion fallback when auto-push is enabled but performs no notifying action.
 5. Cursor treats hook stdout as a JSON protocol response. The notifier's normal
    human-readable success line was harmless to delivery but appeared as
    `Failed to parse JSON response from hook` in Cursor's hook log.
+6. Claude's `Notification` event now includes both input-requiring classes and
+   informational/completion classes. The 0.6.5 dispatcher forwarded all of them
+   as `awaiting_input`, so `agent_completed` or `auth_success` could produce a
+   misleading “Agent needs you” push.
 
 ## What Changed
 
@@ -48,6 +54,10 @@ completion fallback when auto-push is enabled but performs no notifying action.
 - Lifecycle hook commands pass `--quiet`, keeping stdout empty while preserving
   phone and desktop notification side effects.
 - Package/version/lock metadata and the README changelog were bumped to 0.6.5.
+- The 0.6.6 hotfix adds a Claude matcher for `permission_prompt`,
+  `idle_prompt`, `elicitation_dialog`, and `agent_needs_input`; the dispatcher
+  also validates `notification_type` so existing 0.6.5 installs are protected
+  immediately when their `@latest` command resolves 0.6.6.
 
 ## Architecture / Design Decisions
 
@@ -76,19 +86,21 @@ loop lifecycle path.
 ## Testing / Verification
 
 - TypeScript typecheck passed.
-- Full package suite passed: 537/537 tests.
+- Full package suite passed: 540/540 tests after the 0.6.6 hotfix.
 - Regression coverage includes:
   - valid direct Cursor question-hook schema;
   - migration of malformed nested Cursor entries;
   - Cursor-imported Claude Stop/Notification suppression;
   - standalone Claude completion/question forwarding;
+  - input-only Claude Notification matching and defensive payload filtering;
+  - suppression of Claude informational/completion notification classes;
   - clean-tree completion fallback and commit-failure error fallback;
   - GoCode Sync not satisfying Notify's doctor checks;
   - quiet lifecycle hooks producing no stdout for Cursor to misparse.
 
 ## Install / Release
 
-After publishing 0.6.5:
+After publishing 0.6.6:
 
 ```sh
 npx -y @trygocode/notify@latest setup

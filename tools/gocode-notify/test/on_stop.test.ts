@@ -33,7 +33,13 @@ import {
   AUTOPILOT_OWNS_TURN_ENV,
   type OnStopOptions,
 } from "../src/on_stop.js";
-import { cmdOnNotification, cmdOnStop, readStdinIfPipe } from "../src/cli.js";
+import {
+  CLAUDE_INPUT_NOTIFICATION_TYPES,
+  cmdOnNotification,
+  cmdOnStop,
+  parseClaudeNotificationType,
+  readStdinIfPipe,
+} from "../src/cli.js";
 import type { PushOnStopOptions, PushResult } from "../src/push.js";
 import type { SendPayload, SendResult } from "../src/send.js";
 import type { ResolveResult } from "../src/config.js";
@@ -363,6 +369,7 @@ test("on-notification forwards standalone Claude question as awaiting_input", as
       hookStdin: JSON.stringify({
         hook_event_name: "Notification",
         session_id: "claude-session",
+        notification_type: "agent_needs_input",
       }),
       sendCommandImpl: async (args) => {
         forwarded = args;
@@ -375,6 +382,68 @@ test("on-notification forwards standalone Claude question as awaiting_input", as
   assert.ok(forwarded!.includes("awaiting_input"));
   assert.ok(forwarded!.includes("claude_code"));
   assert.ok(forwarded!.includes("question"));
+});
+
+test("on-notification forwards every supported user-input notification type", async () => {
+  assert.deepEqual(
+    [...CLAUDE_INPUT_NOTIFICATION_TYPES],
+    ["permission_prompt", "idle_prompt", "elicitation_dialog", "agent_needs_input"],
+  );
+  for (const notificationType of CLAUDE_INPUT_NOTIFICATION_TYPES) {
+    let forwarded = 0;
+    const code = await cmdOnNotification(["--source", "claude_code"], {
+      hookStdin: JSON.stringify({
+        hook_event_name: "Notification",
+        notification_type: notificationType,
+      }),
+      sendCommandImpl: async () => {
+        forwarded++;
+        return 0;
+      },
+    });
+    assert.equal(code, 0);
+    assert.equal(forwarded, 1, `${notificationType} requires user attention`);
+  }
+});
+
+test("on-notification suppresses standalone Claude non-input notification types", async () => {
+  for (const notificationType of [
+    "auth_success",
+    "elicitation_complete",
+    "elicitation_response",
+    "agent_completed",
+  ]) {
+    let forwarded = 0;
+    const code = await cmdOnNotification(["--source", "claude_code"], {
+      hookStdin: JSON.stringify({
+        hook_event_name: "Notification",
+        notification_type: notificationType,
+      }),
+      sendCommandImpl: async () => {
+        forwarded++;
+        return 0;
+      },
+    });
+    assert.equal(code, 0);
+    assert.equal(forwarded, 0, `${notificationType} must not say "Agent needs you"`);
+  }
+});
+
+test("on-notification preserves legacy payloads without notification_type", async () => {
+  let forwarded = 0;
+  const code = await cmdOnNotification(["--source", "claude_code"], {
+    hookStdin: JSON.stringify({
+      hook_event_name: "Notification",
+      session_id: "legacy-claude-session",
+    }),
+    sendCommandImpl: async () => {
+      forwarded++;
+      return 0;
+    },
+  });
+  assert.equal(code, 0);
+  assert.equal(forwarded, 1);
+  assert.equal(parseClaudeNotificationType("not-json"), undefined);
 });
 
 // ── T-N4: project label always carries a name (cwd-basename fallback) ───────────

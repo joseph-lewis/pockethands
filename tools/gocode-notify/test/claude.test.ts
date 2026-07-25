@@ -16,6 +16,7 @@ import {
   CLAUDE_RUNTIME_NAME,
   MCP_SERVER_NAME,
   CLAUDE_HOOK_COMMANDS,
+  CLAUDE_NOTIFICATION_MATCHER,
   SKILL_CONTENT,
 } from "../src/claude.js";
 import { defaultConfigWriter, pendingConfigWriter } from "../src/setup.js";
@@ -87,6 +88,13 @@ test("fresh install writes the Stop + Notification hooks, the MCP entry, and the
     /on-notification --source claude_code/,
     "Notification uses the payload-aware dispatcher so Cursor imports can be suppressed",
   );
+  assert.equal(
+    s.hooks.Notification[0].matcher,
+    CLAUDE_NOTIFICATION_MATCHER,
+    "Notification hook runs only for user-input notification classes",
+  );
+  assert.doesNotMatch(CLAUDE_NOTIFICATION_MATCHER, /agent_completed/);
+  assert.doesNotMatch(CLAUDE_NOTIFICATION_MATCHER, /auth_success/);
 
   const skill = await fs.readFile(claudeSkillPath(home), "utf8");
   assert.equal(skill, SKILL_CONTENT);

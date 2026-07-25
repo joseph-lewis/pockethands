@@ -894,11 +894,44 @@ export async function cmdOnStop(args: readonly string[], deps: OnStopCommandDeps
 }
 
 /**
+ * Claude Notification types that actually mean the agent is waiting for the
+ * user. This defensive payload filter protects users who upgraded the executable
+ * to 0.6.6 through `@latest` but have not rerun setup yet, so their installed
+ * 0.6.5 Notification group still has no matcher.
+ */
+export const CLAUDE_INPUT_NOTIFICATION_TYPES = new Set([
+  "permission_prompt",
+  "idle_prompt",
+  "elicitation_dialog",
+  "agent_needs_input",
+]);
+
+/**
+ * Extract Claude Code's notification discriminator. A missing/invalid payload
+ * returns undefined so legacy Claude versions (whose Notification stdin did not
+ * include `notification_type`) retain the historical awaiting-input behavior.
+ */
+export function parseClaudeNotificationType(hookStdin: string | undefined): string | undefined {
+  if (!hookStdin || hookStdin.trim() === "") return undefined;
+  try {
+    const parsed = JSON.parse(hookStdin) as unknown;
+    if (!parsed || typeof parsed !== "object") return undefined;
+    const notificationType = (parsed as Record<string, unknown>).notification_type;
+    return typeof notificationType === "string" && notificationType.trim() !== ""
+      ? notificationType.trim()
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Handle Claude Code's `Notification` hook while avoiding Cursor's third-party
- * import duplicate. Standalone Claude payloads are forwarded to the normal
- * awaiting-input send. Cursor-imported payloads carry `cursor_version` and are
- * ignored because Cursor does not support the Claude Notification event and its
- * native question hook is authoritative when available.
+ * import duplicate and non-input notification classes. Standalone Claude input
+ * requests are forwarded to the normal awaiting-input send. Known non-input
+ * events (`auth_success`, elicitation completion/response, `agent_completed`)
+ * are ignored. Cursor-imported payloads carry `cursor_version` and are ignored
+ * because Cursor's native question hook is authoritative when available.
  */
 export async function cmdOnNotification(
   args: readonly string[],
@@ -915,6 +948,13 @@ export async function cmdOnNotification(
       ? deps.hookStdin
       : await (deps.readStdin ?? readStdinIfPipe)();
   if (isClaudeHookImportedByCursor(source, hookStdin)) return 0;
+  const notificationType = parseClaudeNotificationType(hookStdin);
+  if (
+    notificationType !== undefined &&
+    !CLAUDE_INPUT_NOTIFICATION_TYPES.has(notificationType)
+  ) {
+    return 0;
+  }
 
   const forwarded = [
     "--kind",

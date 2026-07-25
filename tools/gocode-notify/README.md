@@ -530,6 +530,17 @@ npm publish, real-device E2E), see
 
 ## Changelog
 
+### 0.6.6
+
+- **Claude questions are now classified by notification type.** Setup installs
+  the `Notification` hook only for `permission_prompt`, `idle_prompt`,
+  `elicitation_dialog`, and `agent_needs_input`. The dispatcher repeats that
+  check from stdin so existing 0.6.5 hook configs are protected immediately by
+  `@latest`, even before setup is rerun.
+- Non-input events such as `auth_success`, `elicitation_complete`,
+  `elicitation_response`, and `agent_completed` no longer produce a misleading
+  “Agent needs you” notification or duplicate the Claude `Stop` completion.
+
 ### 0.6.5
 
 - **Fixed Cursor lifecycle notifications on current Cursor releases.** The

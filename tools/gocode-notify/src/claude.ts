@@ -79,6 +79,17 @@ export const CLAUDE_HOOK_COMMANDS: Readonly<Record<string, string>> = {
 };
 
 /**
+ * Claude `Notification` types that genuinely require the user's attention. The
+ * dispatcher independently applies the same values as a defensive payload check
+ * for existing 0.6.5 installs whose matcher stays empty until setup reruns.
+ *
+ * Deliberately excluded: `auth_success`, `elicitation_complete`,
+ * `elicitation_response`, and `agent_completed`.
+ */
+export const CLAUDE_NOTIFICATION_MATCHER =
+  "permission_prompt|idle_prompt|elicitation_dialog|agent_needs_input";
+
+/**
  * The Claude event we DELIBERATELY do not register and actively scrub on every
  * setup. We used to fire a `finished` push on `SubagentStop` ("Subagent done"),
  * but a notification should only land when the MAIN agent finishes its turn —
@@ -213,9 +224,13 @@ function stripOurHooks(groups: unknown[]): { groups: unknown[]; removed: boolean
   return { groups: out, removed };
 }
 
-/** Build the matcher group we add for a single event. */
-function ourHookGroup(command: string): Record<string, unknown> {
-  return { hooks: [{ type: "command", command }] };
+/** Build the hook group we add for a single event. */
+function ourHookGroup(event: string, command: string): Record<string, unknown> {
+  const group: Record<string, unknown> = {
+    hooks: [{ type: "command", command }],
+  };
+  if (event === "Notification") group.matcher = CLAUDE_NOTIFICATION_MATCHER;
+  return group;
 }
 
 /**
@@ -230,7 +245,7 @@ function mergeHooks(settings: Record<string, unknown>): void {
   for (const [event, command] of Object.entries(CLAUDE_HOOK_COMMANDS)) {
     const existing = Array.isArray(hooks[event]) ? (hooks[event] as unknown[]) : [];
     const preserved = stripOurHooks(existing).groups;
-    preserved.push(ourHookGroup(command));
+    preserved.push(ourHookGroup(event, command));
     hooks[event] = preserved;
   }
   // Migrate old installs: strip OUR command from any event we no longer install
