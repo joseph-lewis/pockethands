@@ -26,7 +26,15 @@ import { serveStdio, type McpDeps } from "./mcp.js";
 import { setup, type SetupOptions } from "./setup.js";
 import { uninstall, type UninstallOptions } from "./uninstall.js";
 import { cmdConfig } from "./config.js";
-import { onStop, type OnStopOptions, clickTarget, projectLabel } from "./on_stop.js";
+import {
+  onStop,
+  isClaudeHookImportedByCursor,
+  parseCursorStopStatus,
+  cursorStopStatusToKind,
+  type OnStopOptions,
+  clickTarget,
+  projectLabel,
+} from "./on_stop.js";
 import {
   notifyDesktop,
   requestDesktopPermission,
@@ -51,6 +59,7 @@ export const COMMANDS = [
   "uninstall",
   "config",
   "on-stop",
+  "on-notification",
   "launch",
 ] as const;
 
@@ -118,6 +127,7 @@ export function printHelp(): void {
       "  uninstall  Remove entries this tool added",
       "  config     Get/set Notify settings (get | set <key> <value> | pull)",
       "  on-stop    End-of-turn dispatcher (auto-push or finished ping)",
+      "  on-notification  Needs-input hook dispatcher (embedded-Cursor aware)",
       "  launch     Hand a big task off to your GoCode server (alias: autopilot)",
       "",
       "  -h, --help       Show this help",
@@ -380,19 +390,20 @@ export async function fireSendDesktop(
 export async function cmdSend(args: readonly string[], deps: SendCommandDeps = {}): Promise<number> {
   const flags = parseFlags(args);
   const agent = isAgentDriven(flags);
+  const quiet = flagBool(flags, "quiet");
   const sink = deps.sink ?? stdoutSink;
 
   const kind = flagString(flags, "kind");
   if (kind === undefined) {
     const detail = `--kind is required (one of: ${NOTIFY_KINDS.join(", ")})`;
     if (agent) sink({ step: "validate", ok: false, detail });
-    else console.error(`gocode-notify send: ${detail}`);
+    else if (!quiet) console.error(`gocode-notify send: ${detail}`);
     return 2;
   }
   if (!isNotifyKind(kind)) {
     const detail = `invalid --kind "${kind}" (expected one of: ${NOTIFY_KINDS.join(", ")})`;
     if (agent) sink({ step: "validate", ok: false, detail });
-    else console.error(`gocode-notify send: ${detail}`);
+    else if (!quiet) console.error(`gocode-notify send: ${detail}`);
     return 2;
   }
 
@@ -441,13 +452,13 @@ export async function cmdSend(args: readonly string[], deps: SendCommandDeps = {
         ? ` (delivered to ${result.sent} device${result.sent === 1 ? "" : "s"})`
         : "";
     if (agent) sink({ step: "send", ok: true, detail: `sent ${payload.kind}${where}` });
-    else console.log(`✓ Sent ${payload.kind}${where}.`);
+    else if (!quiet) console.log(`✓ Sent ${payload.kind}${where}.`);
   } else {
     // Offline / failed → queue for the next send. Still exit 0 (non-blocking).
     await enqueue(payload, deps);
     const detail = `${payload.kind} not delivered (${result.error}); queued for retry`;
     if (agent) sink({ step: "send", ok: false, detail });
-    else console.error(`gocode-notify send: ${detail}.`);
+    else if (!quiet) console.error(`gocode-notify send: ${detail}.`);
   }
   // PRD §4.4: a failed notification must NEVER block a hook — always exit 0.
   return 0;
@@ -822,6 +833,7 @@ export interface OnStopCommandDeps extends PathOpts {
 export async function cmdOnStop(args: readonly string[], deps: OnStopCommandDeps = {}): Promise<number> {
   const flags = parseFlags(args);
   const agent = isAgentDriven(flags);
+  const quiet = flagBool(flags, "quiet");
   const sink = deps.sink ?? stdoutSink;
 
   // Read the hook's stdin JSON (T-CUR1 / PRD §8.5). The Cursor `stop` hook pipes
@@ -858,6 +870,7 @@ export async function cmdOnStop(args: readonly string[], deps: OnStopCommandDeps
       : result.mode === "send"
         ? result.send?.ok === true
         : undefined;
+  const fallbackKind = cursorStopStatusToKind(parseCursorStopStatus(hookStdin));
   const detail =
     result.mode === "push"
       ? `auto-push: ${result.push?.outcome ?? "unknown"}${delivered ? " (notified)" : ""}`
@@ -867,15 +880,56 @@ export async function cmdOnStop(args: readonly string[], deps: OnStopCommandDeps
           ? "deduped: another source already notified for this run"
           : result.mode === "autopilot-suppressed"
             ? "autopilot-suppressed: an Autopilot loop owns this turn's ping"
-            : `finished ${delivered ? "delivered" : "not delivered"}`;
+            : result.mode === "embedded-claude-suppressed"
+              ? "embedded-claude-suppressed: native Cursor hook owns this turn"
+              : `${fallbackKind} ${delivered ? "delivered" : "not delivered"}`;
 
   if (agent) {
     sink({ step: "on-stop", ok: true, detail });
-  } else {
+  } else if (!quiet) {
     console.log(`✓ on-stop (${result.mode}): ${detail}`);
   }
   // PRD §0.5 / §4.4: a stop hook must NEVER block the turn — always exit 0.
   return 0;
+}
+
+/**
+ * Handle Claude Code's `Notification` hook while avoiding Cursor's third-party
+ * import duplicate. Standalone Claude payloads are forwarded to the normal
+ * awaiting-input send. Cursor-imported payloads carry `cursor_version` and are
+ * ignored because Cursor does not support the Claude Notification event and its
+ * native question hook is authoritative when available.
+ */
+export async function cmdOnNotification(
+  args: readonly string[],
+  deps: SendCommandDeps & {
+    hookStdin?: string;
+    readStdin?: () => Promise<string>;
+    sendCommandImpl?: typeof cmdSend;
+  } = {},
+): Promise<number> {
+  const flags = parseFlags(args);
+  const source = flagString(flags, "source") ?? "claude_code";
+  const hookStdin =
+    deps.hookStdin !== undefined
+      ? deps.hookStdin
+      : await (deps.readStdin ?? readStdinIfPipe)();
+  if (isClaudeHookImportedByCursor(source, hookStdin)) return 0;
+
+  const forwarded = [
+    "--kind",
+    "awaiting_input",
+    "--source",
+    source,
+    "--title",
+    "Agent needs you",
+    "--quiet",
+  ];
+  const dedupeKey = flagString(flags, "dedupe-key");
+  if (dedupeKey) forwarded.push("--dedupe-key", dedupeKey);
+  const server = flagString(flags, "server");
+  if (server) forwarded.push("--server", server);
+  return (deps.sendCommandImpl ?? cmdSend)(forwarded, deps);
 }
 
 /** Injectable dependencies for {@link cmdLaunch} (lets tests stub fetch/HOME/launch). */
@@ -1022,6 +1076,7 @@ export async function runAsync(argv: readonly string[]): Promise<number> {
   if (cmd === "uninstall") return cmdUninstall(argv.slice(1));
   if (cmd === "config") return cmdConfig(argv.slice(1));
   if (cmd === "on-stop") return cmdOnStop(argv.slice(1));
+  if (cmd === "on-notification") return cmdOnNotification(argv.slice(1));
   if (cmd === "launch" || cmd === "autopilot") return cmdLaunch(argv.slice(1));
   return run(argv);
 }

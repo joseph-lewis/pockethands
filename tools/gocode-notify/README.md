@@ -513,6 +513,7 @@ been written. Most issues below are diagnosable from that output.
 | **No push arrives** even though `test` exits 0 | The send is fire-and-forget and exits 0 even on failure — check `~/.gocode/notify.log` for the real error. Also confirm push permissions are granted in the GoCode app and the device token is registered (re-open the app once after signing in). |
 | **Double pings** (two notifications per event) | The agent is calling the `gocode_notify` MCP tool *and* the runtime hook is firing. Re-run `setup` so the anti-double-ping rule/skill is installed; it tells the agent not to notify for automatic done/idle/error events. |
 | **Hook doesn't fire** in Cursor / Claude Code / OpenCode | Re-run `setup` and check `status` shows "config written" for that runtime. Restart the agent app so it reloads `~/.cursor/hooks.json` / `~/.claude/settings.json` / `~/.config/opencode/plugin/gocode-notify.js`. The hooks are merged, never clobbered — your existing hooks are preserved. |
+| `doctor` says Claude hooks are missing but GoCode Sync is installed | Expected and accurate: Sync's `Stop` hook uploads transcripts; it is not a Notify hook and cannot deliver completion pushes. Run `gocode-notify setup` to install Notify's separate `Stop` + `Notification` hooks. |
 | **Pushes queue up while offline** then arrive later | Expected. Sends made while the server is unreachable are enqueued to `~/.gocode/outbox/` (size-capped, drop-oldest) and flushed best-effort on the next `send`. A missed "done" ping is acceptable; a blocked agent is not. |
 | **`npx @trygocode/notify` can't find the package** | Until it's published to npm, run from a local tarball: `npm pack` in `tools/gocode-notify/`, then `npx ./gocode-notify-*.tgz <command>`. See [`docs/GOCODE_NOTIFY_MANUAL_STEPS.md`](../../docs/GOCODE_NOTIFY_MANUAL_STEPS.md). |
 | **Want it gone** | `gocode-notify uninstall` removes exactly the hook/MCP/rule entries this tool added (nothing else). Delete `~/.gocode/` to also drop the stored credentials, and revoke the key from the app's **"Connected agents"** screen. |
@@ -528,6 +529,32 @@ npm publish, real-device E2E), see
 [`docs/GOCODE_NOTIFY_MANUAL_STEPS.md`](../../docs/GOCODE_NOTIFY_MANUAL_STEPS.md).
 
 ## Changelog
+
+### 0.6.5
+
+- **Fixed Cursor lifecycle notifications on current Cursor releases.** The
+  installer now writes `postToolUse` using Cursor's direct
+  `{ "command": "...", "matcher": "..." }` schema. Versions 0.5.0–0.6.4 wrote
+  a Claude-style nested `hooks` array, causing Cursor to reject the entire user
+  hooks file—silencing completion, error, and question notifications. Re-running
+  setup migrates the malformed legacy entry in place while preserving user hooks.
+- **Restored standalone Claude Code completion + question notifications without
+  duplicating Cursor.** Claude `Stop` and `Notification` hooks are installed
+  normally. When Cursor's third-party compatibility layer imports the Claude
+  `Stop` hook, the dispatcher detects Cursor's documented `cursor_version` stdin
+  field and suppresses only that embedded duplicate. A real standalone Claude
+  payload has no `cursor_version` and continues to send.
+- **No silent completion when auto-push has nothing to do.** If auto-push returns
+  `clean-tree` (or another non-notifying no-op), `on-stop` now sends the normal
+  completion fallback. A non-notifying commit failure sends an error fallback.
+- **Doctor no longer confuses GoCode Sync with GoCode Notify.** A valid hook must
+  carry both the runtime source marker and a Notify package/command marker.
+- **Hook commands stay silent for Cursor's JSON protocol.** Installed Cursor and
+  Claude lifecycle hooks use `--quiet`, so a successful human-readable
+  `✓ on-stop …` line is never misparsed by Cursor as an invalid JSON hook
+  response.
+- Run `npx -y @trygocode/notify@latest setup` after upgrading, then restart
+  Cursor and any standalone Claude Code process so both reload their hooks.
 
 ### 0.6.1
 

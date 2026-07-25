@@ -31,11 +31,20 @@ export { UNPAIRED_WARNING } from "./status.js";
 // strings.  The same tokens are used by claude.ts / cursor.ts for idempotent
 // install / uninstall (kept in sync via the HOOK_SOURCE comments there).
 
-/** Tokens that identify a gocode-notify Claude Code hook in settings.json. */
-const CLAUDE_HOOK_TOKEN = "--source claude_code";
+/** Tokens that together identify OUR hook command (not @trygocode/sync). */
+const NOTIFY_HOOK_NAME_TOKENS = ["@trygocode/notify", "gocode-notify", "notify send"] as const;
+const CLAUDE_HOOK_SOURCE_TOKEN = "--source claude_code";
 
 /** Token that identifies our Cursor stop hook in hooks.json. */
 const CURSOR_HOOK_TOKEN = "--source cursor";
+
+/** True only for a GoCode Notify command for the requested runtime source. */
+function isNotifyHookCommand(command: string, sourceToken: string): boolean {
+  return (
+    command.includes(sourceToken) &&
+    NOTIFY_HOOK_NAME_TOKENS.some((token) => command.includes(token))
+  );
+}
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -207,7 +216,9 @@ export async function gatherDoctor(opts: DoctorOptions = {}): Promise<DoctorRepo
       ? (claudeHooks as Record<string, unknown>).Stop
       : null,
   );
-  const claudeStopInstalled = claudeStopCommands.some((c) => c.includes(CLAUDE_HOOK_TOKEN));
+  const claudeStopInstalled = claudeStopCommands.some((c) =>
+    isNotifyHookCommand(c, CLAUDE_HOOK_SOURCE_TOKEN),
+  );
 
   checks.push({
     key: "hook:claude-stop",
@@ -229,7 +240,9 @@ export async function gatherDoctor(opts: DoctorOptions = {}): Promise<DoctorRepo
       ? (claudeHooks as Record<string, unknown>).Notification
       : null,
   );
-  const claudeNotifyInstalled = claudeNotifyCommands.some((c) => c.includes(CLAUDE_HOOK_TOKEN));
+  const claudeNotifyInstalled = claudeNotifyCommands.some((c) =>
+    isNotifyHookCommand(c, CLAUDE_HOOK_SOURCE_TOKEN),
+  );
 
   checks.push({
     key: "hook:claude-notification",
@@ -273,7 +286,9 @@ export async function gatherDoctor(opts: DoctorOptions = {}): Promise<DoctorRepo
       ? flattenHookCommands(cursorRoot.stop)
       : []),
   ];
-  const cursorStopInstalled = cursorStopEntries.some((c) => c.includes(CURSOR_HOOK_TOKEN));
+  const cursorStopInstalled = cursorStopEntries.some((c) =>
+    isNotifyHookCommand(c, CURSOR_HOOK_TOKEN),
+  );
 
   checks.push({
     key: "hook:cursor-stop",

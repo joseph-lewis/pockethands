@@ -342,16 +342,14 @@ test("T-CUR2: uninstall strips the updated on-stop stop entry", async () => {
 // ── T-CUR3: postToolUse AskQuestion hook → awaiting_input (dormant until Cursor
 //    fixes the tool-hook-skip bug; installed now so it auto-activates upstream) ──
 
-/** True when a postToolUse group is OUR AskQuestion question hook. */
-function isOurAskGroup(g: unknown): boolean {
-  const grp = g as any;
-  if (!Array.isArray(grp?.hooks)) return false;
-  return grp.hooks.some(
-    (h: any) =>
-      typeof h?.command === "string" &&
-      h.command.includes("--source cursor") &&
-      h.command.includes("@trygocode/notify") &&
-      h.command.includes("awaiting_input"),
+/** True when a direct postToolUse entry is OUR AskQuestion question hook. */
+function isOurAskEntry(entry: unknown): boolean {
+  const hook = entry as any;
+  return (
+    typeof hook?.command === "string" &&
+    hook.command.includes("--source cursor") &&
+    hook.command.includes("@trygocode/notify") &&
+    hook.command.includes("awaiting_input")
   );
 }
 
@@ -361,11 +359,15 @@ test("T-CUR3: fresh install writes the postToolUse AskQuestion question hook", a
 
   const hooks = await readJson(cursorHooksPath(home));
   assert.ok(Array.isArray(hooks.hooks.postToolUse), "postToolUse array written");
-  const ours = hooks.hooks.postToolUse.filter(isOurAskGroup);
-  assert.equal(ours.length, 1, "exactly one of our AskQuestion groups");
+  const ours = hooks.hooks.postToolUse.filter(isOurAskEntry);
+  assert.equal(ours.length, 1, "exactly one of our AskQuestion entries");
   assert.equal(ours[0].matcher, CURSOR_ASK_QUESTION_MATCHER, "scoped to question tools");
-  assert.equal(ours[0].hooks[0].type, "command");
-  assert.equal(ours[0].hooks[0].command, CURSOR_ASK_QUESTION_COMMAND);
+  assert.equal(ours[0].command, CURSOR_ASK_QUESTION_COMMAND);
+  assert.equal(
+    ours[0].hooks,
+    undefined,
+    "Cursor entries must use direct {command, matcher}; Claude-style nesting invalidates the file",
+  );
   // The matcher must cover every name the question tool has shipped under.
   assert.match(CURSOR_ASK_QUESTION_MATCHER, /AskQuestion/);
   assert.match(CURSOR_ASK_QUESTION_MATCHER, /AskUserQuestion/);
@@ -382,7 +384,7 @@ test("T-CUR3: MERGE preserves the user's own postToolUse groups", async () => {
     JSON.stringify({
       version: 1,
       hooks: {
-        postToolUse: [{ matcher: "Shell", hooks: [{ type: "command", command: "echo user-audit" }] }],
+        postToolUse: [{ matcher: "Shell", command: "echo user-audit" }],
       },
     }),
   );
@@ -392,8 +394,8 @@ test("T-CUR3: MERGE preserves the user's own postToolUse groups", async () => {
   assert.equal(hooks.hooks.postToolUse.length, 2, "user group + our group");
   const userGroup = hooks.hooks.postToolUse.find((g: any) => g.matcher === "Shell");
   assert.ok(userGroup, "user's Shell group survives");
-  assert.equal(userGroup.hooks[0].command, "echo user-audit");
-  assert.equal(hooks.hooks.postToolUse.filter(isOurAskGroup).length, 1);
+  assert.equal(userGroup.command, "echo user-audit");
+  assert.equal(hooks.hooks.postToolUse.filter(isOurAskEntry).length, 1);
 });
 
 test("T-CUR3: idempotent — re-run does not duplicate the question hook", async () => {
@@ -402,7 +404,7 @@ test("T-CUR3: idempotent — re-run does not duplicate the question hook", async
   await writeCursorConfig(cursorRuntime, home);
   const hooks = await readJson(cursorHooksPath(home));
   assert.equal(
-    hooks.hooks.postToolUse.filter(isOurAskGroup).length,
+    hooks.hooks.postToolUse.filter(isOurAskEntry).length,
     1,
     "no duplicate AskQuestion group after re-run",
   );
@@ -416,7 +418,7 @@ test("T-CUR3: uninstall strips the question hook but keeps user postToolUse grou
     JSON.stringify({
       version: 1,
       hooks: {
-        postToolUse: [{ matcher: "Shell", hooks: [{ type: "command", command: "echo user-audit" }] }],
+        postToolUse: [{ matcher: "Shell", command: "echo user-audit" }],
       },
     }),
   );
@@ -425,12 +427,49 @@ test("T-CUR3: uninstall strips the question hook but keeps user postToolUse grou
 
   const hooks = await readJson(cursorHooksPath(home));
   assert.equal(
-    (hooks?.hooks?.postToolUse ?? []).filter(isOurAskGroup).length,
+    (hooks?.hooks?.postToolUse ?? []).filter(isOurAskEntry).length,
     0,
     "our AskQuestion group removed",
   );
   const userGroup = (hooks?.hooks?.postToolUse ?? []).find((g: any) => g.matcher === "Shell");
   assert.ok(userGroup, "user's Shell group survives uninstall");
+});
+
+test("T-CUR3 regression: re-setup migrates the malformed pre-0.6.5 nested question entry", async () => {
+  const home = await tempHome();
+  await fs.mkdir(path.dirname(cursorHooksPath(home)), { recursive: true });
+  await fs.writeFile(
+    cursorHooksPath(home),
+    JSON.stringify({
+      version: 1,
+      hooks: {
+        stop: [{ command: CURSOR_STOP_COMMAND }],
+        postToolUse: [
+          {
+            matcher: CURSOR_ASK_QUESTION_MATCHER,
+            hooks: [{ type: "command", command: CURSOR_ASK_QUESTION_COMMAND }],
+          },
+          { matcher: "Shell", command: "echo user-audit" },
+        ],
+      },
+    }),
+  );
+
+  await writeCursorConfig(cursorRuntime, home);
+  const hooks = await readJson(cursorHooksPath(home));
+  assert.equal(hooks.hooks.postToolUse.filter(isOurAskEntry).length, 1);
+  assert.equal(
+    hooks.hooks.postToolUse.some((entry: any) =>
+      Array.isArray(entry?.hooks) &&
+      entry.hooks.some((hook: any) => hook?.command === CURSOR_ASK_QUESTION_COMMAND),
+    ),
+    false,
+    "invalid nested legacy entry removed",
+  );
+  assert.ok(
+    hooks.hooks.postToolUse.some((entry: any) => entry.command === "echo user-audit"),
+    "unrelated direct user hook preserved",
+  );
 });
 
 test("T-CUR3: uninstall with ONLY our hooks removes postToolUse cleanly", async () => {

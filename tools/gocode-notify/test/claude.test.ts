@@ -82,6 +82,11 @@ test("fresh install writes the Stop + Notification hooks, the MCP entry, and the
 
   // No per-subagent ping is installed.
   assert.equal(s.hooks.SubagentStop, undefined, "SubagentStop hook NOT registered");
+  assert.match(
+    CLAUDE_HOOK_COMMANDS.Notification,
+    /on-notification --source claude_code/,
+    "Notification uses the payload-aware dispatcher so Cursor imports can be suppressed",
+  );
 
   const skill = await fs.readFile(claudeSkillPath(home), "utf8");
   assert.equal(skill, SKILL_CONTENT);

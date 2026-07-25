@@ -8,10 +8,24 @@ test("VERSION is a semver-ish string", () => {
   assert.match(VERSION, /^\d+\.\d+\.\d+/);
 });
 
-test("COMMANDS lists the PRD §4.1 subcommands plus config (§2.6), on-stop (§2.2), launch (§4.2), and doctor (§8.6)", () => {
+test("COMMANDS lists the supported CLI and hook-dispatch subcommands", () => {
   assert.deepEqual(
     [...COMMANDS],
-    ["login", "send", "test", "setup", "status", "doctor", "permissions", "mcp", "uninstall", "config", "on-stop", "launch"],
+    [
+      "login",
+      "send",
+      "test",
+      "setup",
+      "status",
+      "doctor",
+      "permissions",
+      "mcp",
+      "uninstall",
+      "config",
+      "on-stop",
+      "on-notification",
+      "launch",
+    ],
   );
 });
 

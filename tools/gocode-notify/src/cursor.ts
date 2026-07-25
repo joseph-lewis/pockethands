@@ -72,7 +72,7 @@ export const MCP_SERVER_ENTRY = {
 // version on every turn, so users self-update seamlessly. (Matchers below key on
 // the `@trygocode/notify` substring, which `@latest` preserves.)
 export const CURSOR_STOP_COMMAND =
-  "npx -y @trygocode/notify@latest on-stop --source cursor --dedupe-key cursor-stop || true";
+  "npx -y @trygocode/notify@latest on-stop --source cursor --dedupe-key cursor-stop --quiet || true";
 
 /**
  * The Cursor `postToolUse` question hook (T-CUR3) — the ONLY available signal for
@@ -81,15 +81,10 @@ export const CURSOR_STOP_COMMAND =
  * dedicated `Notification` hook fires, so a real question surfaces as a QUESTION
  * notification on the phone/desktop instead of a misleading `finished`.
  *
- * ⚠️ DORMANT-BY-NECESSITY (2026-06-18): Cursor has a CONFIRMED-OPEN upstream bug
- * where the `AskQuestion` / `AskUserQuestion` tool fires ZERO hooks — `preToolUse`
- * and `postToolUse` are documented to fire "for all tools" but are skipped for
- * this one tool specifically (Cursor staff confirmed, no workaround; forum
- * threads 152230 + 161836). So today this hook will simply never fire, and the
- * `stop`-hook `finished` fallback remains the user's notification. The moment
- * Cursor ships their fix this hook AUTO-ACTIVATES with NO new install — every
- * user already running `@trygocode/notify@latest` gets correct question
- * detection for free. We install it now so we're ahead of the fix.
+ * Historically dormant (2026-06-18): Cursor skipped tool hooks for AskQuestion.
+ * Keep this hook installed in the current direct schema because newer releases
+ * may fire it; on older releases it remains a harmless no-op and `stop` supplies
+ * the completion fallback.
  *
  * Cursor question detection has no other path: Cursor exposes NO `Notification`
  * event (docs: `Notification | - | No`), and the `stop` hook's
@@ -101,7 +96,7 @@ export const CURSOR_STOP_COMMAND =
  * `--dedupe-key` so it coalesces with itself but not with the `stop` ping.
  */
 export const CURSOR_ASK_QUESTION_COMMAND =
-  'npx -y @trygocode/notify@latest send --kind awaiting_input --source cursor --title "Agent needs you" --dedupe-key cursor-ask-question || true';
+  'npx -y @trygocode/notify@latest send --kind awaiting_input --source cursor --title "Agent needs you" --dedupe-key cursor-ask-question --quiet || true';
 
 /**
  * Tool names that mean "the agent is asking the user a question." Used as the
@@ -226,15 +221,19 @@ function isOurStopHook(h: unknown): boolean {
 }
 
 /**
- * True when a `postToolUse` group (`{ matcher?, hooks: [{ command }] }`) is one
- * we wrote — its `hooks` array contains a command carrying OUR markers. Cursor's
- * tool-hook shape nests commands one level deeper than the flat `stop` array, so
- * we look inside `hooks[].command`.
+ * True when a `postToolUse` entry is one we wrote. Current Cursor uses the same
+ * direct shape as every other Cursor event (`{ command, matcher? }`). Releases
+ * through 0.6.4 accidentally wrote Claude Code's nested
+ * `{ matcher, hooks: [{ command }] }` shape, which makes Cursor reject the
+ * ENTIRE user hooks file. Recognise BOTH shapes so setup/uninstall migrate the
+ * malformed legacy entry without touching user hooks.
  */
-function isOurToolHookGroup(g: unknown): boolean {
-  if (!isRecord(g) || !Array.isArray(g.hooks)) return false;
-  return (g.hooks as unknown[]).some(
-    (h) => isRecord(h) && typeof h.command === "string" && isOurCommand(h.command),
+function isOurToolHookEntry(entry: unknown): boolean {
+  if (!isRecord(entry)) return false;
+  if (typeof entry.command === "string" && isOurCommand(entry.command)) return true;
+  if (!Array.isArray(entry.hooks)) return false;
+  return (entry.hooks as unknown[]).some(
+    (hook) => isRecord(hook) && typeof hook.command === "string" && isOurCommand(hook.command),
   );
 }
 
@@ -243,7 +242,7 @@ function isOurToolHookGroup(g: unknown): boolean {
  * whether anything of ours was removed. Never mutates the input.
  */
 function stripOurToolHooks(entries: unknown[]): { entries: unknown[]; removed: boolean } {
-  const kept = entries.filter((g) => !isOurToolHookGroup(g));
+  const kept = entries.filter((entry) => !isOurToolHookEntry(entry));
   return { entries: kept, removed: kept.length !== entries.length };
 }
 
@@ -276,13 +275,13 @@ function mergeStopHook(config: Record<string, unknown>): void {
 /**
  * Merge our `postToolUse` AskQuestion hook into the hooks config (T-CUR3),
  * preserving the user's own `postToolUse` groups. Strips any prior copy of OUR
- * group (idempotent / version-safe) then appends a single fresh group scoped to
+ * entry (idempotent / version-safe) then appends a single fresh entry scoped to
  * the question tools via {@link CURSOR_ASK_QUESTION_MATCHER}. Mutates `config` in
- * place. Cursor's tool-hook shape is `{ matcher, hooks: [{ type, command }] }`.
+ * place. Cursor's current hook schema requires `command` DIRECTLY on every
+ * event entry: `{ command, matcher }`.
  *
- * This hook is dormant until Cursor fixes the AskQuestion tool-hook-skip bug (see
- * {@link CURSOR_ASK_QUESTION_COMMAND}) — installing it now means it auto-activates
- * with no new install once upstream lands.
+ * On Cursor versions that still skip AskQuestion tool hooks, this entry remains
+ * a harmless no-op; on versions that fire it, questions notify immediately.
  */
 function mergeAskQuestionHook(config: Record<string, unknown>): void {
   if (typeof config.version !== "number") config.version = 1;
@@ -290,8 +289,8 @@ function mergeAskQuestionHook(config: Record<string, unknown>): void {
   const existing = Array.isArray(hooks.postToolUse) ? (hooks.postToolUse as unknown[]) : [];
   const preserved = stripOurToolHooks(existing).entries;
   preserved.push({
+    command: CURSOR_ASK_QUESTION_COMMAND,
     matcher: CURSOR_ASK_QUESTION_MATCHER,
-    hooks: [{ type: "command", command: CURSOR_ASK_QUESTION_COMMAND }],
   });
   hooks.postToolUse = preserved;
   config.hooks = hooks;
@@ -344,10 +343,7 @@ export async function writeCursorConfig(
       written,
       skipped: false,
       detail:
-        "merged stop + postToolUse(AskQuestion) hooks + MCP entry; wrote rule. " +
-        "NOTE: the AskQuestion question hook is DORMANT — Cursor currently fires no " +
-        "hooks for the AskQuestion tool (upstream bug), so question notifications " +
-        "fall back to 'finished' until Cursor ships their fix (auto-activates then).",
+        "merged current-schema stop + postToolUse(AskQuestion) hooks + MCP entry; wrote rule",
     };
   } catch (err) {
     return {

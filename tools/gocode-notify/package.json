@@ -1,6 +1,6 @@
 {
   "name": "@trygocode/notify",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "description": "Free phone + branded desktop notifications for any coding agent (Cursor, Claude Code, OpenCode, Ralph/Homer) via the GoCode app.",
   "license": "MIT",
   "type": "module",

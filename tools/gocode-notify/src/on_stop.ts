@@ -53,6 +53,7 @@ export type OnStopMode =
   | "push" // auto-push enabled → delegated to the push-on-stop git flow
   | "send" // auto-push disabled → plain `finished` notification
   | "deduped" // client fast-path saw a fresh cross-source lock → sent nothing
+  | "embedded-claude-suppressed" // Cursor imported a Claude hook → Cursor hook owns it
   | "autopilot-suppressed" // an Autopilot loop owns the turn → sent nothing (T-N7)
   | "aborted-suppressed" // user pressed Stop/interrupt → sent nothing (2026-06-13)
   | "dry-run-send"; // --dry-run with auto-push off → reported, sent nothing
@@ -255,6 +256,34 @@ export function shouldSuppressAbortedStop(
   status: CursorStopStatus | undefined,
 ): boolean {
   return source === "cursor" && status === "aborted";
+}
+
+/**
+ * True when Cursor's third-party compatibility layer is executing a Claude Code
+ * hook. Cursor imports `~/.claude/settings.json` hooks and maps `Stop` to its own
+ * `stop` event, but keeps the Claude command's `--source claude_code`. Without
+ * this payload-aware gate, enabling standalone Claude hooks causes both Cursor's
+ * native stop hook and the imported Claude Stop hook to notify for one Cursor
+ * turn.
+ *
+ * Cursor documents `cursor_version` on every hook payload; standalone Claude
+ * Code does not emit it. That is the narrow, positive discriminator. We do not
+ * infer Cursor from paths, environment, or model names, so a real Claude CLI
+ * turn keeps notifying even when launched from a terminal inside Cursor.
+ */
+export function isClaudeHookImportedByCursor(
+  source: string | undefined,
+  hookStdin: string | undefined,
+): boolean {
+  if (source !== "claude_code" || !hookStdin || hookStdin.trim() === "") return false;
+  try {
+    const parsed = JSON.parse(hookStdin) as unknown;
+    if (!parsed || typeof parsed !== "object") return false;
+    const cursorVersion = (parsed as Record<string, unknown>).cursor_version;
+    return typeof cursorVersion === "string" && cursorVersion.trim() !== "";
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -763,6 +792,23 @@ export async function onStop(opts: OnStopOptions = {}): Promise<OnStopResult> {
   };
 
   try {
+    // ── Step -0.5: suppress Claude hooks imported by Cursor. ──
+    // Cursor automatically loads Claude Code hooks from ~/.claude/settings.json.
+    // Keep those hooks installed for the standalone Claude CLI, but when their
+    // stdin carries Cursor's documented `cursor_version`, let the native Cursor
+    // hook be the single owner of the turn. This replaces the stale machine-wide
+    // GOCODE_NOTIFY_SKIP_RUNTIMES policy without silencing standalone Claude.
+    if (isClaudeHookImportedByCursor(source, opts.hookStdin)) {
+      await logLine(
+        `Cursor-imported Claude hook → suppressed ${source} duplicate (native Cursor hook is authoritative)`,
+      );
+      return {
+        mode: "embedded-claude-suppressed",
+        settingsSource: "default",
+        detail: "Cursor imported the Claude hook — native Cursor hook owns the turn",
+      };
+    }
+
     // ── Step 0: Autopilot-owns-turn gate (T-N7 / PRD §3.2). ──
     // When an Autopilot loop has marked that it owns this turn, it sends its OWN
     // loop_completed/loop_halted Autopilot ping, so ANY per-turn stop-hook ping
@@ -840,10 +886,65 @@ export async function onStop(opts: OnStopOptions = {}): Promise<OnStopResult> {
         home: opts.home,
       });
       await logLine(`auto-push path → ${push.outcome} (source: ${source}, settings: ${resolved.source})`);
-      // Branded desktop banner mirroring the push notification (PRD §3). Only
-      // fire when the push flow actually notified the phone (i.e. it pushed,
-      // hit a conflict, or was rejected) — not on no-op outcomes (disabled /
-      // not-a-repo / clean-tree / protected-skip) where the phone got nothing.
+      // A push flow owns the turn only if it actually emitted a notification.
+      // `clean-tree` and other no-op/failure outcomes can return notified!==true;
+      // in that case send the normal completion/error fallback so enabling
+      // auto-push never makes an otherwise valid end-of-turn notification vanish.
+      if (push.notified !== true && !opts.dryRun) {
+        const fallbackKind: NotifyKind =
+          push.outcome === "commit-failed" || push.outcome === "push-rejected" ||
+          push.outcome === "conflict-aborted"
+            ? "error"
+            : cursorStopStatusToKind(earlyHookStatus);
+        const fallbackPayload: SendPayload = { kind: fallbackKind, source };
+        const fallbackProject = projectLabel(repo, cwd);
+        if (fallbackProject) fallbackPayload.project = fallbackProject;
+        if (opts.dedupeKey) fallbackPayload.dedupe_key = opts.dedupeKey;
+        const ideChatId = ideChatIdFromHookStdin(source, cwd, opts.hookStdin);
+        if (ideChatId) fallbackPayload.ide_chat_id = ideChatId;
+        const chatTitle = await chatTitleFromHookStdin(opts.hookStdin);
+        if (chatTitle) fallbackPayload.chat = chatTitle;
+
+        const fallbackBody =
+          fallbackKind === "error" && push.detail
+            ? push.detail
+            : undefined;
+        if (fallbackBody) fallbackPayload.body = fallbackBody;
+        const desktopBanner: DesktopPayload = {
+          title: decorateTitle({
+            kind: fallbackKind,
+            source,
+            project: fallbackProject,
+          }),
+          body: decorateBody({
+            kind: fallbackKind,
+            body: fallbackBody,
+            project: fallbackProject,
+            chat: chatTitle,
+          }),
+          kind: fallbackKind,
+        };
+        const [sent, desktop] = await Promise.all([
+          sendImpl(fallbackPayload),
+          fireDesktop(settings, desktopBanner, source, ideChatId),
+        ]);
+        await logLine(
+          `auto-push ${push.outcome} produced no notification → ${fallbackKind} fallback ${
+            sent.ok ? "delivered" : "failed"
+          }`,
+        );
+        return {
+          mode: "send",
+          settingsSource: resolved.source,
+          push,
+          send: sent,
+          desktop,
+          repo,
+          detail: push.detail,
+        };
+      }
+
+      // Branded desktop banner mirroring the push notification (PRD §3).
       let desktop: DesktopResult | undefined;
       if (push.notified === true) {
         const project = projectLabel(repo, cwd);

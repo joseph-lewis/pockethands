@@ -60,8 +60,9 @@ export const MCP_SERVER_ENTRY = {
  * plain `finished` ping — exactly one notification per turn. The pre-T-C6 form
  * was `send --kind finished --source claude_code …`; both old and new commands
  * contain the {@link HOOK_MARKERS} tokens, so old installs upgrade idempotently
- * and uninstall cleanly. `Notification` stays on the plain `send` (it is not a
- * turn-completion event and never auto-pushes).
+ * and uninstall cleanly. `Notification` uses the small `on-notification`
+ * dispatcher: standalone Claude questions forward to `awaiting_input`, while a
+ * Cursor-imported Claude hook is suppressed using Cursor's stdin marker.
  *
  * We intentionally register ONLY `Stop` + `Notification`. `SubagentStop` is NOT
  * here on purpose — see {@link SUBAGENT_STOP_EVENT}.
@@ -72,9 +73,9 @@ export const MCP_SERVER_ENTRY = {
 // fixes without ever clearing their npx cache by hand. Matchers below key on the
 // `@trygocode/notify` substring, which `@latest` preserves.
 export const CLAUDE_HOOK_COMMANDS: Readonly<Record<string, string>> = {
-  Stop: 'npx -y @trygocode/notify@latest on-stop --source claude_code --dedupe-key "$CLAUDE_SESSION_ID-stop" || true',
+  Stop: 'npx -y @trygocode/notify@latest on-stop --source claude_code --dedupe-key "$CLAUDE_SESSION_ID-stop" --quiet || true',
   Notification:
-    'npx -y @trygocode/notify@latest send --kind awaiting_input --source claude_code --title "Agent needs you" --dedupe-key "$CLAUDE_SESSION_ID-notify" || true',
+    'npx -y @trygocode/notify@latest on-notification --source claude_code --dedupe-key "$CLAUDE_SESSION_ID-notify" --quiet || true',
 };
 
 /**

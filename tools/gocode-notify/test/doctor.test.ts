@@ -168,6 +168,37 @@ test("doctor: claude-stop check passes when hook is present", async () => {
   assert.equal(check.fixCmd, undefined);
 });
 
+test("doctor: GoCode Sync Stop hook cannot impersonate GoCode Notify", async () => {
+  const home = await tempHome();
+  const claudeDir = path.join(home, ".claude");
+  await fs.mkdir(claudeDir, { recursive: true });
+  await fs.writeFile(
+    path.join(claudeDir, "settings.json"),
+    JSON.stringify({
+      hooks: {
+        Stop: [
+          {
+            hooks: [
+              {
+                type: "command",
+                command:
+                  'npx -y @trygocode/sync@latest on-sync --source claude_code --session "$CLAUDE_SESSION_ID" --stdin || true',
+              },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+
+  const report = await gatherDoctor({ home, fetchImpl: okFetch(), pathEnv: "" });
+  assert.equal(
+    report.checks.find((c) => c.key === "hook:claude-stop")?.ok,
+    false,
+    "@trygocode/sync shares the source token but is not a Notify Stop hook",
+  );
+});
+
 test("doctor: claude-notification check fails when hook absent", async () => {
   const home = await tempHome();
   await writeClaudeStopHook(home); // only stop, not notification

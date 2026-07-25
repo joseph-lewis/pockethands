@@ -29,10 +29,11 @@ import {
   parseCursorStopStatus,
   cursorStopStatusToKind,
   shouldSuppressAbortedStop,
+  isClaudeHookImportedByCursor,
   AUTOPILOT_OWNS_TURN_ENV,
   type OnStopOptions,
 } from "../src/on_stop.js";
-import { cmdOnStop, readStdinIfPipe } from "../src/cli.js";
+import { cmdOnNotification, cmdOnStop, readStdinIfPipe } from "../src/cli.js";
 import type { PushOnStopOptions, PushResult } from "../src/push.js";
 import type { SendPayload, SendResult } from "../src/send.js";
 import type { ResolveResult } from "../src/config.js";
@@ -95,6 +96,59 @@ test("auto-push ON → push flow owns the notification; plain send never fires",
   assert.equal(pushCalls[0].source, "cursor");
   // And the resolved settings are passed down (auto-push enabled slice).
   assert.equal(pushCalls[0].settings?.auto_push?.enabled, true);
+});
+
+test("auto-push clean tree → normal completion fallback still notifies", async () => {
+  const sendCalls: SendPayload[] = [];
+  const res = await onStop({
+    source: "cursor",
+    hookStdin: JSON.stringify({
+      cursor_version: "3.13.10",
+      status: "completed",
+      workspace_roots: ["/tmp/repo"],
+    }),
+    resolveSettings: stubResolve(settings(true)),
+    deriveRepo: async () => REPO,
+    pushImpl: async () => ({
+      outcome: "clean-tree",
+      branch: "dev",
+      notified: false,
+    }),
+    sendImpl: async (payload) => {
+      sendCalls.push(payload);
+      return { ok: true };
+    },
+  });
+
+  assert.equal(res.mode, "send");
+  assert.equal(res.push?.outcome, "clean-tree");
+  assert.equal(sendCalls.length, 1);
+  assert.equal(sendCalls[0].kind, "finished");
+  assert.equal(sendCalls[0].source, "cursor");
+});
+
+test("auto-push non-notifying commit failure → error fallback", async () => {
+  const sendCalls: SendPayload[] = [];
+  const res = await onStop({
+    source: "cursor",
+    resolveSettings: stubResolve(settings(true)),
+    deriveRepo: async () => REPO,
+    pushImpl: async () => ({
+      outcome: "commit-failed",
+      branch: "dev",
+      notified: false,
+      detail: "pre-commit hook failed",
+    }),
+    sendImpl: async (payload) => {
+      sendCalls.push(payload);
+      return { ok: true };
+    },
+  });
+
+  assert.equal(res.mode, "send");
+  assert.equal(sendCalls.length, 1);
+  assert.equal(sendCalls[0].kind, "error");
+  assert.equal(sendCalls[0].body, "pre-commit hook failed");
 });
 
 test("auto-push OFF → exactly one plain `finished` send; push never runs", async () => {
@@ -215,6 +269,114 @@ test("dispatcher never throws — a thrown resolveSettings degrades to a no-op",
   assert.equal(res.detail, "unexpected error");
 });
 
+// ── Cursor third-party import of Claude hooks ────────────────────────────────
+
+test("isClaudeHookImportedByCursor: only claude_code + cursor_version qualifies", () => {
+  const cursorPayload = JSON.stringify({
+    hook_event_name: "stop",
+    cursor_version: "3.13.10",
+    conversation_id: "cursor-conv",
+  });
+  assert.equal(isClaudeHookImportedByCursor("claude_code", cursorPayload), true);
+  assert.equal(isClaudeHookImportedByCursor("cursor", cursorPayload), false);
+  assert.equal(
+    isClaudeHookImportedByCursor(
+      "claude_code",
+      JSON.stringify({ hook_event_name: "Stop", session_id: "claude-session" }),
+    ),
+    false,
+  );
+  assert.equal(isClaudeHookImportedByCursor("claude_code", "not-json"), false);
+});
+
+test("Cursor-imported Claude Stop hook is suppressed before settings/send/push", async () => {
+  let resolved = 0;
+  let sent = 0;
+  const res = await onStop({
+    source: "claude_code",
+    hookStdin: JSON.stringify({
+      hook_event_name: "stop",
+      cursor_version: "3.13.10",
+      conversation_id: "cursor-conv",
+    }),
+    resolveSettings: async () => {
+      resolved++;
+      return { settings: settings(false), source: "cache" };
+    },
+    sendImpl: async () => {
+      sent++;
+      return { ok: true };
+    },
+  });
+  assert.equal(res.mode, "embedded-claude-suppressed");
+  assert.equal(resolved, 0);
+  assert.equal(sent, 0);
+});
+
+test("standalone Claude Stop payload still sends completion", async () => {
+  const sendCalls: SendPayload[] = [];
+  const res = await onStop({
+    source: "claude_code",
+    hookStdin: JSON.stringify({
+      hook_event_name: "Stop",
+      session_id: "claude-session",
+      cwd: "/tmp/repo",
+    }),
+    resolveSettings: stubResolve(settings(false)),
+    deriveRepo: async () => REPO,
+    dedupCheck: async () => "send",
+    sendImpl: async (payload) => {
+      sendCalls.push(payload);
+      return { ok: true };
+    },
+  });
+  assert.equal(res.mode, "send");
+  assert.equal(sendCalls.length, 1);
+  assert.equal(sendCalls[0].kind, "finished");
+  assert.equal(sendCalls[0].source, "claude_code");
+});
+
+test("on-notification suppresses Cursor-imported Claude payload", async () => {
+  let forwarded = 0;
+  const code = await cmdOnNotification(
+    ["--source", "claude_code", "--dedupe-key", "question"],
+    {
+      hookStdin: JSON.stringify({
+        hook_event_name: "notification",
+        cursor_version: "3.13.10",
+      }),
+      sendCommandImpl: async () => {
+        forwarded++;
+        return 0;
+      },
+    },
+  );
+  assert.equal(code, 0);
+  assert.equal(forwarded, 0);
+});
+
+test("on-notification forwards standalone Claude question as awaiting_input", async () => {
+  let forwarded: readonly string[] | undefined;
+  const code = await cmdOnNotification(
+    ["--source", "claude_code", "--dedupe-key", "question"],
+    {
+      hookStdin: JSON.stringify({
+        hook_event_name: "Notification",
+        session_id: "claude-session",
+      }),
+      sendCommandImpl: async (args) => {
+        forwarded = args;
+        return 0;
+      },
+    },
+  );
+  assert.equal(code, 0);
+  assert.ok(forwarded);
+  assert.ok(forwarded!.includes("awaiting_input"));
+  assert.ok(forwarded!.includes("claude_code"));
+  assert.ok(forwarded!.includes("question"));
+});
+
 // ── T-N4: project label always carries a name (cwd-basename fallback) ───────────
 
 test("projectLabel prefers the repo NAME (last segment) over the cwd basename", () => {
@@ -313,6 +475,51 @@ test("cmdOnStop exits 0 on the push path too", async () => {
   assert.equal(code, 0);
 });
 
+test("cmdOnStop human output reports Cursor error status accurately", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "gocode-onstop-"));
+  const lines: string[] = [];
+  const originalLog = console.log;
+  console.log = (...args: unknown[]) => lines.push(args.map(String).join(" "));
+  try {
+    const code = await cmdOnStop(["--source", "cursor"], {
+      home,
+      hookStdin: JSON.stringify({ status: "error" }),
+      onStopImpl: async () => ({
+        mode: "send" as const,
+        settingsSource: "cache" as const,
+        send: { ok: true },
+      }),
+    });
+    assert.equal(code, 0);
+    assert.match(lines.join("\n"), /error delivered/);
+    assert.doesNotMatch(lines.join("\n"), /finished delivered/);
+  } finally {
+    console.log = originalLog;
+  }
+});
+
+test("cmdOnStop --quiet produces no hook-protocol stdout", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "gocode-onstop-"));
+  const lines: string[] = [];
+  const originalLog = console.log;
+  console.log = (...args: unknown[]) => lines.push(args.map(String).join(" "));
+  try {
+    const code = await cmdOnStop(["--source", "cursor", "--quiet"], {
+      home,
+      hookStdin: JSON.stringify({ status: "completed" }),
+      onStopImpl: async () => ({
+        mode: "send" as const,
+        settingsSource: "cache" as const,
+        send: { ok: true },
+      }),
+    });
+    assert.equal(code, 0);
+    assert.deepEqual(lines, [], "Cursor command hooks require empty stdout unless returning JSON");
+  } finally {
+    console.log = originalLog;
+  }
+});
+
 // ── hook rewire: the installed command is now the on-stop dispatcher ────────────
 
 test("the installed Cursor/Claude stop command calls on-stop via npx", () => {
@@ -327,11 +534,15 @@ test("the installed Cursor/Claude stop command calls on-stop via npx", () => {
   // the guarantee can't silently regress.
   assert.match(CURSOR_STOP_COMMAND, /^npx -y @trygocode\/notify@latest on-stop --source cursor/);
   assert.match(CURSOR_STOP_COMMAND, /--dedupe-key cursor-stop/);
+  assert.match(CURSOR_STOP_COMMAND, /--quiet/);
   assert.ok(CURSOR_STOP_COMMAND.endsWith("|| true"));
   assert.match(CLAUDE_HOOK_COMMANDS.Stop, /^npx -y @trygocode\/notify@latest on-stop --source claude_code/);
+  assert.match(CLAUDE_HOOK_COMMANDS.Stop, /--quiet/);
   assert.ok(CLAUDE_HOOK_COMMANDS.Stop.endsWith("|| true"));
-  // Non-turn-completion events stay on the plain send (also via npx, also @latest).
-  assert.match(CLAUDE_HOOK_COMMANDS.Notification, /^npx -y @trygocode\/notify@latest send --kind awaiting_input/);
+  // Needs-input events use the payload-aware dispatcher so Cursor-imported
+  // Claude hooks can be suppressed while standalone Claude still notifies.
+  assert.match(CLAUDE_HOOK_COMMANDS.Notification, /^npx -y @trygocode\/notify@latest on-notification --source claude_code/);
+  assert.match(CLAUDE_HOOK_COMMANDS.Notification, /--quiet/);
   // SubagentStop is intentionally NOT registered — a notify fires only when the
   // MAIN agent finishes, never per internal subagent.
   assert.equal(CLAUDE_HOOK_COMMANDS.SubagentStop, undefined);
@@ -982,18 +1193,24 @@ test("desktop banner fires on the auto-push path when the push notified", async 
   assert.equal(res.desktop?.ok, true);
 });
 
-test("desktop banner does NOT fire on a no-op push (clean tree → phone got nothing)", async () => {
+test("desktop banner fires on clean-tree completion fallback", async () => {
   const { impl, calls } = recordingDesktop();
+  const sendCalls: SendPayload[] = [];
   const res = await onStop({
     source: "cursor",
     resolveSettings: stubResolve({ auto_push: { enabled: true }, desktop: { enabled: true } }),
     deriveRepo: async () => REPO,
     pushImpl: async () => ({ outcome: "clean-tree", branch: "dev", notified: false }),
-    sendImpl: async () => ({ ok: true }),
+    sendImpl: async (payload) => {
+      sendCalls.push(payload);
+      return { ok: true };
+    },
     notifyDesktopImpl: impl,
   });
-  assert.equal(res.mode, "push");
-  assert.equal(calls.length, 0, "no banner when the push was a no-op");
+  assert.equal(res.mode, "send");
+  assert.equal(res.push?.outcome, "clean-tree");
+  assert.equal(sendCalls.length, 1, "phone gets the normal completion fallback");
+  assert.equal(calls.length, 1, "desktop mirrors the fallback completion");
 });
 
 test("--dry-run skips the desktop banner", async () => {
